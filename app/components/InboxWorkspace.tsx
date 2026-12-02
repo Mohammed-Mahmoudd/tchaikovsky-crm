@@ -4158,8 +4158,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 <PanelRightOpen className="w-4 h-4" />
               </button>
 
-              {(Boolean(activeConv.isGroup && activeConv.channel === "WA") ||
-                Boolean(activeConv.auditionDate || activeConv.followUpDate)) && (
+              {Boolean(activeConv.isGroup && activeConv.channel === "WA") && (
                 <div className="w-5 h-px" style={{ background: "var(--border-main)" }} aria-hidden="true" />
               )}
 
@@ -4173,19 +4172,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   style={{ color: "var(--text-secondary)" }}
                 >
                   <Users className="w-4 h-4" />
-                </button>
-              )}
-
-              {Boolean(activeConv.auditionDate || activeConv.followUpDate) && (
-                <button
-                  type="button"
-                  onClick={handleExpandDetailsPanel}
-                  aria-label="View scheduled audition or follow-up"
-                  title="Scheduled audition or follow-up"
-                  className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
-                  style={{ color: "var(--bg-banner)" }}
-                >
-                  <Calendar className="w-4 h-4" />
                 </button>
               )}
             </aside>
