@@ -1,9 +1,12 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { clearAllCrmClientCaches } from "../utils/crmCache";
 import { clearAgentWorkspaceMemoryCache } from "../utils/agentWorkspaceCache";
+import { clearMessageDraftMemoryCache } from "../utils/messageDrafts";
+import { areAuthUsersEqual } from "../utils/crmSyncHelpers";
+import { fetchWithApiFallback } from "../utils/apiBase";
 import { cleanupPushOnLogout } from "../utils/pushNotifications";
 import { postPresenceHeartbeat, resetPresenceClientSupportState } from "../utils/presenceClient";
 import {
@@ -24,6 +27,7 @@ import {
   isDirectorOrChairmanRole,
   isAdmissionRole,
   isOperationRole,
+  isFinanceRole,
   canAccessInbox,
   canAccessConversationInboxData,
   isInboxViewOnlyRole,
@@ -56,6 +60,7 @@ export {
   isDirectorOrChairmanRole,
   isAdmissionRole,
   isOperationRole,
+  isFinanceRole,
   canAccessInbox,
   canAccessConversationInboxData,
   isInboxViewOnlyRole,
@@ -161,6 +166,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {}
       clearAllCrmClientCaches();
       clearAgentWorkspaceMemoryCache(null);
+      clearMessageDraftMemoryCache();
 
       setToken(null);
       setUser(null);
@@ -194,20 +200,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const run = (async (): Promise<boolean> => {
         try {
-          const res = await fetch("/crm-api/auth/me", {
+          const res = await fetchWithApiFallback(fetch, "/auth/me", {
             headers: { Authorization: `Bearer ${currentToken}` },
             cache: "no-store",
           });
+          if (!res) return true;
           const data = await res.json().catch(() => null);
 
           if (data?.success && data.user) {
-            setToken(currentToken);
+            setToken((prev) => (prev === currentToken ? prev : currentToken));
             tokenRef.current = currentToken;
             setUser((prev) => {
               const updated: AuthUser = {
                 ...data.user,
                 avatar: data.user.avatar !== undefined ? data.user.avatar : (prev?.avatar || ""),
               };
+              if (areAuthUsersEqual(prev, updated)) {
+                return prev;
+              }
               try {
                 localStorage.setItem(USER_KEY, JSON.stringify(updated));
               } catch {}
@@ -294,7 +304,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           loggingOutRef.current = true;
           tokenRef.current = null;
           clearAllCrmClientCaches();
-      clearAgentWorkspaceMemoryCache(null);
+          clearAgentWorkspaceMemoryCache(null);
+          clearMessageDraftMemoryCache();
           setToken(null);
           setUser(null);
           router.replace("/login");
@@ -346,11 +357,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(async (email: string, password: string): Promise<string | null> => {
     const cleanEmail = email.toLowerCase().trim();
     try {
-      const res = await fetch("/crm-api/auth/login", {
+      const res = await fetchWithApiFallback(fetch, "/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: cleanEmail, password }),
       });
+      if (!res) {
+        return "Network error. Unable to reach authentication server.";
+      }
       const data = await res.json().catch(() => null);
       if (!data) {
         return "Network error. Unable to reach authentication server.";
@@ -421,24 +435,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isReadOnly = isReadOnlyRole(user?.role);
   const canManageTeam = canManageTeamRole(user?.role);
 
+  const authValue = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      token,
+      loading,
+      roleDisplayName,
+      isReadOnly,
+      canManageTeam,
+      login,
+      logout,
+      closeSession,
+      verifySession,
+      updateSessionToken,
+      updateCurrentUser,
+      authFetch,
+    }),
+    [
+      user,
+      token,
+      loading,
+      roleDisplayName,
+      isReadOnly,
+      canManageTeam,
+      login,
+      logout,
+      closeSession,
+      verifySession,
+      updateSessionToken,
+      updateCurrentUser,
+      authFetch,
+    ]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        loading,
-        roleDisplayName,
-        isReadOnly,
-        canManageTeam,
-        login,
-        logout,
-        closeSession,
-        verifySession,
-        updateSessionToken,
-        updateCurrentUser,
-        authFetch,
-      }}
-    >
+    <AuthContext.Provider value={authValue}>
       {children}
     </AuthContext.Provider>
   );

@@ -166,7 +166,7 @@ function DraftMessageBubbleInner({
             </div>
           ) : (
             <p
-              className="text-[13px] sm:text-[14px] leading-relaxed break-words whitespace-pre-wrap select-text"
+              className="chat-message-text break-words whitespace-pre-wrap select-text"
               style={{ color: "var(--text-secondary)" }}
               dir="auto"
             >

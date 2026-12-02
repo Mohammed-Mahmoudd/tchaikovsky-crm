@@ -1,28 +1,21 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, useDeferredValue, startTransition } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   ArrowLeft,
-  Info,
   X,
   Calendar,
   CheckCircle2,
   Trash2,
   Search,
   AlertCircle,
-  SmilePlus,
-  Pencil,
-  Reply,
-  Copy,
   Check,
   CheckCheck,
   Plus,
-  FileText,
   Download,
   ExternalLink,
-  Image as ImageIcon,
-  Clock,
   UploadCloud,
   ChevronDown,
   ChevronRight,
@@ -31,26 +24,60 @@ import {
   RotateCcw,
   Users,
   Tag,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
+import { useSidebarLayout } from "./SidebarLayoutContext";
+import {
+  DETAILS_SIDEBAR_STORAGE_KEY,
+  type SidebarPanelState,
+  canDockDetailsSidebar,
+  getBrowserLocalStorage,
+  getSidebarPreferenceScope,
+  readStoredPanelState,
+  resolveDetailsPanelPresentation,
+  resolveDetailsSidebarCollapsed,
+  writeStoredPanelState,
+} from "../utils/sidebarLayout";
+import {
+  type InboxFilterUsageCounts,
+  computeInitialPinnedDynamicFilters,
+  getInboxFilterUsageScope,
+  partitionInboxFilters,
+  readStoredInboxFilterUsage,
+  reconcilePinnedDynamicFilters,
+  recordInboxFilterSelection,
+  writeStoredInboxFilterUsage,
+} from "../utils/inboxFilterPreferences";
 import { useBranches } from "../lib/branches";
 import { BranchSelect } from "./BranchSelect";
-import { ChatInputBar, OutgoingAttachmentPayload, formatFileSize } from "./ChatInputBar";
+import { type OutgoingAttachmentPayload } from "../utils/attachmentTypes";
 import { DraftMessageBubble } from "./DraftMessageBubble";
-import { GroupInfoPanel } from "./GroupInfoPanel";
 import {
   type ChatTimelineDraft,
   type ComposerAgentId,
   resolveChatDraftState,
 } from "../utils/composerAgent";
-import { renderWhatsAppText } from "../utils/messageFormatting";
 import type { GroupParticipant, MessageMention } from "../utils/groupMentions";
-import { EmojiPicker, WHATSAPP_QUICK_REACTIONS, recordRecentEmoji } from "./EmojiPicker";
+import { recordRecentEmoji } from "../utils/emojiQuick";
+import { ChatMessageRow } from "./ChatMessageRow";
+import { fetchWithApiFallback } from "../utils/apiBase";
+
+const ChatInputBar = dynamic(
+  () => import("./ChatInputBar").then((mod) => mod.ChatInputBar),
+  { ssr: false }
+);
+const GroupInfoPanel = dynamic(
+  () => import("./GroupInfoPanel").then((mod) => mod.GroupInfoPanel),
+  { ssr: false }
+);
 import { formatMetaErrorMessage, ParsedMetaError } from "../utils/errorParser";
 import EditableLeadName from "./EditableLeadName";
 import { InboxBucketActions, type InboxBucketAction } from "./InboxBucketActions";
 import { ConversationAvatar } from "./ConversationAvatar";
 import { InboxConversationCard } from "./InboxConversationCard";
 import { getConversationAvatarUrl } from "../utils/conversationAvatar";
+import { getMessageDraftScope } from "../utils/messageDrafts";
 import {
   buildBatchConversationExportFilename,
   buildConversationExportFilename,
@@ -79,11 +106,11 @@ import {
 import {
   buildConfirmedReplyMessages,
   getWhatsAppGhostDisplayMode,
-  isMediaAttachmentLike,
-  isPlaceholderMessageText,
-  isTemplateAttachmentLike,
-  shouldRenderLegacyTemplateFallback,
 } from "../utils/conversationMessages";
+import {
+  getWhatsAppDisconnectedNotice,
+  shouldShowWhatsAppDisconnectedBanner,
+} from "../utils/whatsappPortal";
 import {
   getInboxFilters,
   getSavedConversationCount,
@@ -152,7 +179,12 @@ type Conversation = {
 
 // Removed dummy data
 
-import { useCRM, isLastMessageFromLead, type Conversation as CRMConversation } from "../context/CRMContext";
+import {
+  useCRM,
+  isLastMessageFromLead,
+  type Conversation as CRMConversation,
+  type Message as CRMMessage,
+} from "../context/CRMContext";
 import {
   useAuth,
   normalizeRole,
@@ -160,25 +192,30 @@ import {
   isDirectorOrChairmanRole,
   isAdmissionRole,
   isOperationRole,
+  isFinanceRole,
   isInboxViewOnlyRole,
   canDownloadChatRole,
 } from "./AuthProvider";
 import {
   buildChatDateDividerLabels,
-  formatChatMessageTooltip,
-  formatLastMessageTime,
+  normalizeTimestampMs,
 } from "../utils/time";
-import { ChatDateDivider } from "./ChatDateDivider";
-import MessageTemplate, { parseTemplateAttachment } from "./MessageTemplate";
-import InstagramMedia from "./InstagramMedia";
-import { VoiceNotePlayer } from "./VoiceNotePlayer";
+import {
+  computeVirtualWindow,
+  estimateInboxCardHeight,
+} from "../utils/virtualList";
+
+const INITIAL_VISIBLE_MESSAGES = 80;
+const LOAD_MORE_MESSAGES_STEP = 80;
 import { buildLabelNameMap, matchLeadSearch } from "../utils/search";
 import {
   filterLeadLabels,
   getLabelConversationCounts,
   getLabelFilterDisplayText,
+  getLabelScopeForInbox,
   getLeadLabelCssVars,
   matchesLabelFilter,
+  resolveConversationLabels,
   toggleLeadLabelId,
 } from "../utils/leadLabels";
 
@@ -192,7 +229,7 @@ const isRealPhone = (p?: string): boolean => {
 
 const extractPhoneFromConversation = (conv?: any | null): string => {
   if (!conv) return "";
-  if (conv.isGroup || /^(?:op_)?grp_/i.test(String(conv.id || conv.senderId || ""))) return "";
+  if (conv.isGroup || /^(?:op_|fin_)?grp_/i.test(String(conv.id || conv.senderId || ""))) return "";
   if (isRealPhone(conv.phone)) return conv.phone;
   if (conv.formPhone && isRealPhone(conv.formPhone)) return `+${String(conv.formPhone).replace(/\D/g, "")}`;
   if (conv.formAnswers && isRealPhone((conv.formAnswers as any).phone)) {
@@ -263,6 +300,10 @@ export interface InboxWorkspaceProps {
 
 export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorkspaceProps) {
   const isOperationInbox = inboxMode === "operation";
+  const isFinanceInbox = inboxMode === "finance";
+  const isDedicatedWaInbox = isOperationInbox || isFinanceInbox;
+  const inboxTitle = isOperationInbox ? "Operation Inbox" : isFinanceInbox ? "Finance Inbox" : "Inbox";
+  const inboxAccountLabel = isFinanceInbox ? "Finance" : "Operation";
   const [activeFilter, setActiveFilter] = useState<InboxFilter>("All");
   const [datePreset, setDatePreset] = useState<DateFilterPreset>("ALL");
   const [customDateFrom, setCustomDateFrom] = useState<string>("");
@@ -294,7 +335,59 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     message: string;
   } | null>(null);
   const { isReadOnly: isGlobalReadOnly, user, token, authFetch } = useAuth();
-  const isEnrollmentDirector = !isOperationInbox && normalizeRole(user?.role) === "enrollment_director";
+  const { isNavCollapsed, isMdUp, isLgUp, isXlUp } = useSidebarLayout();
+  const layoutScope = useMemo(() => getSidebarPreferenceScope(user), [user]);
+  const draftScope = useMemo(() => getMessageDraftScope(user), [user]);
+  const [detailsPrefOverrides, setDetailsPrefOverrides] = useState<Record<string, SidebarPanelState>>({});
+  const persistedDetailsState = useMemo(
+    () => readStoredPanelState(getBrowserLocalStorage(), DETAILS_SIDEBAR_STORAGE_KEY, layoutScope),
+    [layoutScope]
+  );
+  const storedDetailsState: SidebarPanelState | null =
+    layoutScope && detailsPrefOverrides[layoutScope]
+      ? detailsPrefOverrides[layoutScope]
+      : persistedDetailsState;
+  const isDesktopDetailsCollapsed = resolveDetailsSidebarCollapsed({
+    isOperation: isOperationRole(user?.role),
+    storedState: storedDetailsState,
+  });
+  const canDockDetails = canDockDetailsSidebar({
+    isLgUp,
+    isXlUp,
+    isNavCollapsed,
+  });
+  const setPersistedDetailsCollapsed = useCallback(
+    (collapsed: boolean) => {
+      if (!layoutScope) return;
+      const nextState: SidebarPanelState = collapsed ? "collapsed" : "expanded";
+      writeStoredPanelState(
+        getBrowserLocalStorage(),
+        DETAILS_SIDEBAR_STORAGE_KEY,
+        layoutScope,
+        nextState
+      );
+      setDetailsPrefOverrides((prev) =>
+        prev[layoutScope] === nextState ? prev : { ...prev, [layoutScope]: nextState }
+      );
+    },
+    [layoutScope]
+  );
+  const handleExpandDetailsPanel = useCallback(() => {
+    setGroupInfoModalState({ open: false, initialMember: null });
+    if (canDockDetails) {
+      setPersistedDetailsCollapsed(false);
+    } else {
+      setShowDetailsPanel(true);
+    }
+  }, [canDockDetails, setPersistedDetailsCollapsed]);
+  const handleCollapseDetailsPanel = useCallback(() => {
+    setGroupInfoModalState({ open: false, initialMember: null });
+    setShowDetailsPanel(false);
+    if (canDockDetails) {
+      setPersistedDetailsCollapsed(true);
+    }
+  }, [canDockDetails, setPersistedDetailsCollapsed]);
+  const isEnrollmentDirector = !isDedicatedWaInbox && normalizeRole(user?.role) === "enrollment_director";
   const isReadOnly = isGlobalReadOnly || isInboxViewOnlyRole(user?.role);
   const canDownloadChat = canDownloadChatRole(user?.role);
 
@@ -306,14 +399,91 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     [inboxMode, canDownloadChat]
   );
 
+  const [showMoreFiltersPopover, setShowMoreFiltersPopover] = useState(false);
+  const moreFiltersPopoverRef = useRef<HTMLDivElement | null>(null);
+  const filterUsageScope = useMemo(
+    () => getInboxFilterUsageScope(layoutScope, inboxMode),
+    [layoutScope, inboxMode]
+  );
+  const [filterUsageOverrides, setFilterUsageOverrides] = useState<
+    Record<string, InboxFilterUsageCounts>
+  >({});
+  const [pinnedFiltersByScope, setPinnedFiltersByScope] = useState<Record<string, InboxFilter[]>>(
+    {}
+  );
+
+  const currentFilterUsageCounts = useMemo<InboxFilterUsageCounts>(() => {
+    if (filterUsageScope && filterUsageOverrides[filterUsageScope]) {
+      return filterUsageOverrides[filterUsageScope];
+    }
+    return readStoredInboxFilterUsage(getBrowserLocalStorage(), filterUsageScope);
+  }, [filterUsageScope, filterUsageOverrides]);
+
+  const pinnedDynamicFilters = useMemo<InboxFilter[]>(() => {
+    const existing = filterUsageScope ? pinnedFiltersByScope[filterUsageScope] : undefined;
+    if (existing && existing.length > 0) {
+      return reconcilePinnedDynamicFilters({
+        currentPinned: existing,
+        availableFilters: filters,
+        inboxMode,
+        usageCounts: currentFilterUsageCounts,
+      });
+    }
+    return computeInitialPinnedDynamicFilters({
+      availableFilters: filters,
+      inboxMode,
+      usageCounts: currentFilterUsageCounts,
+    });
+  }, [filterUsageScope, pinnedFiltersByScope, filters, inboxMode, currentFilterUsageCounts]);
+
+  const { pinnedFilters, overflowViewFilters, overflowFolderFilters } = useMemo(
+    () =>
+      partitionInboxFilters({
+        availableFilters: filters,
+        pinnedDynamicFilters,
+      }),
+    [filters, pinnedDynamicFilters]
+  );
+
+  const isOverflowFilterActive =
+    activeFilter !== "All" && !pinnedFilters.includes(activeFilter);
+
+  const handleSelectInboxFilter = useCallback(
+    (filter: InboxFilter) => {
+      setConfirmClearSaved(false);
+      setShowMoreFiltersPopover(false);
+      startTransition(() => {
+        setActiveFilter(filter);
+      });
+
+      if (filter === "All" || !filterUsageScope) return;
+      const nextCounts = recordInboxFilterSelection(currentFilterUsageCounts, filter);
+      writeStoredInboxFilterUsage(getBrowserLocalStorage(), filterUsageScope, nextCounts);
+      setFilterUsageOverrides((prev) => ({ ...prev, [filterUsageScope]: nextCounts }));
+
+      const nextPinned = reconcilePinnedDynamicFilters({
+        currentPinned: pinnedDynamicFilters,
+        availableFilters: filters,
+        inboxMode,
+        usageCounts: nextCounts,
+        justSelected: filter,
+      });
+      setPinnedFiltersByScope((prev) => ({ ...prev, [filterUsageScope]: nextPinned }));
+    },
+    [filterUsageScope, currentFilterUsageCounts, pinnedDynamicFilters, filters, inboxMode]
+  );
+
   const {
     admissionsConversations,
     operationConversations,
-    labels,
+    financeConversations,
+    labels: defaultLabels,
+    financeLabels,
     activeChatId,
     setActiveChatId,
     assignableAgents,
     operationAssignableAgents,
+    financeAssignableAgents,
     patchConversation,
     addConversationCash,
     voidConversationCash,
@@ -331,6 +501,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     reactToMessage,
     addOptimisticMessages,
     finalizeOptimisticMessages,
+    fetchFullChatMessages,
+    loadOlderChatMessages,
+    chatPaginationById,
+    loadingOlderChatId,
+    loadedChatIds,
+    prefetchChatMessages,
     fetchGroupParticipants,
     fetchGroupMemberProfile,
     fetchGroupMemberAvatars,
@@ -338,21 +514,106 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     queueConversationAvatars,
     openGroupMemberChat,
     updateConversationClaude,
+    whatsappStatuses,
+    whatsappStatusLoaded,
+    refreshWhatsAppStatuses,
   } = useCRM();
 
-  const conversations = isOperationInbox ? operationConversations : admissionsConversations;
-  const effectiveAssignableAgents = isOperationInbox ? operationAssignableAgents : assignableAgents;
+  const activeLabelScope = getLabelScopeForInbox(inboxMode);
+  const labels = activeLabelScope === "finance" ? financeLabels : defaultLabels;
+
+  const showWaDisconnectedBanner = useMemo(
+    () =>
+      shouldShowWhatsAppDisconnectedBanner({
+        inboxMode,
+        statuses: whatsappStatuses,
+        loaded: whatsappStatusLoaded,
+      }),
+    [inboxMode, whatsappStatuses, whatsappStatusLoaded]
+  );
+
+  const waDisconnectedNotice = useMemo(
+    () =>
+      showWaDisconnectedBanner
+        ? getWhatsAppDisconnectedNotice(inboxMode, whatsappStatuses?.[inboxMode] ?? null)
+        : null,
+    [showWaDisconnectedBanner, inboxMode, whatsappStatuses]
+  );
+
+  const conversations = isOperationInbox
+    ? operationConversations
+    : isFinanceInbox
+    ? financeConversations
+    : admissionsConversations;
+  const effectiveAssignableAgents = isOperationInbox
+    ? operationAssignableAgents
+    : isFinanceInbox
+    ? financeAssignableAgents
+    : assignableAgents;
   const [failedAvatarUrls, setFailedAvatarUrls] = useState<Record<string, boolean>>({});
   const headerAvatarFetchRef = useRef<Set<string>>(new Set());
   const convListScrollRef = useRef<HTMLDivElement | null>(null);
   const avatarObserverRef = useRef<IntersectionObserver | null>(null);
   const observedAvatarNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const pendingMeasuredHeightsRef = useRef<Map<string, number>>(new Map());
+  const scrollRafRef = useRef<number | null>(null);
+  const measureRafRef = useRef<number | null>(null);
+  const [listScrollState, setListScrollState] = useState<{ key: string; top: number }>({
+    key: "",
+    top: 0,
+  });
+  const [listViewportHeight, setListViewportHeight] = useState(800);
+  const [measuredCardHeights, setMeasuredCardHeights] = useState<Record<string, number>>({});
 
-  // Periodic refresh every 30s to keep relative timestamps (e.g. "23m", "1 day ago") live
-  const [, setTimeTick] = useState(0);
+  // Measure the scrollable conversation list viewport for windowing/virtualization
   useEffect(() => {
-    const timer = setInterval(() => setTimeTick((t) => t + 1), 30000);
-    return () => clearInterval(timer);
+    const el = convListScrollRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const nextHeight = el.clientHeight;
+      if (nextHeight > 0) {
+        setListViewportHeight((prev) => (Math.abs(prev - nextHeight) > 4 ? nextHeight : prev));
+      }
+    };
+    syncHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+      if (measureRafRef.current !== null) cancelAnimationFrame(measureRafRef.current);
+    };
+  }, []);
+
+  const handleMeasureCardHeight = useCallback((convId: string, height: number) => {
+    const prevPending = pendingMeasuredHeightsRef.current.get(convId);
+    if (prevPending !== undefined && Math.abs(prevPending - height) <= 1) return;
+    pendingMeasuredHeightsRef.current.set(convId, height);
+    if (measureRafRef.current !== null) return;
+    measureRafRef.current = requestAnimationFrame(() => {
+      measureRafRef.current = null;
+      const updates = pendingMeasuredHeightsRef.current;
+      if (updates.size === 0) return;
+      setMeasuredCardHeights((prev) => {
+        let changed = false;
+        let next = prev;
+        updates.forEach((h, id) => {
+          const existing = prev[id];
+          if (existing === undefined || Math.abs(existing - h) > 1) {
+            if (!changed) {
+              next = { ...prev };
+              changed = true;
+            }
+            next[id] = h;
+          }
+        });
+        return changed ? next : prev;
+      });
+    });
   }, []);
 
   // Close date filter popover when clicking outside or pressing Escape
@@ -393,6 +654,25 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     };
   }, [showLabelPopover]);
 
+  // Close More filters menu when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!showMoreFiltersPopover) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (moreFiltersPopoverRef.current && !moreFiltersPopoverRef.current.contains(e.target as Node)) {
+        setShowMoreFiltersPopover(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowMoreFiltersPopover(false);
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [showMoreFiltersPopover]);
+
   // Listen for CRMContext patch error toasts and auto-dismiss Inbox toasts
   useEffect(() => {
     const handleToastEvent = (event: Event) => {
@@ -415,12 +695,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
 
   const bucketCounts = useMemo(() => getInboxBucketCounts(conversations), [conversations]);
   const groupCount = useMemo(
-    () => (isOperationInbox ? getGroupConversationCount(conversations) : 0),
-    [isOperationInbox, conversations]
+    () => (isDedicatedWaInbox ? getGroupConversationCount(conversations) : 0),
+    [isDedicatedWaInbox, conversations]
   );
   const unreadConvCount = useMemo(
-    () => (isOperationInbox ? getUnreadConversationCount(conversations) : 0),
-    [isOperationInbox, conversations]
+    () => (isDedicatedWaInbox ? getUnreadConversationCount(conversations) : 0),
+    [isDedicatedWaInbox, conversations]
   );
   const savedConvCount = useMemo(
     () => (canDownloadChat ? getSavedConversationCount(conversations) : 0),
@@ -461,37 +741,28 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     setLabelFilterSearch("");
   }, []);
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   // ── Pre-date filter conversations (tab filter + search query) for live preset badge counts ──
   const tabAndSearchFilteredConvs = useMemo(() => {
+    const q = deferredSearchQuery.trim();
     return conversations.filter((conv) => {
       if (!matchesInboxFilter(conv, activeFilter, user?.name)) {
         return false;
       }
 
-      if (searchQuery.trim() && !matchLeadSearch(conv, searchQuery, labelNameMap)) {
+      if (q && !matchLeadSearch(conv, q, labelNameMap)) {
         return false;
       }
       return true;
     });
-  }, [conversations, activeFilter, searchQuery, user?.name, labelNameMap]);
+  }, [conversations, activeFilter, deferredSearchQuery, user?.name, labelNameMap]);
 
-  const labelFilterCounts = useMemo(
-    () => getLabelConversationCounts(tabAndSearchFilteredConvs, labels),
-    [tabAndSearchFilteredConvs, labels]
-  );
-
-  const crossBucketSearchCounts = useMemo(() => {
-    const q = searchQuery.trim();
-    if (!q) return { done: 0, archived: 0 };
-    let done = 0;
-    let archived = 0;
-    for (const conv of conversations) {
-      if (!matchLeadSearch(conv, q, labelNameMap)) continue;
-      if (isConversationArchived(conv)) archived += 1;
-      else if (isConversationDone(conv)) done += 1;
-    }
-    return { done, archived };
-  }, [conversations, searchQuery, labelNameMap]);
+  // Compute label popover counts lazily — skip scanning the entire list while popover is closed
+  const labelFilterCounts = useMemo(() => {
+    if (!showLabelPopover) return new Map<string, number>();
+    return getLabelConversationCounts(tabAndSearchFilteredConvs, labels);
+  }, [showLabelPopover, tabAndSearchFilteredConvs, labels]);
 
   const dateBounds = useMemo(() => {
     const now = new Date();
@@ -503,7 +774,16 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     return { todayStart, todayEnd, yesterdayStart, yesterdayEnd, last7dStart };
   }, []);
 
+  // Compute date preset counts lazily — skip scanning the entire list while popover is closed
   const datePresetCounts = useMemo(() => {
+    if (!showDatePopover) {
+      return {
+        ALL: tabAndSearchFilteredConvs.length,
+        TODAY: 0,
+        YESTERDAY: 0,
+        LAST_7D: 0,
+      };
+    }
     let today = 0;
     let yesterday = 0;
     let last7d = 0;
@@ -520,7 +800,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       YESTERDAY: yesterday,
       LAST_7D: last7d,
     };
-  }, [tabAndSearchFilteredConvs, dateBounds]);
+  }, [showDatePopover, tabAndSearchFilteredConvs, dateBounds]);
 
   // ── Filter logic (memoized to avoid re-calculating on unrelated renders) ──
   const filteredConversations = useMemo(() => {
@@ -571,6 +851,67 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     });
   }, [tabAndSearchFilteredConvs, effectiveSelectedLabelIds, datePreset, dateBounds, customDateFrom, customDateTo]);
 
+  // Only compute cross-bucket search hints when the current view is actually empty
+  const crossBucketSearchCounts = useMemo(() => {
+    const q = deferredSearchQuery.trim();
+    if (!q || filteredConversations.length > 0) return { done: 0, archived: 0 };
+    let done = 0;
+    let archived = 0;
+    for (const conv of conversations) {
+      if (!matchLeadSearch(conv, q, labelNameMap)) continue;
+      if (isConversationArchived(conv)) archived += 1;
+      else if (isConversationDone(conv)) done += 1;
+    }
+    return { done, archived };
+  }, [conversations, deferredSearchQuery, labelNameMap, filteredConversations.length]);
+
+  const listFilterResetKey = `${activeFilter}|${datePreset}|${customDateFrom}|${customDateTo}|${deferredSearchQuery}|${effectiveSelectedLabelIds.join(",")}`;
+  const effectiveListScrollTop =
+    listScrollState.key === listFilterResetKey ? listScrollState.top : 0;
+
+  const handleConvListScroll = useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const nextTop = convListScrollRef.current?.scrollTop ?? 0;
+      setListScrollState((prev) =>
+        prev.key === listFilterResetKey && Math.abs(prev.top - nextTop) < 8 && nextTop !== 0
+          ? prev
+          : { key: listFilterResetKey, top: nextTop }
+      );
+    });
+  }, [listFilterResetKey]);
+
+  // Reset DOM scroll position when filter criteria change (effectiveListScrollTop resets via key)
+  useEffect(() => {
+    if (convListScrollRef.current && convListScrollRef.current.scrollTop !== 0) {
+      convListScrollRef.current.scrollTop = 0;
+    }
+  }, [listFilterResetKey]);
+
+  const virtualListWindow = useMemo(() => {
+    return computeVirtualWindow({
+      count: filteredConversations.length,
+      getItemHeight: (index) => {
+        const conv = filteredConversations[index];
+        return (
+          measuredCardHeights[conv.id] ??
+          estimateInboxCardHeight(Boolean(conv.labels && conv.labels.length > 0))
+        );
+      },
+      scrollTop: effectiveListScrollTop,
+      viewportHeight: listViewportHeight,
+    });
+  }, [filteredConversations, effectiveListScrollTop, listViewportHeight, measuredCardHeights]);
+
+  const visibleConversationSlice = useMemo(() => {
+    if (virtualListWindow.endIndex < virtualListWindow.startIndex) return [];
+    return filteredConversations.slice(
+      virtualListWindow.startIndex,
+      virtualListWindow.endIndex + 1
+    );
+  }, [filteredConversations, virtualListWindow.startIndex, virtualListWindow.endIndex]);
+
   const isDateFiltered =
     datePreset !== "ALL" &&
     (datePreset !== "CUSTOM" || Boolean(customDateFrom || customDateTo));
@@ -600,6 +941,131 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     return conversations.find((c) => c.id === activeChatId);
   }, [conversations, activeChatId]);
 
+  // Pre-warm the code-split composer chunk during browser idle time right after initial paint
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(() => {
+        void import("./ChatInputBar");
+      }, { timeout: 1500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = setTimeout(() => {
+      void import("./ChatInputBar");
+    }, 350);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Pre-warm the top 3 conversations in the visible inbox during browser idle time
+  // so opening the newest chats feels instantaneous without competing with initial paint.
+  const prewarmedTopChatsRef = useRef<Set<string>>(new Set());
+  const topVisibleChatIdsKey = useMemo(() => {
+    const ids: string[] = [];
+    for (let i = 0; i < filteredConversations.length && ids.length < 3; i += 1) {
+      const c = filteredConversations[i];
+      if (c && c.id && c.id !== activeChatId && c.messages.length === 0) {
+        ids.push(c.id);
+      }
+    }
+    return ids.join("|");
+  }, [filteredConversations, activeChatId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !topVisibleChatIdsKey) return;
+    const candidates = topVisibleChatIdsKey
+      .split("|")
+      .filter((id) => id && !prewarmedTopChatsRef.current.has(id));
+    if (candidates.length === 0) return;
+
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const scheduleWarm = () => {
+      if (cancelled || (typeof document !== "undefined" && document.hidden)) return;
+      candidates.forEach((id, idx) => {
+        const t = setTimeout(() => {
+          if (cancelled || (typeof document !== "undefined" && document.hidden)) return;
+          if (prewarmedTopChatsRef.current.has(id)) return;
+          prewarmedTopChatsRef.current.add(id);
+          prefetchChatMessages(id);
+        }, idx * 220);
+        timers.push(t);
+      });
+    };
+
+    if (typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(scheduleWarm, { timeout: 1800 });
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback(idleId);
+        timers.forEach(clearTimeout);
+      };
+    }
+
+    const startTimer = setTimeout(scheduleWarm, 900);
+    return () => {
+      cancelled = true;
+      clearTimeout(startTimer);
+      timers.forEach(clearTimeout);
+    };
+  }, [topVisibleChatIdsKey, prefetchChatMessages]);
+
+  const [messageLimitState, setMessageLimitState] = useState<{
+    chatId: string | null;
+    limit: number;
+  }>({ chatId: null, limit: INITIAL_VISIBLE_MESSAGES });
+  const visibleMessageLimit =
+    messageLimitState.chatId === activeChatId
+      ? messageLimitState.limit
+      : INITIAL_VISIBLE_MESSAGES;
+
+  const activeConvPhone = useMemo(
+    () => extractPhoneFromConversation(activeConv),
+    [activeConv]
+  );
+
+  const activeMessages = activeConv?.messages;
+  const activeChannel = activeConv?.channel;
+
+  const activeMessagesById = useMemo(() => {
+    const map = new Map<string, CRMConversation["messages"][number]>();
+    if (!activeMessages) return map;
+    for (let i = 0; i < activeMessages.length; i += 1) {
+      map.set(activeMessages[i].id, activeMessages[i]);
+    }
+    return map;
+  }, [activeMessages]);
+
+  const visibleActiveMessages = useMemo(() => {
+    if (!activeMessages || activeMessages.length === 0 || !activeChannel) return [];
+    return activeMessages.filter(
+      (m) => getWhatsAppGhostDisplayMode(m, activeChannel) !== "hide"
+    );
+  }, [activeMessages, activeChannel]);
+
+  const hiddenEarlierMessagesCount = Math.max(
+    0,
+    visibleActiveMessages.length - visibleMessageLimit
+  );
+
+  const activeServerPagination = activeChatId ? chatPaginationById[activeChatId] : undefined;
+  const hasMoreServerMessages = Boolean(activeServerPagination?.hasMore);
+  const isLoadingOlderMessages = Boolean(activeChatId && loadingOlderChatId === activeChatId);
+  const serverUnloadedMessagesCount = activeServerPagination?.hasMore
+    ? Math.max(0, (activeServerPagination.totalMessages || 0) - (activeMessages?.length || 0))
+    : 0;
+  const totalEarlierMessagesCount = hiddenEarlierMessagesCount + serverUnloadedMessagesCount;
+  const canLoadEarlierMessages = hiddenEarlierMessagesCount > 0 || hasMoreServerMessages;
+
+  const renderedActiveMessages = useMemo(() => {
+    if (hiddenEarlierMessagesCount <= 0) return visibleActiveMessages;
+    return visibleActiveMessages.slice(hiddenEarlierMessagesCount);
+  }, [visibleActiveMessages, hiddenEarlierMessagesCount]);
+
+  const activeDateDividerLabels = useMemo(
+    () => buildChatDateDividerLabels(renderedActiveMessages),
+    [renderedActiveMessages]
+  );
+
   const activeChatIdRef = useRef<string | null>(activeConv?.id ?? null);
   useEffect(() => {
     const currentId = activeConv?.id ?? null;
@@ -610,6 +1076,67 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       }
     };
   }, [activeConv?.id]);
+
+  const activeConvRef = useRef(activeConv);
+  const visibleActiveMessagesRef = useRef(visibleActiveMessages);
+  useEffect(() => {
+    activeConvRef.current = activeConv;
+  }, [activeConv]);
+  useEffect(() => {
+    visibleActiveMessagesRef.current = visibleActiveMessages;
+  }, [visibleActiveMessages]);
+
+  const handleLoadEarlierMessages = useCallback(async () => {
+    if (!activeChatId) return;
+    const container = chatScrollContainerRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+    const prevScrollTop = container?.scrollTop ?? 0;
+
+    if (hiddenEarlierMessagesCount > 0) {
+      setMessageLimitState((prev) => ({
+        chatId: activeChatId,
+        limit:
+          (prev.chatId === activeChatId ? prev.limit : INITIAL_VISIBLE_MESSAGES) +
+          LOAD_MORE_MESSAGES_STEP,
+      }));
+      if (container) {
+        requestAnimationFrame(() => {
+          const nextScrollHeight = container.scrollHeight;
+          container.scrollTop = prevScrollTop + (nextScrollHeight - prevScrollHeight);
+        });
+      }
+      return;
+    }
+
+    if (!hasMoreServerMessages || isLoadingOlderMessages) return;
+    const originChatId = activeChatId;
+    const addedCount = await loadOlderChatMessages(originChatId);
+    if (addedCount > 0 && activeChatIdRef.current === originChatId) {
+      const currentVisibleLen = visibleActiveMessagesRef.current.length;
+      setMessageLimitState((prev) => ({
+        chatId: originChatId,
+        limit:
+          Math.max(
+            prev.chatId === originChatId ? prev.limit : INITIAL_VISIBLE_MESSAGES,
+            currentVisibleLen
+          ) + addedCount,
+      }));
+      if (container) {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            const nextScrollHeight = container.scrollHeight;
+            container.scrollTop = prevScrollTop + (nextScrollHeight - prevScrollHeight);
+          });
+        });
+      }
+    }
+  }, [
+    activeChatId,
+    hasMoreServerMessages,
+    hiddenEarlierMessagesCount,
+    isLoadingOlderMessages,
+    loadOlderChatMessages,
+  ]);
 
   // Sync mobileView when navigated from another page (e.g. Pipeline, Leads, Follow-ups),
   // but never trap mobile users on a blank chat view when activeChatId belongs to the other inbox.
@@ -730,8 +1257,11 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   const isChairman = isDirectorOrChairmanRole(user?.role);
   const isAdmission = isAdmissionRole(user?.role);
   const isOperation = isOperationRole(user?.role);
+  const isFinance = isFinanceRole(user?.role);
   const canHandleAssignment = isOperationInbox
     ? isOperation || isChairman
+    : isFinanceInbox
+    ? isFinance || isChairman
     : isAdmission || isChairman;
   const isAssignedToOther = isAssigned && !isAssignedToMe;
   const canSendMessages = !isReadOnly;
@@ -820,7 +1350,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
 
   const isStrictChairman = normalizeRole(user?.role) === "chairman";
   const activeTimelineDraft = useMemo(() => {
-    if (!activeConv || !isStrictChairman || activeConv.isGroup || isOperationInbox) {
+    if (!activeConv || !isStrictChairman || activeConv.isGroup || isDedicatedWaInbox) {
       return null;
     }
     return resolveChatDraftState({
@@ -829,7 +1359,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       serverDraftText: activeConv.claudeDraftText,
       dismissedServerDraft,
     });
-  }, [activeConv, dismissedServerDraft, isOperationInbox, isStrictChairman, localTimelineDraft]);
+  }, [activeConv, dismissedServerDraft, isDedicatedWaInbox, isStrictChairman, localTimelineDraft]);
 
   const scrollChildIntoChatContainer = useCallback(
     (el: HTMLElement, block: "center" | "nearest", behavior: ScrollBehavior = "smooth") => {
@@ -851,10 +1381,9 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
 
   // Smooth-scroll viewport to referenced original message and flash highlight the message bubble (WhatsApp / Telegram style)
   const scrollToMessage = useCallback(
-    (targetId: string) => {
+    async (targetId: string) => {
       if (!targetId) return;
-      const el = document.getElementById(`msg-${targetId}`);
-      if (el) {
+      const highlightEl = (el: HTMLElement) => {
         scrollChildIntoChatContainer(el, "center", "smooth");
         const bubble = (el.querySelector("[data-msg-bubble]") || el) as HTMLElement;
         if (bubble) {
@@ -865,9 +1394,53 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             bubble.classList.remove("msg-jump-highlight");
           }, 1500);
         }
+      };
+
+      const el = document.getElementById(`msg-${targetId}`);
+      if (el) {
+        highlightEl(el);
+        return;
+      }
+
+      // If the quoted message is in an older collapsed slice, expand the window to include it first
+      const currentVisible = visibleActiveMessagesRef.current;
+      const targetIdx = currentVisible.findIndex((m) => m.id === targetId);
+      if (targetIdx >= 0) {
+        const neededLimit = currentVisible.length - targetIdx + 10;
+        setMessageLimitState((prev) => ({
+          chatId: activeChatId,
+          limit: Math.max(
+            prev.chatId === activeChatId ? prev.limit : INITIAL_VISIBLE_MESSAGES,
+            neededLimit
+          ),
+        }));
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            const expandedEl = document.getElementById(`msg-${targetId}`);
+            if (expandedEl) highlightEl(expandedEl);
+          });
+        });
+        return;
+      }
+
+      // If the quoted message predates the server-paginated slice, fetch full history and jump
+      if (activeChatId && hasMoreServerMessages) {
+        const originChatId = activeChatId;
+        await fetchFullChatMessages(originChatId);
+        if (activeChatIdRef.current !== originChatId) return;
+        setMessageLimitState({
+          chatId: originChatId,
+          limit: Number.MAX_SAFE_INTEGER,
+        });
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            const expandedEl = document.getElementById(`msg-${targetId}`);
+            if (expandedEl) highlightEl(expandedEl);
+          });
+        });
       }
     },
-    [scrollChildIntoChatContainer]
+    [activeChatId, fetchFullChatMessages, hasMoreServerMessages, scrollChildIntoChatContainer]
   );
 
   // Compute clamped fixed coordinates so reaction bars & emoji pickers NEVER clip under the header or edges
@@ -919,7 +1492,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     return { top, left };
   }, []);
 
-  // Clear delivery error, reply context and active message menus when switching chats
+  // Clear delivery error, reply context, and active message menus when switching chats
   useEffect(() => {
     setSendError(null);
     setEditingMessage(null);
@@ -1001,17 +1574,27 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     container.scrollTo({ top: container.scrollHeight, behavior });
   }, []);
 
-  // Track previous message count to avoid unnecessary scroll-to-bottom on re-renders
-  const prevMsgCountRef = useRef(0);
+  // Scroll to bottom only on chat switch or when a new message arrives at the tail —
+  // never when older paginated messages are prepended at the top.
+  const lastActiveMsgId =
+    activeMessages && activeMessages.length > 0
+      ? activeMessages[activeMessages.length - 1].id
+      : null;
+  const prevChatScrollSigRef = useRef<{ chatId: string | null; lastMsgId: string | null }>({
+    chatId: null,
+    lastMsgId: null,
+  });
   useEffect(() => {
-    if (activeChatId && activeConv?.messages) {
-      const currentCount = activeConv.messages.length;
-      if (currentCount !== prevMsgCountRef.current) {
-        prevMsgCountRef.current = currentCount;
-        scrollToBottom("auto");
-      }
+    if (!activeChatId || !lastActiveMsgId) {
+      prevChatScrollSigRef.current = { chatId: activeChatId, lastMsgId: null };
+      return;
     }
-  }, [activeChatId, activeConv?.messages?.length, scrollToBottom]);
+    const prev = prevChatScrollSigRef.current;
+    if (prev.chatId !== activeChatId || prev.lastMsgId !== lastActiveMsgId) {
+      prevChatScrollSigRef.current = { chatId: activeChatId, lastMsgId: lastActiveMsgId };
+      scrollToBottom("auto");
+    }
+  }, [activeChatId, lastActiveMsgId, scrollToBottom]);
 
   // Context-aware scroll anchor: preserves reading position for top messages, and keeps bottom in view
   const isNearBottomRef = useRef(true);
@@ -1094,11 +1677,11 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       setActiveChatId(targetConvId);
       setMobileView("chat");
       setShowDetailsPanel(false);
-      if (isOperationInbox) {
+      if (isDedicatedWaInbox) {
         markConversationAsRead(targetConvId);
       }
     },
-    [activeFilter, setActiveChatId, isOperationInbox, markConversationAsRead]
+    [activeFilter, setActiveChatId, isDedicatedWaInbox, markConversationAsRead]
   );
 
   const handleSendReply = useCallback(
@@ -1375,13 +1958,74 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
 
   const handleReactToMessage = useCallback(
     async (messageId: string, emoji: string) => {
-      if (!activeConv || isReadOnly) return;
+      const currConv = activeConvRef.current;
+      if (!currConv || isReadOnly) return;
       setActiveReactionMenu(null);
       setFullEmojiMenu(null);
       if (emoji) recordRecentEmoji(emoji);
-      await reactToMessage(activeConv.id, messageId, emoji);
+      await reactToMessage(currConv.id, messageId, emoji);
     },
-    [activeConv, isReadOnly, reactToMessage]
+    [isReadOnly, reactToMessage]
+  );
+
+  const handleToggleReactionMenu = useCallback(
+    (msgId: string, anchorRect: DOMRect, isIncoming: boolean) => {
+      setFullEmojiMenu(null);
+      setActiveReactionMenu((prev) => {
+        if (prev?.msgId === msgId) return null;
+        const style = computeReactionBarStyle(anchorRect, isIncoming);
+        return { msgId, style, anchorRect, isIncoming };
+      });
+    },
+    [computeReactionBarStyle]
+  );
+
+  const handleOpenFullEmojiPicker = useCallback(
+    (msgId: string, anchorRect: DOMRect, isIncoming: boolean) => {
+      const style = computeFullPickerStyle(anchorRect, isIncoming);
+      setActiveReactionMenu(null);
+      setFullEmojiMenu({ msgId, style });
+    },
+    [computeFullPickerStyle]
+  );
+
+  const handleCloseFullEmojiPicker = useCallback(() => {
+    setFullEmojiMenu(null);
+  }, []);
+
+  const handleStartEditMessage = useCallback(
+    (msg: CRMMessage) => {
+      setActiveReactionMenu(null);
+      setFullEmojiMenu(null);
+      setReplyingTo(null);
+      setEditingMessage({
+        id: msg.id,
+        text: msg.text,
+        mentions: msg.mentions,
+        mentionAll: msg.mentionAll,
+      });
+    },
+    [setEditingMessage, setReplyingTo]
+  );
+
+  const handleStartUnsendMessage = useCallback(
+    (msg: CRMMessage) => {
+      setActiveReactionMenu(null);
+      setFullEmojiMenu(null);
+      setUnsendingMessage({
+        id: msg.id,
+        text: msg.text || "",
+        hasAttachments: Boolean(msg.attachments && msg.attachments.length > 0),
+      });
+    },
+    [setUnsendingMessage]
+  );
+
+  const handleOpenLightbox = useCallback(
+    (img: { url: string; fileName: string }) => {
+      setLightboxImage(img);
+    },
+    [setLightboxImage]
   );
 
   const handleCopyMessage = useCallback((messageId: string, text: string) => {
@@ -1394,16 +2038,17 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   }, []);
 
   const handleStartReply = useCallback(
-    (msg: Message) => {
-      if (!activeConv || !canSendMessages || isReadOnly) return;
+    (msg: CRMMessage) => {
+      const currConv = activeConvRef.current;
+      if (!currConv || !canSendMessages || isReadOnly) return;
       setActiveReactionMenu(null);
       setFullEmojiMenu(null);
       setEditingMessage(null);
       const isIncoming = Boolean(msg.isIncoming);
       const quoteAuthor = isIncoming
-        ? activeConv.isGroup
+        ? currConv.isGroup
           ? msg.senderName || "Group Member"
-          : activeConv.leadName || activeConv.profileName || activeConv.name || "Customer"
+          : currConv.leadName || currConv.profileName || currConv.name || "Customer"
         : "You";
 
       setReplyingTo({
@@ -1429,7 +2074,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         }, 180);
       }
     },
-    [activeConv, canSendMessages, isReadOnly]
+    [canSendMessages, isReadOnly, setEditingMessage, setReplyingTo]
   );
 
   const handleSelectConv = useCallback(
@@ -1437,11 +2082,11 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       setActiveChatId(id);
       setMobileView("chat");
       setShowDetailsPanel(false);
-      if (isOperationInbox) {
+      if (isDedicatedWaInbox) {
         markConversationAsRead(id);
       }
     },
-    [setActiveChatId, isOperationInbox, markConversationAsRead]
+    [setActiveChatId, isDedicatedWaInbox, markConversationAsRead]
   );
 
   const handleBackToList = () => {
@@ -1518,7 +2163,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
 
   const handleMarkAsUnread = useCallback(
     async (convId: string) => {
-      if (!isOperationInbox || isReadOnly || !convId) return;
+      if (!isDedicatedWaInbox || isReadOnly || !convId) return;
       const { conversations: currConvs, activeChatId: currActiveId } = bucketCtxRef.current;
       const target = currConvs.find((c) => c.id === convId);
       if (!target || isConversationDone(target) || isConversationArchived(target)) return;
@@ -1557,7 +2202,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       });
     },
     [
-      isOperationInbox,
+      isDedicatedWaInbox,
       isReadOnly,
       markConversationAsUnread,
       markConversationAsRead,
@@ -1571,22 +2216,17 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       if (!canDownloadChat || !targetConv || downloadingConvId === targetConv.id) return;
 
       let exportTarget: ExportConversationInput = targetConv;
+      const hasMoreOnServer = Boolean(chatPaginationById[targetConv.id]?.hasMore);
       const hasLoadedMessages =
-        Array.isArray(targetConv.messages) && targetConv.messages.length > 0;
+        Array.isArray(targetConv.messages) && targetConv.messages.length > 0 && !hasMoreOnServer;
 
       if (!hasLoadedMessages) {
         setDownloadingConvId(targetConv.id);
         try {
           const encodedId = encodeURIComponent(targetConv.id);
-          let res = await authFetch(`/api/messages/${encodedId}`, {
+          const res = await fetchWithApiFallback(authFetch, `/messages/${encodedId}`, {
             cache: "no-store",
-          }).catch(() => null);
-          if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-            res = await authFetch(
-              `https://api.tchaikovskyschool.com/crm-api/messages/${encodedId}`,
-              { cache: "no-store" }
-            ).catch(() => null);
-          }
+          });
           if (!res || !res.ok) {
             throw new Error("Could not load conversation messages.");
           }
@@ -1627,7 +2267,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         message: `Downloaded conversation for ${displayLabel}`,
       });
     },
-    [authFetch, canDownloadChat, downloadingConvId, inboxMode, labels]
+    [authFetch, canDownloadChat, chatPaginationById, downloadingConvId, inboxMode, labels]
   );
 
   const handleToggleSavedSingle = useCallback(
@@ -1767,6 +2407,37 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     [canDownloadChat, exportFormat, fetchConversationsForBatchExport, inboxMode, isBatchDownloading, labels]
   );
 
+  const showGroupInfoSide = Boolean(
+    activeConv && groupInfoModalState.open && activeConv.isGroup && activeConv.channel === "WA"
+  );
+  const detailsPresentation = resolveDetailsPanelPresentation({
+    isMdUp,
+    canDock: canDockDetails,
+    isDesktopCollapsed: isDesktopDetailsCollapsed,
+    isOverlayOpen: showDetailsPanel,
+    isGroupInfoOpen: showGroupInfoSide,
+  });
+  const isDetailsPanelOpen = detailsPresentation.mode !== "collapsed";
+
+  const handleToggleDetailsPanel = useCallback(() => {
+    if (isDetailsPanelOpen) {
+      handleCollapseDetailsPanel();
+    } else {
+      handleExpandDetailsPanel();
+    }
+  }, [isDetailsPanelOpen, handleCollapseDetailsPanel, handleExpandDetailsPanel]);
+
+  useEffect(() => {
+    if (detailsPresentation.mode !== "overlay" || showGroupInfoSide) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowDetailsPanel(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [detailsPresentation.mode, showGroupInfoSide]);
+
   return (
     <div
       className="flex h-full overflow-hidden"
@@ -1776,91 +2447,106 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       <div
         className={`
           flex flex-col h-full min-h-0 overflow-hidden
-          w-full md:w-[300px] lg:w-[320px] xl:w-[340px] shrink-0
+          w-full md:w-[276px] lg:w-[288px] xl:w-[316px] 2xl:w-[340px] shrink-0
           ${mobileView === "list" ? "flex" : "hidden md:flex"}
         `}
         style={{ background: "var(--bg-card)", borderRight: "1px solid var(--border-main)" }}
       >
-        <div className="p-3.5 space-y-2.5" style={{ borderBottom: "1px solid var(--border-main)" }}>
-          <div className="relative flex items-center justify-between gap-2 flex-wrap">
-            <h1 className="text-[17px] font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
-              {isOperationInbox ? "Operation Inbox" : "Inbox"}
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full" style={{ background: "var(--bg-pill)", color: "var(--text-secondary)" }}>
+        <div className="px-3.5 py-3 space-y-2 shrink-0" style={{ borderBottom: "1px solid var(--border-main)" }}>
+          {/* Row 1: Title, Count, and Primary Action */}
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-[15px] font-bold flex items-center gap-1.5 min-w-0" style={{ color: "var(--text-primary)" }}>
+              <span className="truncate">{inboxTitle}</span>
+              <span
+                className="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0 tabular-nums"
+                style={{ background: "var(--bg-pill)", color: "var(--text-secondary)" }}
+              >
                 {filteredConversations.length}
-                {(searchQuery.trim() || isDateFiltered || isLabelFiltered) && ` of ${activeBucketTotal}`}
+                {(searchQuery.trim() || isDateFiltered || isLabelFiltered) && ` / ${activeBucketTotal}`}
               </span>
             </h1>
 
-            <div className="flex items-center gap-1.5 flex-wrap ms-auto">
-              {isOperationInbox && !isReadOnly && (
+            {isDedicatedWaInbox && !isReadOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpChatPhone("");
+                  setOpChatName("");
+                  setOpChatBranch("");
+                  setOpChatAgent(
+                    ((isOperationInbox && isOperation) || (isFinanceInbox && isFinance)) && user?.name
+                      ? user.name
+                      : "Unassigned"
+                  );
+                  setOpChatNotes("");
+                  setOpChatError(null);
+                  setShowNewOpChatModal(true);
+                }}
+                title={`Start new ${inboxAccountLabel} WhatsApp chat`}
+                className="min-h-[36px] sm:min-h-[26px] sm:h-[26px] px-2.5 rounded-md text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90 cursor-pointer shrink-0"
+                style={{ background: "var(--bg-banner)" }}
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>New chat</span>
+              </button>
+            )}
+          </div>
+
+          {/* Row 2: Compact Label & Date Filter Strip */}
+          <div className="relative flex items-center gap-1.5">
+            {/* Label Filter Popover */}
+            <div className="min-w-0 flex-1" ref={labelPopoverRef}>
+              <div
+                className="flex items-center w-full rounded-md overflow-hidden"
+                style={{
+                  background: isLabelFiltered ? "var(--bg-selected)" : "var(--bg-pill)",
+                  border: isLabelFiltered ? "1px solid var(--bg-banner)" : "1px solid var(--border-input)",
+                  color: isLabelFiltered ? "var(--bg-banner)" : "var(--text-secondary)",
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => {
-                    setOpChatPhone("");
-                    setOpChatName("");
-                    setOpChatBranch("");
-                    setOpChatAgent(isOperation && user?.name ? user.name : "Unassigned");
-                    setOpChatNotes("");
-                    setOpChatError(null);
-                    setShowNewOpChatModal(true);
+                    setShowDatePopover(false);
+                    setShowMoreFiltersPopover(false);
+                    setShowLabelPopover((prev) => !prev);
                   }}
-                  title="Start new Operation WhatsApp chat"
-                  className="min-h-[44px] sm:min-h-[22px] sm:h-[22px] px-2.5 sm:px-2 rounded-md bg-[#0066FF] hover:bg-[#0055D6] text-white text-[11px] sm:text-[10px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                  aria-expanded={showLabelPopover}
+                  aria-haspopup="dialog"
+                  title="Filter conversations by label"
+                  className="flex-1 min-w-0 min-h-[36px] sm:min-h-[26px] sm:h-[26px] px-2 text-[11px] font-medium flex items-center justify-between gap-1 transition-opacity cursor-pointer select-none hover:opacity-90"
                 >
-                  <Plus className="w-3 h-3 shrink-0" />
-                  <span>New chat</span>
-                </button>
-              )}
-              {/* Label Filter Popover */}
-              <div className="inline-block" ref={labelPopoverRef}>
-                <div
-                  className="inline-flex items-center rounded-md overflow-hidden"
-                  style={{
-                    background: isLabelFiltered ? "var(--bg-selected)" : "var(--bg-pill)",
-                    border: isLabelFiltered ? "1px solid var(--bg-banner)" : "1px solid var(--border-input)",
-                    color: isLabelFiltered ? "var(--bg-banner)" : "var(--text-secondary)",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowDatePopover(false);
-                      setShowLabelPopover((prev) => !prev);
-                    }}
-                    aria-expanded={showLabelPopover}
-                    aria-haspopup="dialog"
-                    title="Filter conversations by label"
-                    className="min-h-[44px] sm:min-h-[22px] sm:h-[22px] px-2 sm:px-1.5 text-[11px] sm:text-[10px] font-medium flex items-center gap-1 transition-opacity cursor-pointer select-none hover:opacity-90"
-                  >
-                    <Tag className="w-2.5 h-2.5 shrink-0" />
-                    <span className="truncate max-w-[82px] font-semibold leading-none">
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <Tag className="w-3 h-3 shrink-0" />
+                    <span className="truncate font-semibold leading-none">
                       {labelFilterDisplayText}
                     </span>
-                    <ChevronDown
-                      className={`w-2.5 h-2.5 opacity-70 transition-transform duration-150 shrink-0 ${
-                        showLabelPopover ? "rotate-180" : ""
-                      }`}
-                    />
+                  </span>
+                  <ChevronDown
+                    className={`w-3 h-3 opacity-70 transition-transform duration-150 shrink-0 ${
+                      showLabelPopover ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                {isLabelFiltered && (
+                  <button
+                    type="button"
+                    onClick={resetLabelFilter}
+                    aria-label="Clear label filter"
+                    title="Clear label filter"
+                    className="min-h-[36px] sm:min-h-[26px] sm:h-[26px] px-1.5 flex items-center justify-center transition-opacity hover:opacity-75 cursor-pointer shrink-0"
+                    style={{ borderInlineStart: "1px solid var(--border-input)" }}
+                  >
+                    <X className="w-3 h-3" />
                   </button>
-                  {isLabelFiltered && (
-                    <button
-                      type="button"
-                      onClick={resetLabelFilter}
-                      aria-label="Clear label filter"
-                      title="Clear label filter"
-                      className="min-h-[44px] sm:min-h-[22px] sm:h-[22px] px-1.5 sm:px-1 flex items-center justify-center transition-opacity hover:opacity-75 cursor-pointer"
-                      style={{ borderInlineStart: "1px solid var(--border-input)" }}
-                    >
-                      <X className="w-2.5 h-2.5" />
-                    </button>
-                  )}
-                </div>
+                )}
+              </div>
 
-                {showLabelPopover && (
-                  <div
-                    role="dialog"
-                    aria-label="Filter inbox by labels"
-                    className="absolute right-0 top-[calc(100%+4px)] z-50 w-[235px] max-w-full rounded-xl shadow-2xl p-2 flex flex-col gap-1.5"
+              {showLabelPopover && (
+                <div
+                  role="dialog"
+                  aria-label="Filter inbox by labels"
+                  className="absolute left-0 top-[calc(100%+4px)] z-50 w-[245px] max-w-full rounded-xl shadow-2xl p-2 flex flex-col gap-1.5"
                     style={{
                       background: "var(--bg-card)",
                       border: "1px solid var(--border-main)",
@@ -1899,7 +2585,9 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     <div className="max-h-[240px] overflow-y-auto space-y-1 pe-1 py-0.5">
                       {labels.length === 0 ? (
                         <p className="text-[11px] px-2 py-3 text-center" style={{ color: "var(--text-muted)" }}>
-                          No labels yet. Add labels from any lead&apos;s details panel.
+                          {isFinanceInbox
+                            ? "No Finance labels yet. Add labels from any chat\u2019s details panel."
+                            : "No labels yet. Add labels from any lead\u2019s details panel."}
                         </p>
                       ) : filteredLabelOptions.length === 0 ? (
                         <p className="text-[11px] px-2 py-3 text-center" style={{ color: "var(--text-muted)" }}>
@@ -1980,48 +2668,57 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 )}
               </div>
 
-              {/* Date Filter Popover */}
-              <div className="relative inline-block" ref={datePopoverRef}>
+            {/* Date Filter Popover */}
+            <div className="min-w-0 flex-1" ref={datePopoverRef}>
+              <div
+                className="flex items-center w-full rounded-md overflow-hidden"
+                style={{
+                  background: isDateFiltered ? "var(--bg-selected)" : "var(--bg-pill)",
+                  border: isDateFiltered ? "1px solid var(--bg-banner)" : "1px solid var(--border-input)",
+                  color: isDateFiltered ? "var(--bg-banner)" : "var(--text-secondary)",
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => {
                     setShowLabelPopover(false);
+                    setShowMoreFiltersPopover(false);
                     setShowDatePopover((prev) => !prev);
                   }}
-                  className="h-[22px] px-1.5 text-[10px] font-medium rounded-md flex items-center gap-1 transition-colors cursor-pointer select-none hover:opacity-90"
-                style={{
-                  background: isDateFiltered ? "rgba(0, 102, 255, 0.08)" : "var(--bg-pill)",
-                  border: isDateFiltered ? "1px solid #0066FF" : "1px solid var(--border-input)",
-                  color: isDateFiltered ? "#0066FF" : "var(--text-secondary)",
-                }}
-                title="Filter conversations by date"
-              >
-                <Calendar className="w-2.5 h-2.5 shrink-0" />
-                <span className="truncate max-w-[95px] font-semibold leading-none">
-                  {dateFilterDisplayLabel}
-                </span>
-                {isDateFiltered && (
-                  <span
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      resetDateFilter();
-                    }}
-                    className="hover:text-red-500 font-bold text-[9px] leading-none"
-                    title="Reset date filter"
-                  >
-                    ✕
+                  aria-expanded={showDatePopover}
+                  aria-haspopup="dialog"
+                  className="flex-1 min-w-0 min-h-[36px] sm:min-h-[26px] sm:h-[26px] px-2 text-[11px] font-medium flex items-center justify-between gap-1 transition-opacity cursor-pointer select-none hover:opacity-90"
+                  title="Filter conversations by date"
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <Calendar className="w-3 h-3 shrink-0" />
+                    <span className="truncate font-semibold leading-none">
+                      {dateFilterDisplayLabel}
+                    </span>
                   </span>
+                  <ChevronDown
+                    className={`w-3 h-3 opacity-70 transition-transform duration-150 shrink-0 ${
+                      showDatePopover ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                {isDateFiltered && (
+                  <button
+                    type="button"
+                    onClick={resetDateFilter}
+                    aria-label="Reset date filter"
+                    title="Reset date filter"
+                    className="min-h-[36px] sm:min-h-[26px] sm:h-[26px] px-1.5 flex items-center justify-center transition-opacity hover:opacity-75 cursor-pointer shrink-0"
+                    style={{ borderInlineStart: "1px solid var(--border-input)" }}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 )}
-                <ChevronDown
-                  className={`w-2.5 h-2.5 opacity-70 transition-transform duration-150 shrink-0 ${
-                    showDatePopover ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
+              </div>
 
               {showDatePopover && (
                 <div
-                  className="absolute right-0 top-[calc(100%+4px)] z-50 w-[235px] rounded-xl shadow-2xl p-2 flex flex-col gap-1.5 animate-in fade-in zoom-in-95 duration-150"
+                  className="absolute right-0 top-[calc(100%+4px)] z-50 w-[245px] max-w-full rounded-xl shadow-2xl p-2 flex flex-col gap-1.5 animate-in fade-in zoom-in-95 duration-150"
                   style={{
                     background: "var(--bg-card)",
                     border: "1px solid var(--border-main)",
@@ -2160,7 +2857,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                           resetDateFilter();
                           setShowDatePopover(false);
                         }}
-                        className="text-[10px] font-bold text-[#0066FF] hover:underline cursor-pointer shrink-0 ml-2"
+                        className="text-[10px] font-bold hover:underline cursor-pointer shrink-0 ml-2"
+                        style={{ color: "var(--bg-banner)" }}
                       >
                         Reset
                       </button>
@@ -2168,57 +2866,238 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   )}
                 </div>
               )}
-              </div>
             </div>
           </div>
 
-          {/* Filters */}
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Inbox filters">
-            {filters.map((filter) => {
-              const isSelected = activeFilter === filter;
-              const pillCount =
-                filter === "Saved"
-                  ? savedConvCount
-                  : filter === "DONE"
-                  ? bucketCounts.done
-                  : filter === "Archived"
-                  ? bucketCounts.archived
-                  : filter === "Groups"
-                  ? groupCount
-                  : filter === "Unread"
-                  ? unreadConvCount
-                  : null;
-              return (
-                <button
-                  key={filter}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => {
-                    setConfirmClearSaved(false);
-                    setActiveFilter(filter);
-                  }}
-                  className={`inline-flex items-center gap-1 text-[11px] sm:text-[10px] font-semibold px-2.5 sm:px-2 py-1.5 sm:py-0.5 min-h-[30px] sm:min-h-0 rounded-full transition-colors cursor-pointer ${
-                    isSelected ? "bg-[#0066FF] text-white" : "hover:opacity-90"
-                  }`}
-                  style={!isSelected ? { background: "var(--bg-pill)", color: "var(--text-secondary)" } : undefined}
+          {/* Row 3: Adaptive Single-Row Quick Filters (All + Top 3 Most-Used) + Grouped More Menu */}
+          {(() => {
+            const getFilterPillCount = (filter: InboxFilter): number | null => {
+              if (filter === "Saved") return savedConvCount;
+              if (filter === "DONE") return bucketCounts.done;
+              if (filter === "Archived") return bucketCounts.archived;
+              if (filter === "Groups") return groupCount;
+              if (filter === "Unread") return unreadConvCount;
+              return null;
+            };
+            const activeOverflowCount = isOverflowFilterActive
+              ? getFilterPillCount(activeFilter)
+              : null;
+            const hasOverflowFilters =
+              overflowViewFilters.length > 0 || overflowFolderFilters.length > 0;
+
+            return (
+              <div className="relative flex items-center gap-1">
+                <div
+                  className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar"
+                  role="tablist"
+                  aria-label="Inbox filters"
                 >
-                  <span>{filter}</span>
-                  {pillCount !== null && pillCount > 0 && (
-                    <span
-                      className="text-[9px] font-bold px-1 rounded-full leading-tight"
-                      style={{
-                        background: isSelected ? "rgba(255,255,255,0.22)" : "var(--bg-card)",
-                        color: isSelected ? "#ffffff" : "var(--text-secondary)",
+                  {pinnedFilters.map((filter) => {
+                    const isSelected = activeFilter === filter;
+                    const pillCount = getFilterPillCount(filter);
+                    return (
+                      <button
+                        key={filter}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        onClick={() => handleSelectInboxFilter(filter)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 min-h-[32px] sm:min-h-[24px] rounded-full transition-colors cursor-pointer shrink-0 whitespace-nowrap hover:opacity-90"
+                        style={
+                          isSelected
+                            ? { background: "var(--bg-banner)", color: "#ffffff" }
+                            : { background: "var(--bg-pill)", color: "var(--text-secondary)" }
+                        }
+                      >
+                        <span>{filter}</span>
+                        {pillCount !== null && pillCount > 0 && (
+                          <span
+                            className="text-[9px] font-bold px-1 rounded-full leading-tight tabular-nums"
+                            style={{
+                              background: isSelected ? "rgba(255,255,255,0.22)" : "var(--bg-card)",
+                              color: isSelected ? "#ffffff" : "var(--text-secondary)",
+                            }}
+                          >
+                            {pillCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {hasOverflowFilters && (
+                  <div className="shrink-0" ref={moreFiltersPopoverRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowLabelPopover(false);
+                        setShowDatePopover(false);
+                        setShowMoreFiltersPopover((prev) => !prev);
                       }}
+                      aria-expanded={showMoreFiltersPopover}
+                      aria-haspopup="menu"
+                      title={
+                        isOverflowFilterActive
+                          ? `Filtered by ${activeFilter} — click for more filters`
+                          : "More filters and folders"
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 min-h-[32px] sm:min-h-[24px] rounded-full transition-colors cursor-pointer whitespace-nowrap hover:opacity-90"
+                      style={
+                        isOverflowFilterActive
+                          ? { background: "var(--bg-banner)", color: "#ffffff" }
+                          : {
+                              background: "var(--bg-pill)",
+                              border: "1px solid var(--border-input)",
+                              color: "var(--text-secondary)",
+                            }
+                      }
                     >
-                      {pillCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                      <span>{isOverflowFilterActive ? activeFilter : "More"}</span>
+                      {isOverflowFilterActive &&
+                        activeOverflowCount !== null &&
+                        activeOverflowCount > 0 && (
+                          <span
+                            className="text-[9px] font-bold px-1 rounded-full leading-tight tabular-nums"
+                            style={{ background: "rgba(255,255,255,0.22)", color: "#ffffff" }}
+                          >
+                            {activeOverflowCount}
+                          </span>
+                        )}
+                      <ChevronDown
+                        className={`w-3 h-3 opacity-75 transition-transform duration-150 shrink-0 ${
+                          showMoreFiltersPopover ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+
+                    {showMoreFiltersPopover && (
+                      <div
+                        role="menu"
+                        aria-label="More inbox filters"
+                        className="absolute right-0 top-[calc(100%+6px)] z-50 w-[212px] rounded-xl shadow-2xl p-1.5 flex flex-col gap-1"
+                        style={{
+                          background: "var(--bg-card)",
+                          border: "1px solid var(--border-main)",
+                        }}
+                      >
+                        {overflowViewFilters.length > 0 && (
+                          <div className="space-y-0.5">
+                            <p
+                              className="px-2 pt-1 pb-0.5 text-[9px] font-bold uppercase tracking-wider"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Filters
+                            </p>
+                            {overflowViewFilters.map((filter) => {
+                              const isSelected = activeFilter === filter;
+                              const pillCount = getFilterPillCount(filter);
+                              return (
+                                <button
+                                  key={filter}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={isSelected}
+                                  onClick={() => handleSelectInboxFilter(filter)}
+                                  className="w-full min-h-[38px] sm:min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                                  style={
+                                    isSelected
+                                      ? { background: "var(--bg-selected)", color: "var(--text-primary)" }
+                                      : { color: "var(--text-primary)" }
+                                  }
+                                >
+                                  <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                    {isSelected && (
+                                      <Check
+                                        className="w-3.5 h-3.5 shrink-0"
+                                        style={{ color: "var(--bg-banner)" }}
+                                      />
+                                    )}
+                                    <span className="truncate">{filter}</span>
+                                  </span>
+                                  {pillCount !== null && pillCount > 0 && (
+                                    <span
+                                      className="text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0"
+                                      style={{
+                                        background: "var(--bg-pill)",
+                                        color: "var(--text-secondary)",
+                                      }}
+                                    >
+                                      {pillCount}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {overflowFolderFilters.length > 0 && (
+                          <div
+                            className={`space-y-0.5 ${
+                              overflowViewFilters.length > 0 ? "pt-1 mt-0.5" : ""
+                            }`}
+                            style={
+                              overflowViewFilters.length > 0
+                                ? { borderTop: "1px solid var(--border-main)" }
+                                : undefined
+                            }
+                          >
+                            <p
+                              className="px-2 pt-1 pb-0.5 text-[9px] font-bold uppercase tracking-wider"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              Folders
+                            </p>
+                            {overflowFolderFilters.map((filter) => {
+                              const isSelected = activeFilter === filter;
+                              const pillCount = getFilterPillCount(filter);
+                              return (
+                                <button
+                                  key={filter}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={isSelected}
+                                  onClick={() => handleSelectInboxFilter(filter)}
+                                  className="w-full min-h-[38px] sm:min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                                  style={
+                                    isSelected
+                                      ? { background: "var(--bg-selected)", color: "var(--text-primary)" }
+                                      : { color: "var(--text-primary)" }
+                                  }
+                                >
+                                  <span className="flex items-center gap-1.5 min-w-0 truncate">
+                                    {isSelected && (
+                                      <Check
+                                        className="w-3.5 h-3.5 shrink-0"
+                                        style={{ color: "var(--bg-banner)" }}
+                                      />
+                                    )}
+                                    <span className="truncate">{filter}</span>
+                                  </span>
+                                  {pillCount !== null && pillCount > 0 && (
+                                    <span
+                                      className="text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums shrink-0"
+                                      style={{
+                                        background: "var(--bg-pill)",
+                                        color: "var(--text-secondary)",
+                                      }}
+                                    >
+                                      {pillCount}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Persistent Batch Export Bar on Saved Tab */}
@@ -2332,7 +3211,69 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           </div>
         )}
 
-        <div ref={convListScrollRef} className="flex-1 min-h-0 overflow-y-auto relative">
+        {showWaDisconnectedBanner && waDisconnectedNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="px-3.5 py-2.5 shrink-0 flex flex-col gap-2"
+            style={{
+              background: "var(--label-amber-bg)",
+              borderBottom: "1px solid var(--label-amber-border)",
+            }}
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <span
+                aria-hidden="true"
+                className="mt-1 w-2 h-2 rounded-full shrink-0"
+                style={{ background: "var(--label-amber-dot)" }}
+              />
+              <div className="min-w-0 flex-1">
+                <p
+                  className="text-[12px] font-semibold leading-tight"
+                  style={{ color: "var(--label-amber-text)" }}
+                >
+                  {waDisconnectedNotice.title}
+                </p>
+                <p
+                  className="text-[11px] leading-snug mt-0.5"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {waDisconnectedNotice.description}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshWhatsAppStatuses();
+                }}
+                aria-label="Refresh WhatsApp connection status"
+                title="Check connection status"
+                className="min-w-[32px] min-h-[32px] sm:min-w-[24px] sm:min-h-[24px] rounded-md flex items-center justify-center shrink-0 hover:opacity-75 transition-opacity cursor-pointer"
+                style={{ color: "var(--label-amber-text)" }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {!isReadOnly && (
+              <a
+                href={waDisconnectedNotice.portalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] sm:min-h-[30px] px-3 py-1.5 rounded-md text-[12px] sm:text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 text-white transition-opacity hover:opacity-90 w-full"
+                style={{ background: "var(--bg-banner)" }}
+              >
+                <span>{waDisconnectedNotice.actionLabel}</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
+            )}
+          </div>
+        )}
+
+        <div
+          ref={convListScrollRef}
+          onScroll={handleConvListScroll}
+          className="flex-1 min-h-0 overflow-y-auto relative"
+        >
           {filteredConversations.length === 0 ? (
             <div className="p-6 text-center">
               <div className="w-10 h-10 mx-auto mb-2 rounded-full flex items-center justify-center" style={{ background: "var(--bg-pill)" }}>
@@ -2350,7 +3291,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </div>
               <p className="text-[13px] font-semibold" style={{ color: "var(--text-primary)" }}>
                 {searchQuery || isLabelFiltered
-                  ? isOperationInbox
+                  ? isDedicatedWaInbox
                     ? "No conversations found"
                     : "No leads found"
                   : activeFilter === "Saved"
@@ -2379,7 +3320,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   : activeFilter === "Saved"
                   ? "Open a conversation and choose Save to download from the Actions menu."
                   : activeFilter === "Groups"
-                  ? "WhatsApp groups connected to Operation WhatsApp appear here."
+                  ? `WhatsApp groups connected to ${inboxAccountLabel} WhatsApp appear here.`
                   : activeFilter === "Unread"
                   ? "Conversations with unread incoming messages appear here."
                   : activeFilter === "DONE"
@@ -2461,54 +3402,66 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </div>
             </div>
           ) : (
-            filteredConversations.map((conv) => {
-              const isActive = conv.id === activeChatId;
-              const timeStr = formatLastMessageTime(conv.lastMessageAt);
-              const hasGroupActivity = Boolean(
-                (conv.lastMessageText && conv.lastMessageText.trim()) ||
-                Number(conv.unreadCount) > 0 ||
-                (Array.isArray(conv.messages) && conv.messages.length > 0)
-              );
-              const showLeadTimer = Boolean(timeStr) && (!conv.isGroup || hasGroupActivity) && isLastMessageFromLead(conv);
-              const convDone = isConversationDone(conv);
-              const convArchived = isConversationArchived(conv);
-              const convSaved = Boolean(conv.savedForAgent);
-              const cardAvatarUrl = getConversationAvatarUrl(conv);
-              const isCardAvatarFailed = Boolean(cardAvatarUrl && failedAvatarUrls[cardAvatarUrl]);
-              const subtitle = conv.isGroup
-                ? `Group · ${conv.agent}`
-                : conv.leadName && conv.leadName !== conv.name
-                ? `${conv.leadName} · ${conv.agent}`
-                : conv.phone && isRealPhone(conv.phone) && conv.phone !== conv.name
-                ? `${conv.phone} · ${conv.agent}`
-                : conv.agent;
+            <>
+              {virtualListWindow.topSpacer > 0 && (
+                <div style={{ height: virtualListWindow.topSpacer }} aria-hidden="true" />
+              )}
+              {visibleConversationSlice.map((conv) => {
+                const isActive = conv.id === activeChatId;
+                const hasTimestamp = normalizeTimestampMs(conv.lastMessageAt) !== null;
+                const hasGroupActivity = Boolean(
+                  (conv.lastMessageText && conv.lastMessageText.trim()) ||
+                  Number(conv.unreadCount) > 0 ||
+                  (Array.isArray(conv.messages) && conv.messages.length > 0)
+                );
+                const showLeadTimer = hasTimestamp && (!conv.isGroup || hasGroupActivity) && isLastMessageFromLead(conv);
+                const convDone = isConversationDone(conv);
+                const convArchived = isConversationArchived(conv);
+                const convSaved = Boolean(conv.savedForAgent);
+                const cardAvatarUrl = getConversationAvatarUrl(conv);
+                const isCardAvatarFailed = Boolean(cardAvatarUrl && failedAvatarUrls[cardAvatarUrl]);
+                const subtitle = conv.isGroup
+                  ? `Group · ${conv.agent}`
+                  : conv.leadName && conv.leadName !== conv.name
+                  ? `${conv.leadName} · ${conv.agent}`
+                  : conv.phone && isRealPhone(conv.phone) && conv.phone !== conv.name
+                  ? `${conv.phone} · ${conv.agent}`
+                  : conv.agent;
 
-              return (
-                <InboxConversationCard
-                  key={conv.id}
-                  conv={conv}
-                  isActive={isActive}
-                  timeStr={timeStr}
-                  showLeadTimer={showLeadTimer}
-                  convDone={convDone}
-                  convArchived={convArchived}
-                  convSaved={convSaved}
-                  subtitle={subtitle}
-                  avatarUrl={cardAvatarUrl}
-                  isAvatarFailed={isCardAvatarFailed}
-                  isReadOnly={isReadOnly}
-                  canDownloadChat={canDownloadChat}
-                  labels={labels}
-                  onSelect={handleSelectConv}
-                  onApplyBucketChange={applyInboxBucketChange}
-                  onMarkAsUnread={
-                    isOperationInbox && !isReadOnly ? handleMarkAsUnread : undefined
-                  }
-                  onAvatarError={handleAvatarImageError}
-                  registerAvatarObserver={registerAvatarObserver}
-                />
-              );
-            })
+                return (
+                  <InboxConversationCard
+                    key={conv.id}
+                    conv={conv}
+                    isActive={isActive}
+                    lastMessageAt={conv.lastMessageAt}
+                    showLeadTimer={showLeadTimer}
+                    convDone={convDone}
+                    convArchived={convArchived}
+                    convSaved={convSaved}
+                    subtitle={subtitle}
+                    draftScope={isReadOnly ? null : draftScope}
+                    hideDraftPreview={isActive && (isMdUp || mobileView === "chat")}
+                    avatarUrl={cardAvatarUrl}
+                    isAvatarFailed={isCardAvatarFailed}
+                    isReadOnly={isReadOnly}
+                    canDownloadChat={canDownloadChat}
+                    labels={labels}
+                    onSelect={handleSelectConv}
+                    onPrefetch={prefetchChatMessages}
+                    onMeasureHeight={handleMeasureCardHeight}
+                    onApplyBucketChange={applyInboxBucketChange}
+                    onMarkAsUnread={
+                      isDedicatedWaInbox && !isReadOnly ? handleMarkAsUnread : undefined
+                    }
+                    onAvatarError={handleAvatarImageError}
+                    registerAvatarObserver={registerAvatarObserver}
+                  />
+                );
+              })}
+              {virtualListWindow.bottomSpacer > 0 && (
+                <div style={{ height: virtualListWindow.bottomSpacer }} aria-hidden="true" />
+              )}
+            </>
           )}
         </div>
       </div>
@@ -2597,6 +3550,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                         name={activeConv.name}
                         leadName={activeConv.leadName}
                         isGroup={Boolean(activeConv.isGroup)}
+                        size="md"
                         eager
                         isFailed={isHeaderAvatarFailed}
                         onImageError={handleAvatarImageError}
@@ -2770,7 +3724,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     savedCount={savedConvCount}
                     canManageBuckets={!isReadOnly}
                     canMarkUnseen={
-                      isOperationInbox &&
+                      isDedicatedWaInbox &&
                       !isReadOnly &&
                       !isConversationDone(activeConv) &&
                       !isConversationArchived(activeConv) &&
@@ -2797,16 +3751,25 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   />
                 )}
 
-                {/* Details toggle button — mobile & tablet */}
+                {/* Details panel toggle button — phones only (md+ uses the right rail / panel header control) */}
                 <button
                   type="button"
-                  onClick={() => setShowDetailsPanel(true)}
-                  aria-label="Contact details"
-                  className="lg:hidden min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-md transition-colors"
-                  style={{ color: "var(--text-secondary)", background: "var(--bg-pill)" }}
-                  title="Contact details"
+                  onClick={handleToggleDetailsPanel}
+                  aria-label={isDetailsPanelOpen ? "Collapse contact details" : "Expand contact details"}
+                  aria-expanded={isDetailsPanelOpen}
+                  className="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center p-1.5 rounded-md transition-colors cursor-pointer hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                  style={
+                    isDetailsPanelOpen
+                      ? { color: "var(--bg-banner)", background: "var(--bg-selected)" }
+                      : { color: "var(--text-secondary)", background: "var(--bg-pill)" }
+                  }
+                  title={isDetailsPanelOpen ? "Collapse details" : "Expand details"}
                 >
-                  <Info className="w-4 h-4" />
+                  {isDetailsPanelOpen ? (
+                    <PanelRightClose className="w-4 h-4" />
+                  ) : (
+                    <PanelRightOpen className="w-4 h-4" />
+                  )}
                 </button>
               </div>
             </div>
@@ -2866,855 +3829,140 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               className="flex-1 min-h-0 overflow-y-auto relative p-4 md:p-6 flex flex-col gap-4"
             >
               {activeConv.messages.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-12">
+                !loadedChatIds[activeConv.id] ? (
                   <div
-                    className="max-w-sm w-full rounded-xl p-5"
-                    style={{ background: "var(--bg-card)", border: "1px solid var(--border-main)" }}
+                    role="status"
+                    aria-label="Loading conversation messages"
+                    className="flex-1 flex flex-col justify-end gap-4 py-4"
                   >
-                    <p className="text-[13px] font-semibold mb-1" style={{ color: "var(--text-primary)" }}>
-                      {activeConv.leadName && activeConv.leadName !== activeConv.name
-                        ? `${activeConv.leadName} (${activeConv.name})`
-                        : activeConv.name}
-                    </p>
-                    <p className="text-[12px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                      {isReadOnly
-                        ? "No messages in this conversation yet."
-                        : activeConv.isGroup
-                        ? "No messages synced in this group yet. Send a message below, or new group messages will appear here live."
-                        : "No messages in this conversation yet. Send a WhatsApp message below to start chatting with this lead."}
-                    </p>
-                    {activeConv.notes && (
+                    <div className="flex flex-col items-start gap-1.5">
                       <div
-                        className="mt-3 pt-3 text-left text-[11px] whitespace-pre-wrap"
-                        style={{ borderTop: "1px solid var(--border-main)", color: "var(--text-secondary)" }}
-                      >
-                        {activeConv.notes}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : null}
-              {(() => {
-                const convPhone = extractPhoneFromConversation(activeConv);
-                const visibleMessages = activeConv.messages.filter(
-                  (m) => getWhatsAppGhostDisplayMode(m, activeConv.channel) !== "hide"
-                );
-                const dateDividerLabels = buildChatDateDividerLabels(visibleMessages);
-                return visibleMessages.map((msg, msgIdx) => {
-                  const dateDividerLabel = dateDividerLabels[msgIdx];
-                  const timeTooltip = formatChatMessageTooltip(msg.timestamp, msg.time);
-                  const ghostMode = getWhatsAppGhostDisplayMode(msg, activeConv.channel);
-                  const hasTemplateAttachment = (msg.attachments || []).some(isTemplateAttachmentLike);
-                  const hasSharedPostAttachment = (msg.attachments || []).some(
-                    (a: any) => a.type === "ig_post" || a.type === "ig_reel" || a.type === "share"
-                  );
-                  const hasMediaAttachment = (msg.attachments || []).some(isMediaAttachmentLike);
-                  const shouldRenderFallbackCard = shouldRenderLegacyTemplateFallback(msg, activeConv.channel);
-
-                  let showPlainText = Boolean(msg.text && !isPlaceholderMessageText(msg.text));
-                  if (showPlainText && hasMediaAttachment && msg.attachments) {
-                    const trimmedMsgText = msg.text.trim();
-                    const matchesAttachmentFileName = msg.attachments.some(
-                      (a: any) => a.fileName && a.fileName.trim() === trimmedMsgText
-                    );
-                    if (matchesAttachmentFileName) {
-                      showPlainText = false;
-                    }
-                  }
-                  if (hasSharedPostAttachment && msg.text) {
-                    const lowerText = msg.text.trim().toLowerCase();
-                    if (
-                      lowerText === "shared post/reel" ||
-                      lowerText === "[shared post/reel]" ||
-                      lowerText === "🔗 [shared post/reel]" ||
-                      lowerText.includes("shared post/reel")
-                    ) {
-                      showPlainText = false;
-                    }
-                  }
-                  if (showPlainText && hasTemplateAttachment) {
-                    const firstTemplateAtt = msg.attachments?.find(isTemplateAttachmentLike);
-                    const parsed = parseTemplateAttachment(firstTemplateAtt, msg.isIncoming, convPhone);
-                    if (parsed.length > 0 && parsed[0].title.trim() === msg.text.trim()) {
-                      showPlainText = false;
-                    }
-                  }
-
-                  const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
-                  const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
-                  const isDeletedMsg = Boolean(msg.isDeleted);
-                  const canEditThisMessage =
-                    !isReadOnly &&
-                    !isDeletedMsg &&
-                    !msg.isIncoming &&
-                    showPlainText &&
-                    activeConv.channel === "WA" &&
-                    (!msg.timestamp || Date.now() - msg.timestamp <= FIFTEEN_MINUTES_MS);
-                  const canUnsendThisMessage =
-                    !isReadOnly &&
-                    !isDeletedMsg &&
-                    !msg.isIncoming &&
-                    !msg.id.startsWith("temp_") &&
-                    activeConv.channel === "WA" &&
-                    (!msg.timestamp || Date.now() - msg.timestamp <= FORTY_EIGHT_HOURS_MS);
-                  const canReplyToThisMessage = !isReadOnly && !isDeletedMsg;
-                  const canReactToThisMessage = !isReadOnly && !isDeletedMsg && activeConv.channel === "WA";
-                  const isEditingThis = editingMessage?.id === msg.id;
-                  const isReplyingToThis = replyingTo?.id === msg.id;
-                  const isReactionOpen = activeReactionMenu?.msgId === msg.id;
-                  const isFullPickerOpen = fullEmojiMenu?.msgId === msg.id;
-                  const reactions = msg.reactions || [];
-                  const myReactionEmoji = reactions.find((r) => r.fromMe)?.emoji || null;
-
-                  // Group reactions by emoji for the WhatsApp pill badge
-                  const groupedReactions = reactions.reduce<
-                    { emoji: string; count: number; hasMe: boolean; senders: string[] }[]
-                  >((acc, r) => {
-                    if (!r.emoji) return acc;
-                    const existing = acc.find((item) => item.emoji === r.emoji);
-                    const senderLabel = r.fromMe ? "You" : r.sender || activeConv.name || "Contact";
-                    if (existing) {
-                      existing.count += 1;
-                      if (r.fromMe) existing.hasMe = true;
-                      existing.senders.push(senderLabel);
-                    } else {
-                      acc.push({
-                        emoji: r.emoji,
-                        count: 1,
-                        hasMe: Boolean(r.fromMe),
-                        senders: [senderLabel],
-                      });
-                    }
-                    return acc;
-                  }, []);
-
-                  return (
-                    <React.Fragment key={msg.id}>
-                      {dateDividerLabel && <ChatDateDivider label={dateDividerLabel} />}
-                      <div
-                        id={`msg-${msg.id}`}
-                      onDoubleClick={(e) => {
-                        if (!canReplyToThisMessage) return;
-                        const targetEl = e.target as HTMLElement | null;
-                        // Ignore if user double-clicked inside the message bubble, buttons, links or menus
-                        if (
-                          targetEl?.closest(
-                            "[data-msg-bubble], button, a, audio, video, img, input, textarea, select, [data-no-row-reply]"
-                          )
-                        ) {
-                          return;
-                        }
-                        handleStartReply(msg);
-                      }}
-                      className={`group relative flex flex-col w-full py-0.5 select-none ${
-                        msg.isIncoming ? "items-start" : "items-end"
-                      } ${groupedReactions.length > 0 ? "mb-2" : ""}`}
-                      title={canReplyToThisMessage ? "Double-click row to reply" : undefined}
-                    >
-                      {activeConv.isGroup && msg.isIncoming && (
-                        <span
-                          className="text-[11px] font-semibold mb-1 px-1.5"
-                          style={{ color: "#0066FF" }}
-                        >
-                          {msg.senderName || "Group Member"}
-                        </span>
-                      )}
-                      {!msg.isIncoming && msg.senderName && (
-                        <span
-                          className="text-[11px] font-medium mb-1 px-1.5"
-                          style={{ color: "var(--text-secondary)" }}
-                        >
-                          {msg.senderName}
-                        </span>
-                      )}
-
-                      <div
-                        data-msg-bubble-row
-                        className={`relative flex items-center gap-1.5 max-w-full ${
-                          msg.isIncoming ? "flex-row" : "flex-row-reverse"
-                        }`}
-                      >
-                        {/* Floating WhatsApp Quick Reaction Bar (👍 ❤️ 😂 😮 😢 🙏 +) — viewport-clamped so it NEVER clips under header */}
-                        {isReactionOpen && activeReactionMenu && (
-                          <div
-                            onClick={(e) => e.stopPropagation()}
-                            className="fixed z-[65] flex items-center gap-1 px-2.5 py-1.5 rounded-full shadow-2xl border select-none animate-in fade-in zoom-in-95 duration-100"
-                            style={{
-                              background: "var(--bg-card)",
-                              borderColor: "var(--border-main)",
-                              boxShadow: "0 10px 28px rgba(0,0,0,0.28)",
-                              ...activeReactionMenu.style,
-                            }}
-                          >
-                            {WHATSAPP_QUICK_REACTIONS.map((emoji) => {
-                              const isSelected = myReactionEmoji === emoji;
-                              return (
-                                <button
-                                  key={emoji}
-                                  type="button"
-                                  onClick={() => handleReactToMessage(msg.id, emoji)}
-                                  className={`w-8 h-8 flex items-center justify-center text-[20px] rounded-full border transition-colors cursor-pointer ${
-                                    isSelected
-                                      ? "border-[#0066FF] bg-[var(--bg-selected)]"
-                                      : "border-transparent hover:border-[#0066FF]"
-                                  }`}
-                                  title={isSelected ? `Remove ${emoji} reaction` : `React with ${emoji}`}
-                                >
-                                  {emoji}
-                                </button>
-                              );
-                            })}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const pickerStyle = computeFullPickerStyle(
-                                  activeReactionMenu.anchorRect,
-                                  activeReactionMenu.isIncoming
-                                );
-                                setActiveReactionMenu(null);
-                                setFullEmojiMenu({ msgId: msg.id, style: pickerStyle });
-                              }}
-                              title="More emojis"
-                              className="w-7 h-7 flex items-center justify-center rounded-full border transition-colors cursor-pointer ml-0.5"
-                              style={{
-                                background: "var(--bg-pill)",
-                                color: "var(--text-primary)",
-                                borderColor: "var(--border-input)",
-                              }}
-                              onMouseEnter={(e) => {
-                                e.currentTarget.style.borderColor = "#0066FF";
-                              }}
-                              onMouseLeave={(e) => {
-                                e.currentTarget.style.borderColor = "var(--border-input)";
-                              }}
-                            >
-                              <Plus className="w-4 h-4" />
-                            </button>
-                          </div>
-                        )}
-
-                        {/* Full Emoji Picker when "+" is clicked on a message reaction bar */}
-                        {isFullPickerOpen && fullEmojiMenu && (
-                          <EmojiPicker
-                            onSelect={(emoji) => handleReactToMessage(msg.id, emoji)}
-                            onClose={() => setFullEmojiMenu(null)}
-                            fixedStyle={fullEmojiMenu.style}
-                          />
-                        )}
-
-                        {/* Message Bubble */}
-                        <div
-                          data-msg-bubble
-                          className={`relative select-text ${
-                            hasTemplateAttachment || shouldRenderFallbackCard || hasSharedPostAttachment
-                              ? "max-w-[88%] sm:max-w-[300px] p-2 sm:p-2.5"
-                              : "max-w-[85%] md:max-w-[460px] lg:max-w-[540px] px-4 py-3"
-                          } rounded-2xl transition-all ${
-                            msg.isIncoming ? "rounded-tl-sm" : "rounded-tr-sm"
-                          } ${isEditingThis ? "ring-2 ring-[#0066FF]" : ""}`}
-                          style={{
-                            background: msg.isIncoming ? "var(--bg-chat-incoming)" : "var(--bg-chat-outgoing)",
-                            border: msg.isIncoming ? "1px solid var(--border-main)" : "none",
-                            boxShadow: "var(--shadow-card)",
-                          }}
-                        >
-                          {/* Threaded Quoted Message Card */}
-                          {msg.replyTo && (() => {
-                            const referencedMsg = msg.replyTo.id
-                              ? activeConv.messages.find((m) => m.id === msg.replyTo!.id)
-                              : null;
-                            const isQuotingIncoming = referencedMsg
-                              ? referencedMsg.isIncoming
-                              : msg.replyTo.isIncoming !== false &&
-                                msg.replyTo.senderName !== "You" &&
-                                msg.replyTo.senderName !== "Staff";
-
-                            const incomingFallbackAuthor = activeConv.isGroup
-                              ? "Group Member"
-                              : activeConv.leadName || activeConv.profileName || activeConv.name || "Customer";
-                            const authorName = isQuotingIncoming
-                              ? (referencedMsg
-                                  ? referencedMsg.senderName || incomingFallbackAuthor
-                                  : msg.replyTo.senderName || incomingFallbackAuthor)
-                              : "You";
-                            const quoteText =
-                              msg.replyTo.text && msg.replyTo.text !== "Attachment"
-                                ? msg.replyTo.text
-                                : referencedMsg?.text || (referencedMsg?.attachments?.length ? "Attachment" : msg.replyTo.text || "Message");
-
-                            return (
-                              <div
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  scrollToMessage(msg.replyTo!.id);
-                                }}
-                                className="mb-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition-all hover:opacity-90 select-none flex flex-col gap-0.5 border-s-[3px] text-left"
-                                style={{
-                                  background: msg.isIncoming
-                                    ? "rgba(0,0,0,0.06)"
-                                    : "rgba(255,255,255,0.18)",
-                                  borderInlineStartColor:
-                                    activeConv.channel === "WA"
-                                      ? "#25D366"
-                                      : activeConv.channel === "IG"
-                                      ? "#E1306C"
-                                      : "#0066FF",
-                                }}
-                                title="Click to view quoted message"
-                              >
-                                <p
-                                  className="text-[11px] font-semibold leading-tight truncate"
-                                  style={{
-                                    color:
-                                      activeConv.channel === "WA"
-                                        ? (msg.isIncoming ? "#128C7E" : "var(--text-chat-outgoing)")
-                                        : activeConv.channel === "IG"
-                                        ? "#E1306C"
-                                        : "#0066FF",
-                                  }}
-                                >
-                                  {authorName}
-                                </p>
-                                <p
-                                  className="text-[12px] line-clamp-2 break-words leading-snug"
-                                  style={{
-                                    color: msg.isIncoming
-                                      ? "var(--text-chat-incoming)"
-                                      : "var(--text-chat-outgoing)",
-                                    opacity: 0.92,
-                                  }}
-                                  dir="auto"
-                                >
-                                  {activeConv.channel === "WA" && activeConv.isGroup
-                                    ? renderWhatsAppText(quoteText, {
-                                        mentions: referencedMsg?.mentions,
-                                        mentionAll: referencedMsg?.mentionAll,
-                                        participants: activeConv.groupParticipants,
-                                      })
-                                    : quoteText}
-                                </p>
-                              </div>
-                            );
-                          })()}
-
-                          {/* Deleted Message Placeholder (WhatsApp Unsend for Everyone) */}
-                          {isDeletedMsg ? (
-                            <p
-                              className="text-[13px] md:text-[14px] italic flex items-center gap-1.5 select-none opacity-80"
-                              style={{
-                                color: msg.isIncoming
-                                  ? "var(--text-secondary)"
-                                  : "var(--text-chat-outgoing)",
-                              }}
-                            >
-                              <Trash2 className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                              <span>This message was deleted</span>
-                            </p>
-                          ) : (
-                            <>
-                              {/* Media attachments (photos, files/documents, voice notes, video) */}
-                              {msg.attachments && msg.attachments.length > 0 && (
-                                <div className="flex flex-col gap-2 mb-1.5">
-                                  {msg.attachments.map((att: any, idx: number) => {
-                                    if (isTemplateAttachmentLike(att)) return null;
-                                    const url = att.previewUrl || att.payload?.url || att.url;
-                                    const fileName =
-                                      att.fileName ||
-                                      att.payload?.title ||
-                                      att.title ||
-                                      (att.type === "file" && msg.text && !isPlaceholderMessageText(msg.text)
-                                        ? msg.text
-                                        : undefined);
-                                    const fileSizeStr = formatFileSize(att.fileSize);
-                                    const downloadUrl =
-                                      url && !url.startsWith("blob:")
-                                        ? `${url}${url.includes("?") ? "&" : "?"}download=1&name=${encodeURIComponent(
-                                            fileName || "attachment"
-                                          )}`
-                                        : url;
-
-                                    if (att.type === "image") {
-                                      if (url) {
-                                        return (
-                                          <div
-                                            key={idx}
-                                            className="relative group/img overflow-hidden rounded-xl max-w-[300px]"
-                                          >
-                                            <img
-                                              src={url}
-                                              alt={fileName || "Photo"}
-                                              loading="lazy"
-                                              onClick={() =>
-                                                setLightboxImage({ url, fileName: fileName || "Photo.jpg" })
-                                              }
-                                              className="max-w-full rounded-xl max-h-72 object-cover cursor-zoom-in transition-transform duration-150 hover:scale-[1.01]"
-                                            />
-                                            <a
-                                              href={downloadUrl}
-                                              download={fileName || "Photo.jpg"}
-                                              onClick={(e) => e.stopPropagation()}
-                                              title="Download photo"
-                                              className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition-opacity shadow-sm"
-                                            >
-                                              <Download className="w-3.5 h-3.5" />
-                                            </a>
-                                          </div>
-                                        );
-                                      }
-                                      return (
-                                        <div
-                                          key={idx}
-                                          className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] font-medium border border-black/10 dark:border-white/10 ${
-                                            msg.isIncoming
-                                              ? "bg-[var(--bg-pill)] text-[var(--text-primary)]"
-                                              : "bg-white/85 dark:bg-white/5 text-[var(--text-chat-outgoing)]"
-                                          }`}
-                                        >
-                                          <ImageIcon className="w-4 h-4 shrink-0 opacity-80" />
-                                          <span>Photo</span>
-                                        </div>
-                                      );
-                                    }
-
-                                    if (att.type === "file" || att.type === "document") {
-                                      const displayFileName = fileName || "Document";
-                                      const ext = displayFileName.includes(".")
-                                        ? displayFileName.split(".").pop()?.toUpperCase().slice(0, 5) || "FILE"
-                                        : "FILE";
-                                      return (
-                                        <div
-                                          key={idx}
-                                          className="flex items-center justify-between gap-3 p-2.5 rounded-xl border min-w-[210px] max-w-[320px] transition-colors"
-                                          style={{
-                                            background: msg.isIncoming ? "var(--bg-pill)" : "var(--file-card-bg)",
-                                            borderColor: "var(--file-card-border)",
-                                          }}
-                                        >
-                                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                            <div
-                                              className="w-10 h-10 rounded-lg flex flex-col items-center justify-center shrink-0 border"
-                                              style={{
-                                                background: "var(--file-icon-bg)",
-                                                borderColor: "var(--file-icon-border)",
-                                                color: "var(--file-icon-color)",
-                                              }}
-                                            >
-                                              <FileText className="w-4 h-4" />
-                                              <span className="text-[8px] font-extrabold leading-none mt-0.5">
-                                                {ext}
-                                              </span>
-                                            </div>
-                                            <div className="min-w-0 flex-1">
-                                              <p
-                                                className="text-[12px] font-semibold truncate"
-                                                style={{
-                                                  color: msg.isIncoming
-                                                    ? "var(--text-chat-incoming)"
-                                                    : "var(--text-chat-outgoing)",
-                                                }}
-                                                title={displayFileName}
-                                              >
-                                                {displayFileName}
-                                              </p>
-                                              <p
-                                                className="text-[10px] mt-0.5 opacity-80"
-                                                style={{
-                                                  color: msg.isIncoming
-                                                    ? "var(--text-secondary)"
-                                                    : "var(--text-chat-outgoing)",
-                                                }}
-                                              >
-                                                {fileSizeStr ? `${ext} · ${fileSizeStr}` : `${ext} Document`}
-                                              </p>
-                                            </div>
-                                          </div>
-
-                                          {url && (
-                                            <div className="flex items-center gap-1 shrink-0">
-                                              <a
-                                                href={url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                title="Open file"
-                                                className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
-                                                style={{
-                                                  color: msg.isIncoming
-                                                    ? "var(--text-primary)"
-                                                    : "var(--text-chat-outgoing)",
-                                                }}
-                                              >
-                                                <ExternalLink className="w-3.5 h-3.5" />
-                                              </a>
-                                              <a
-                                                href={downloadUrl}
-                                                download={displayFileName}
-                                                title="Download file"
-                                                className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
-                                                style={{
-                                                  color: msg.isIncoming
-                                                    ? "var(--text-primary)"
-                                                    : "var(--text-chat-outgoing)",
-                                                }}
-                                              >
-                                                <Download className="w-3.5 h-3.5" />
-                                              </a>
-                                            </div>
-                                          )}
-                                        </div>
-                                      );
-                                    }
-
-                                    if (att.type === "audio" && url) {
-                                      return (
-                                        <VoiceNotePlayer
-                                          key={idx}
-                                          url={url}
-                                          fileName={fileName}
-                                          isIncoming={msg.isIncoming}
-                                          channel={activeConv.channel}
-                                        />
-                                      );
-                                    }
-                                    if (att.type === "video" && url) {
-                                      return (
-                                        <video
-                                          key={idx}
-                                          controls
-                                          playsInline
-                                          preload="metadata"
-                                          className="max-w-full rounded-xl max-h-64 my-1"
-                                        >
-                                          <source src={url} />
-                                        </video>
-                                      );
-                                    }
-                                    if (
-                                      att.type === "ig_post" ||
-                                      att.type === "ig_reel" ||
-                                      att.type === "share"
-                                    ) {
-                                      return (
-                                        <InstagramMedia
-                                          key={idx}
-                                          url={att.payload?.url || att.url}
-                                          title={att.payload?.title || att.title}
-                                          type={att.type}
-                                          mediaId={att.payload?.ig_post_media_id}
-                                        />
-                                      );
-                                    }
-                                    return null;
-                                  })}
-                                </div>
-                              )}
-
-                              {/* Text content (e.g. form comments or lead message) */}
-                              {showPlainText && (
-                                <>
-                                  {msg.mentionAll && !/(?:^|[\s(\[{"'«*_~])@(?:all|everyone|الكل|الجميع)(?=$|[\s.,!?:;،؛؟)\]}"'»*_~])/i.test(msg.text || "") && (
-                                    <div className="mb-1">
-                                      <span
-                                        className="inline-block text-[10.5px] font-semibold px-1.5 py-0.5 rounded border"
-                                        style={{
-                                          background: "var(--label-amber-bg)",
-                                          color: "var(--label-amber-text)",
-                                          borderColor: "var(--label-amber-border)",
-                                        }}
-                                      >
-                                        @all
-                                      </span>
-                                    </div>
-                                  )}
-                                  <p
-                                    className={`text-[14px] md:text-[15px] leading-relaxed whitespace-pre-wrap break-words ${
-                                      hasTemplateAttachment || shouldRenderFallbackCard ? "mb-3" : ""
-                                    } ${msg.dir === "rtl" ? "text-right" : "text-left"}`}
-                                    style={{ color: msg.isIncoming ? "var(--text-chat-incoming)" : "var(--text-chat-outgoing)" }}
-                                    dir={msg.dir}
-                                  >
-                                    {activeConv.channel === "WA"
-                                      ? renderWhatsAppText(
-                                          msg.text,
-                                          activeConv.isGroup
-                                            ? {
-                                                mentions: msg.mentions,
-                                                mentionAll: msg.mentionAll,
-                                                participants: activeConv.groupParticipants,
-                                              }
-                                            : undefined
-                                        )
-                                      : msg.text}
-                                  </p>
-                                </>
-                              )}
-
-                              {/* Template card attachments */}
-                              {hasTemplateAttachment && (
-                                <div className="flex flex-col gap-2.5">
-                                  {msg.attachments
-                                    ?.filter(isTemplateAttachmentLike)
-                                    .map((att: any, idx: number) => (
-                                      <MessageTemplate
-                                        key={idx}
-                                        attachment={att}
-                                        isIncoming={msg.isIncoming}
-                                        senderPhone={convPhone}
-                                      />
-                                    ))}
-                                </div>
-                              )}
-
-                              {/* Neutral placeholder when a legacy empty WA message still has replies or reactions */}
-                              {ghostMode === "unavailable" && (
-                                <p
-                                  className="text-[12px] italic opacity-80 select-none"
-                                  style={{
-                                    color: msg.isIncoming ? "var(--text-secondary)" : "var(--text-chat-outgoing)",
-                                  }}
-                                >
-                                  Message unavailable in CRM
-                                </p>
-                              )}
-
-                              {/* Graceful fallback card for legacy Meta messages that stored template placeholder text */}
-                              {shouldRenderFallbackCard && (
-                                <MessageTemplate
-                                  attachment={{
-                                    type: "template",
-                                  }}
-                                  isIncoming={msg.isIncoming}
-                                  senderPhone={convPhone}
-                                />
-                              )}
-                            </>
-                          )}
-
-                          {/* WhatsApp Message Footer: Sender · Edited · Time · Read Ticks */}
-                          <div
-                            className={`text-[10px] mt-1.5 flex items-center gap-1 ${
-                              msg.dir === "rtl" ? "justify-start" : "justify-end"
-                            }`}
-                            style={{
-                              color: msg.isIncoming ? "var(--text-muted)" : "var(--text-chat-outgoing)",
-                              opacity: msg.isIncoming ? 1 : 0.78,
-                            }}
-                          >
-                            {!msg.isIncoming && msg.senderName && !isDeletedMsg && (
-                              <span className="font-semibold">{msg.senderName} ·</span>
-                            )}
-                            {isDeletedMsg && (() => {
-                              const realDeletedBy =
-                                msg.deletedBy && msg.deletedBy !== "Staff" ? msg.deletedBy : null;
-                              const realSenderName =
-                                msg.senderName && msg.senderName !== "Staff" ? msg.senderName : null;
-                              const deletedByName =
-                                realDeletedBy ||
-                                (!msg.isIncoming
-                                  ? realSenderName || user?.name || "Staff"
-                                  : activeConv.isGroup
-                                  ? realSenderName || "Group Member"
-                                  : activeConv.leadName ||
-                                    activeConv.profileName ||
-                                    activeConv.name ||
-                                    "Customer");
-                              return (
-                                <span className="italic font-medium opacity-90">
-                                  Deleted by {deletedByName} ·
-                                </span>
-                              );
-                            })()}
-                            {!isDeletedMsg && msg.isEdited && (
-                              <span className="italic opacity-90">Edited ·</span>
-                            )}
-                            <span title={timeTooltip || undefined}>{msg.time}</span>
-                            {!msg.isIncoming && !isDeletedMsg && (
-                              <span className="inline-flex items-center ml-0.5" title={msg.status || "sent"}>
-                                {msg.status === "pending" ? (
-                                  <Clock className="w-3 h-3 opacity-80 animate-pulse" />
-                                ) : activeConv.channel === "WA" ? (
-                                  msg.status === "read" || msg.isRead ? (
-                                    <CheckCheck className="w-3.5 h-3.5 text-[#0088FF] dark:text-[#34B7F1] stroke-[2.4]" />
-                                  ) : msg.status === "delivered" ? (
-                                    <CheckCheck className="w-3.5 h-3.5 opacity-75 stroke-[2.2]" />
-                                  ) : (
-                                    <Check className="w-3.5 h-3.5 opacity-70 stroke-[2.2]" />
-                                  )
-                                ) : null}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* WhatsApp Reaction Pill Badges tucked at bottom edge of bubble */}
-                          {groupedReactions.length > 0 && (
-                            <div
-                              className={`absolute -bottom-3 flex items-center gap-1 z-10 ${
-                                msg.isIncoming ? "left-2.5" : "right-2.5"
-                              }`}
-                            >
-                              {groupedReactions.map((g) => (
-                                <button
-                                  key={g.emoji}
-                                  type="button"
-                                  disabled={!canReactToThisMessage}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (canReactToThisMessage) {
-                                      handleReactToMessage(msg.id, g.emoji);
-                                    }
-                                  }}
-                                  title={`${g.senders.join(", ")} reacted with ${g.emoji}${
-                                    g.hasMe && canReactToThisMessage ? " (Click to remove)" : ""
-                                  }`}
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[12px] leading-none shadow-sm border transition-colors hover:border-[#0066FF] cursor-pointer ${
-                                    g.hasMe ? "ring-1 ring-[#0066FF]/40" : ""
-                                  }`}
-                                  style={{
-                                    background: "var(--bg-card)",
-                                    borderColor: g.hasMe ? "#0066FF" : "var(--border-main)",
-                                    color: "var(--text-primary)",
-                                  }}
-                                >
-                                  <span>{g.emoji}</span>
-                                  {g.count > 1 && (
-                                    <span className="text-[10px] font-bold" style={{ color: "var(--text-secondary)" }}>
-                                      {g.count}
-                                    </span>
-                                  )}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Unified Hover Action Bar (Reply, Edit, Copy, React) */}
-                        <div
-                          className={`flex items-center gap-0.5 px-1 py-0.5 rounded-full border shadow-xs transition-opacity shrink-0 ${
-                            isReactionOpen || isFullPickerOpen || isEditingThis || isReplyingToThis
-                              ? "opacity-100"
-                              : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
-                          }`}
-                          style={{
-                            background: "var(--bg-card)",
-                            borderColor: "var(--border-main)",
-                          }}
-                        >
-                          {/* Threaded Reply (WA, IG, FB) */}
-                          {canReplyToThisMessage && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleStartReply(msg);
-                              }}
-                              title="Reply to message"
-                              className="p-1.5 rounded-full border border-transparent hover:border-[#0066FF] transition-colors cursor-pointer"
-                              style={{ color: isReplyingToThis ? "#0066FF" : "var(--text-secondary)" }}
-                            >
-                              <Reply className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {canReactToThisMessage && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setFullEmojiMenu(null);
-                                if (activeReactionMenu?.msgId === msg.id) {
-                                  setActiveReactionMenu(null);
-                                  return;
-                                }
-                                const rowEl = e.currentTarget.closest("[data-msg-bubble-row]") as HTMLElement | null;
-                                const rect = (rowEl || e.currentTarget).getBoundingClientRect();
-                                const style = computeReactionBarStyle(rect, msg.isIncoming);
-                                setActiveReactionMenu({
-                                  msgId: msg.id,
-                                  style,
-                                  anchorRect: rect,
-                                  isIncoming: msg.isIncoming,
-                                });
-                              }}
-                              title="React with emoji"
-                              className="p-1.5 rounded-full border border-transparent hover:border-[#0066FF] transition-colors cursor-pointer"
-                              style={{ color: isReactionOpen ? "#0066FF" : "var(--text-secondary)" }}
-                            >
-                              <SmilePlus className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {/* WhatsApp In-Place Message Edit (<15m) — Only on WhatsApp */}
-                          {canEditThisMessage && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActiveReactionMenu(null);
-                                setFullEmojiMenu(null);
-                                setReplyingTo(null);
-                                setEditingMessage({
-                                  id: msg.id,
-                                  text: msg.text,
-                                  mentions: msg.mentions,
-                                  mentionAll: msg.mentionAll,
-                                });
-                              }}
-                              title="Edit message"
-                              className="p-1.5 rounded-full border border-transparent hover:border-[#0066FF] transition-colors cursor-pointer"
-                              style={{ color: isEditingThis ? "#0066FF" : "var(--text-secondary)" }}
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {/* WhatsApp Delete for Everyone (<48h) — Only on WhatsApp */}
-                          {canUnsendThisMessage && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActiveReactionMenu(null);
-                                setFullEmojiMenu(null);
-                                setUnsendingMessage({
-                                  id: msg.id,
-                                  text: msg.text || "",
-                                  hasAttachments: Boolean(msg.attachments && msg.attachments.length > 0),
-                                });
-                              }}
-                              title="Delete for everyone"
-                              className="p-1.5 rounded-full border border-transparent hover:border-red-500 hover:text-red-500 transition-colors cursor-pointer"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {showPlainText && !isDeletedMsg && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleCopyMessage(msg.id, msg.text);
-                              }}
-                              title="Copy text"
-                              className="p-1.5 rounded-full border border-transparent hover:border-[#0066FF] transition-colors cursor-pointer"
-                              style={{
-                                color: copiedMsgId === msg.id ? "#34C759" : "var(--text-secondary)",
-                              }}
-                            >
-                              {copiedMsgId === msg.id ? (
-                                <Check className="w-3.5 h-3.5" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                        className="h-12 w-56 sm:w-64 rounded-2xl rounded-tl-sm animate-pulse"
+                        style={{
+                          background: "var(--bg-card)",
+                          border: "1px solid var(--border-main)",
+                        }}
+                      />
                     </div>
-                    </React.Fragment>
-                  );
-                });
-              })()}
+                    <div className="flex flex-col items-end gap-1.5">
+                      <div
+                        className="h-14 w-64 sm:w-80 rounded-2xl rounded-tr-sm animate-pulse"
+                        style={{ background: "var(--bg-pill)" }}
+                      />
+                    </div>
+                    <div className="flex flex-col items-start gap-1.5">
+                      <div
+                        className="h-10 w-44 sm:w-52 rounded-2xl rounded-tl-sm animate-pulse"
+                        style={{
+                          background: "var(--bg-card)",
+                          border: "1px solid var(--border-main)",
+                        }}
+                      />
+                    </div>
+                    <div className="flex flex-col items-end gap-1.5">
+                      <div
+                        className="h-11 w-48 sm:w-60 rounded-2xl rounded-tr-sm animate-pulse"
+                        style={{ background: "var(--bg-pill)" }}
+                      />
+                    </div>
+                    <span className="sr-only">Loading conversation messages...</span>
+                  </div>
+                ) : (
+                  <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-12">
+                    <div
+                      className="max-w-sm w-full rounded-xl p-5"
+                      style={{ background: "var(--bg-card)", border: "1px solid var(--border-main)" }}
+                    >
+                      <p className="text-[13px] font-semibold mb-1" style={{ color: "var(--text-primary)" }}>
+                        {activeConv.leadName && activeConv.leadName !== activeConv.name
+                          ? `${activeConv.leadName} (${activeConv.name})`
+                          : activeConv.name}
+                      </p>
+                      <p className="text-[12px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                        {isReadOnly
+                          ? "No messages in this conversation yet."
+                          : activeConv.isGroup
+                          ? "No messages synced in this group yet. Send a message below, or new group messages will appear here live."
+                          : "No messages in this conversation yet. Send a WhatsApp message below to start chatting with this lead."}
+                      </p>
+                      {activeConv.notes && (
+                        <div
+                          className="mt-3 pt-3 text-left text-[11px] whitespace-pre-wrap"
+                          style={{ borderTop: "1px solid var(--border-main)", color: "var(--text-secondary)" }}
+                        >
+                          {activeConv.notes}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )
+              ) : null}
+              {canLoadEarlierMessages && (
+                <div className="flex justify-center pb-1">
+                  <button
+                    type="button"
+                    disabled={isLoadingOlderMessages}
+                    onClick={() => {
+                      void handleLoadEarlierMessages();
+                    }}
+                    className="min-h-[36px] px-3.5 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-60 disabled:cursor-wait inline-flex items-center gap-1.5"
+                    style={{
+                      background: "var(--bg-card)",
+                      border: "1px solid var(--border-main)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {isLoadingOlderMessages ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                        <span>Loading earlier messages...</span>
+                      </>
+                    ) : totalEarlierMessagesCount > 0 ? (
+                      `Load earlier messages (${totalEarlierMessagesCount} older)`
+                    ) : (
+                      "Load earlier messages"
+                    )}
+                  </button>
+                </div>
+              )}
+              {renderedActiveMessages.map((msg, msgIdx) => (
+                <ChatMessageRow
+                  key={msg.id}
+                  msg={msg}
+                  referencedMsg={
+                    msg.replyTo?.id ? activeMessagesById.get(msg.replyTo.id) ?? null : null
+                  }
+                  dateDividerLabel={activeDateDividerLabels[msgIdx]}
+                  channel={activeConv.channel}
+                  isGroup={Boolean(activeConv.isGroup)}
+                  groupParticipants={activeConv.groupParticipants}
+                  convName={activeConv.name}
+                  convLeadName={activeConv.leadName}
+                  convProfileName={activeConv.profileName}
+                  convPhone={activeConvPhone}
+                  currentUserName={user?.name}
+                  isReadOnly={isReadOnly}
+                  isEditingThis={editingMessage?.id === msg.id}
+                  isReplyingToThis={replyingTo?.id === msg.id}
+                  isCopied={copiedMsgId === msg.id}
+                  reactionMenu={
+                    activeReactionMenu?.msgId === msg.id ? activeReactionMenu : null
+                  }
+                  fullEmojiMenuStyle={
+                    fullEmojiMenu?.msgId === msg.id ? fullEmojiMenu.style : null
+                  }
+                  onStartReply={handleStartReply}
+                  onReact={handleReactToMessage}
+                  onToggleReactionMenu={handleToggleReactionMenu}
+                  onOpenFullEmojiPicker={handleOpenFullEmojiPicker}
+                  onCloseFullEmojiPicker={handleCloseFullEmojiPicker}
+                  onStartEdit={handleStartEditMessage}
+                  onStartUnsend={handleStartUnsendMessage}
+                  onCopy={handleCopyMessage}
+                  onScrollToMessage={scrollToMessage}
+                  onOpenLightbox={handleOpenLightbox}
+                />
+              ))}
               {activeTimelineDraft && (
                 <DraftMessageBubble
                   agent={activeTimelineDraft.agent}
@@ -3781,9 +4029,48 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </div>
             )}
 
+            {showWaDisconnectedBanner && waDisconnectedNotice && activeConv.channel === "WA" && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="px-3.5 py-2 shrink-0 flex flex-wrap items-center justify-between gap-2"
+                style={{
+                  background: "var(--label-amber-bg)",
+                  borderTop: "1px solid var(--label-amber-border)",
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ background: "var(--label-amber-dot)" }}
+                  />
+                  <p
+                    className="text-[12px] font-medium leading-snug min-w-0"
+                    style={{ color: "var(--label-amber-text)" }}
+                  >
+                    {waDisconnectedNotice.compactText}
+                  </p>
+                </div>
+                {!isReadOnly && (
+                  <a
+                    href={waDisconnectedNotice.portalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] sm:min-h-[28px] px-3 py-1 rounded-md text-[12px] sm:text-[11px] font-semibold inline-flex items-center gap-1.5 text-white transition-opacity hover:opacity-90 shrink-0"
+                    style={{ background: "var(--bg-banner)" }}
+                  >
+                    <span>{waDisconnectedNotice.actionLabel}</span>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  </a>
+                )}
+              </div>
+            )}
+
             {/* Chat Input Bar (isolated state for zero-latency typing & file/photo attachments) */}
             <ChatInputBar
               chatId={activeConv.id}
+              isActiveView={isMdUp || mobileView === "chat"}
               channel={activeConv.channel}
               isGroup={Boolean(activeConv.isGroup)}
               groupParticipants={activeConv.groupParticipants}
@@ -3839,36 +4126,104 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         )}
       </div>
 
-      {/* ── RIGHT: Details Panel / WhatsApp-style Group Info Side View ── */}
-      {/* Desktop: always visible if a conv is active */}
-      {activeConv && (() => {
-        const showGroupInfoSide = Boolean(
-          groupInfoModalState.open && activeConv.isGroup && activeConv.channel === "WA"
-        );
-        return (
-          <>
-            {/* Mobile overlay backdrop */}
-            {showDetailsPanel && (
-              <div
-                className="fixed inset-0 z-40 bg-black/40 lg:hidden"
-                onClick={() => {
-                  setShowDetailsPanel(false);
-                  if (showGroupInfoSide) {
-                    setGroupInfoModalState({ open: false, initialMember: null });
-                  }
-                }}
-              />
-            )}
+      {/* ── RIGHT: Collapsible Details Rail & Panel / WhatsApp Group Info Side View ── */}
+      {activeConv && (
+        <>
+          {/* Collapsed Right Edge Rail (md+): keeps details one click away without crushing chat */}
+          {detailsPresentation.showCollapsedRail && (
+            <aside
+              aria-label={isGroupConversation(activeConv) ? "Group details rail" : "Lead details rail"}
+              className="hidden md:flex flex-col items-center w-[44px] shrink-0 py-3 gap-2.5 select-none"
+              style={{
+                background: "var(--bg-panel)",
+                borderInlineStart: "1px solid var(--border-main)",
+              }}
+            >
+              <button
+                type="button"
+                onClick={handleExpandDetailsPanel}
+                aria-label="Expand contact details"
+                aria-expanded={isDetailsPanelOpen}
+                title={(() => {
+                  const activeLabelCount = resolveConversationLabels(activeConv.labels, labels).length;
+                  return activeLabelCount > 0
+                    ? `Expand details (${activeLabelCount} ${
+                        activeLabelCount === 1 ? "label" : "labels"
+                      })`
+                    : "Expand details";
+                })()}
+                className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <PanelRightOpen className="w-4 h-4" />
+              </button>
 
+              {(Boolean(activeConv.isGroup && activeConv.channel === "WA") ||
+                Boolean(activeConv.auditionDate || activeConv.followUpDate)) && (
+                <div className="w-5 h-px" style={{ background: "var(--border-main)" }} aria-hidden="true" />
+              )}
+
+              {activeConv.isGroup && activeConv.channel === "WA" && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenGroupInfo(null)}
+                  aria-label="Open WhatsApp group info"
+                  title="Group info & members"
+                  className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <Users className="w-4 h-4" />
+                </button>
+              )}
+
+              {Boolean(activeConv.auditionDate || activeConv.followUpDate) && (
+                <button
+                  type="button"
+                  onClick={handleExpandDetailsPanel}
+                  aria-label="View scheduled audition or follow-up"
+                  title="Scheduled audition or follow-up"
+                  className="w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                  style={{ color: "var(--bg-banner)" }}
+                >
+                  <Calendar className="w-4 h-4" />
+                </button>
+              )}
+            </aside>
+          )}
+
+          {/* Overlay backdrop when details opens over narrow/tablet/phone viewports */}
+          {detailsPresentation.showBackdrop && (
             <div
-              className={`
-                flex flex-col h-full shrink-0
-                fixed lg:relative right-0 top-0 z-50
-                transform transition-transform duration-200 ease-in-out
-                ${showGroupInfoSide ? "overflow-hidden p-0 w-[92vw] sm:w-[360px] lg:w-[340px] xl:w-[360px]" : "overflow-y-auto p-5 w-[85vw] sm:w-[320px] lg:w-[300px]"}
-                ${showDetailsPanel ? "translate-x-0" : "translate-x-full lg:translate-x-0"}
-              `}
-              style={{ background: "var(--bg-panel)", borderLeft: "1px solid var(--border-main)" }}
+              className="fixed inset-0 z-40 bg-black/40"
+              onClick={() => {
+                setShowDetailsPanel(false);
+                if (showGroupInfoSide) {
+                  setGroupInfoModalState({ open: false, initialMember: null });
+                }
+              }}
+            />
+          )}
+
+          {/* Expanded Details Panel (docked side-by-side or slide-over overlay) */}
+          {isDetailsPanelOpen && (
+            <div
+              className={
+                detailsPresentation.mode === "docked"
+                  ? `flex flex-col h-full shrink-0 relative ${
+                      showGroupInfoSide
+                        ? "overflow-hidden p-0 w-[320px] xl:w-[340px] 2xl:w-[360px]"
+                        : "overflow-y-auto p-5 w-[292px] xl:w-[300px]"
+                    }`
+                  : `flex flex-col h-full shrink-0 fixed right-0 top-0 bottom-0 z-50 shadow-2xl animate-panel-fade ${
+                      showGroupInfoSide
+                        ? "overflow-hidden p-0 w-[92vw] sm:w-[360px]"
+                        : "overflow-y-auto p-5 w-[85vw] sm:w-[320px]"
+                    }`
+              }
+              style={{
+                background: "var(--bg-panel)",
+                borderInlineStart: "1px solid var(--border-main)",
+              }}
             >
               {showGroupInfoSide ? (
                 <GroupInfoPanel
@@ -3882,9 +4237,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     setGroupInfoModalState({ open: false, initialMember: null });
                     setShowDetailsPanel(false);
                   }}
-                  onSwitchToCrmDetails={() =>
-                    setGroupInfoModalState({ open: false, initialMember: null })
-                  }
+                  onSwitchToCrmDetails={handleExpandDetailsPanel}
                   onExportChat={canDownloadChat ? () => handleDownloadConversation(activeConv) : undefined}
                   onRefreshParticipants={handleRefreshParticipants}
                   onFetchMemberProfile={fetchGroupMemberProfile}
@@ -3915,12 +4268,17 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               rightSlot={
                 <button
                   type="button"
-                  onClick={() => setShowDetailsPanel(false)}
-                  aria-label="Close contact details"
-                  className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center -mr-2 rounded-md"
+                  onClick={handleCollapseDetailsPanel}
+                  aria-label={detailsPresentation.mode === "docked" ? "Collapse contact details" : "Close contact details"}
+                  title={detailsPresentation.mode === "docked" ? "Collapse details" : "Close details"}
+                  className="min-w-[44px] min-h-[44px] md:min-w-[30px] md:min-h-[30px] flex items-center justify-center -mr-1.5 rounded-md transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  <X className="w-5 h-5" />
+                  {detailsPresentation.mode === "docked" ? (
+                    <PanelRightClose className="w-4 h-4" />
+                  ) : (
+                    <X className="w-5 h-5" />
+                  )}
                 </button>
               }
             />
@@ -3928,6 +4286,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             <LeadLabelsSection
               conversationId={activeConv.id}
               labelIds={activeConv.labels}
+              labelScope={activeLabelScope}
               isReadOnly={isReadOnly}
               onUpdateLabels={(nextIds) => patchConversation(activeConv.id, { labels: nextIds })}
             />
@@ -3940,7 +4299,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 )}
               </div>
               <div className="rounded-[6px] p-2.5 flex items-center justify-between gap-2" style={{ background: "var(--bg-input)", border: "1px solid var(--border-input)" }}>
-                {isOperationInbox && isChairman && !isReadOnly ? (
+                {isDedicatedWaInbox && isChairman && !isReadOnly ? (
                   <select
                     value={activeConv.agent || "Unassigned"}
                     onChange={(e) => patchConversation(activeConv.id, { agent: e.target.value })}
@@ -3983,7 +4342,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     Unassign
                   </button>
                 )}
-                {!isOperationInbox && isAssigned && canViewTeamActivity && (
+                {!isDedicatedWaInbox && isAssigned && canViewTeamActivity && (
                   <Link
                     href={`/team-performance?agent=${encodeURIComponent(activeConv.agent)}`}
                     className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded text-[#0066FF] bg-[#0066FF]/10 hover:bg-[#0066FF]/20 transition-colors shrink-0 cursor-pointer"
@@ -3996,7 +4355,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </div>
             </div>
 
-            {isOperationInbox && (
+            {isDedicatedWaInbox && (
               <>
                 {/* Phone / Chat Type display */}
                 {!activeConv.isGroup && (
@@ -4011,7 +4370,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                       <span className="text-[12px] font-mono font-medium truncate" style={{ color: "var(--text-primary)" }}>
                         {isRealPhone(activeConv.phone)
                           ? activeConv.phone
-                          : extractPhoneFromConversation(activeConv) || "Not available"}
+                          : activeConvPhone || "Not available"}
                       </span>
                     </div>
                   </div>
@@ -4182,20 +4541,22 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             )}
 
             {!isOperationInbox && (
-              <>
-            <LeadCashInSection
-              conversationId={activeConv.id}
-              cashIn={activeConv.cashIn}
-              cashRecordedBy={activeConv.cashRecordedBy}
-              cashEntries={activeConv.cashEntries}
-              enrolledBy={activeConv.enrolledBy}
-              paidAt={activeConv.paidAt}
-              activityLog={activeConv.activityLog}
-              isReadOnly={isReadOnly}
-              onAddCash={(input) => addConversationCash(activeConv.id, input)}
-              onVoidCash={(entryId, reason) => voidConversationCash(activeConv.id, entryId, reason)}
-            />
+              <LeadCashInSection
+                conversationId={activeConv.id}
+                cashIn={activeConv.cashIn}
+                cashRecordedBy={activeConv.cashRecordedBy}
+                cashEntries={activeConv.cashEntries}
+                enrolledBy={activeConv.enrolledBy}
+                paidAt={activeConv.paidAt}
+                activityLog={activeConv.activityLog}
+                isReadOnly={isReadOnly}
+                onAddCash={(input) => addConversationCash(activeConv.id, input)}
+                onVoidCash={(entryId, reason) => voidConversationCash(activeConv.id, entryId, reason)}
+              />
+            )}
 
+            {!isDedicatedWaInbox && (
+              <>
             <div className="mb-5">
               <h3 className="text-[9px] font-bold tracking-widest text-[#0066FF] uppercase mb-2">Source</h3>
               {typeof activeConv.source !== "object" || !activeConv.source ? (
@@ -4648,12 +5009,14 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             <div>
               <h3 className="text-[9px] font-bold tracking-widest text-[#0066FF] uppercase mb-2">Notes</h3>
               <textarea
-                rows={isOperationInbox ? 4 : 3}
+                rows={isDedicatedWaInbox ? 4 : 3}
                 disabled={isReadOnly}
                 key={`notes-${activeConv.id}-${activeConv.notes || ''}`}
                 defaultValue={activeConv.notes || ""}
                 placeholder={
-                  isOperationInbox
+                  isFinanceInbox
+                    ? "Finance notes, payment receipts, billing follow-up..."
+                    : isOperationInbox
                     ? "Operational notes, schedule changes, follow-up context..."
                     : "Instrument, age, follow-up promises..."
                 }
@@ -4668,10 +5031,10 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             </div>
                 </>
               )}
-          </div>
+            </div>
+          )}
         </>
-        );
-      })()}
+      )}
 
       {/* Full-Screen Photo Lightbox Modal */}
       {lightboxImage && (
@@ -4930,8 +5293,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           </div>
         </div>
       )}
-      {/* ── New Operation WhatsApp Chat Modal ── */}
-      {isOperationInbox && showNewOpChatModal && (
+      {/* ── New Dedicated WhatsApp Chat Modal (Operation / Finance) ── */}
+      {isDedicatedWaInbox && showNewOpChatModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
           onClick={() => !opChatCreating && setShowNewOpChatModal(false)}
@@ -4939,7 +5302,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="New Operation WhatsApp Chat"
+            aria-label={`New ${inboxAccountLabel} WhatsApp Chat`}
             className="w-full max-w-md rounded-2xl p-5 shadow-2xl flex flex-col gap-3.5"
             style={{ background: "var(--bg-card)", border: "1px solid var(--border-main)" }}
             onClick={(e) => e.stopPropagation()}
@@ -4947,10 +5310,10 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-[16px] font-bold" style={{ color: "var(--text-primary)" }}>
-                  New Operation Chat
+                  New {inboxAccountLabel} Chat
                 </h3>
                 <p className="text-[12px] mt-0.5" style={{ color: "var(--text-secondary)" }}>
-                  Start or open a WhatsApp conversation on the Operation number.
+                  Start or open a WhatsApp conversation on the {inboxAccountLabel} number.
                 </p>
               </div>
               <button
@@ -4979,7 +5342,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     branch: opChatBranch || undefined,
                     agent: opChatAgent || "Unassigned",
                     notes: opChatNotes || undefined,
-                    inbox: "operation",
+                    inbox: isFinanceInbox ? "finance" : "operation",
                   });
                   if (!res.ok) {
                     setOpChatError(res.error || "Could not create chat.");
@@ -5050,7 +5413,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   <select
                     value={opChatAgent}
                     onChange={(e) => setOpChatAgent(e.target.value)}
-                    disabled={!isChairman && !isOperation}
+                    disabled={!canHandleAssignment}
                     className="w-full min-h-[44px] sm:min-h-[36px] rounded-lg px-2.5 text-[14px] sm:text-[12px] outline-none"
                     style={{
                       background: "var(--bg-input)",
@@ -5060,7 +5423,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   >
                     <option value="Unassigned">Unassigned</option>
                     {isChairman ? (
-                      operationAssignableAgents.map((a) => (
+                      effectiveAssignableAgents.map((a) => (
                         <option key={a.name} value={a.name}>
                           {a.name}
                         </option>
@@ -5080,7 +5443,11 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   rows={2}
                   value={opChatNotes}
                   onChange={(e) => setOpChatNotes(e.target.value)}
-                  placeholder="Schedule note, request, or context..."
+                  placeholder={
+                    isFinanceInbox
+                      ? "Payment note, invoice reference, or context..."
+                      : "Schedule note, request, or context..."
+                  }
                   className="w-full rounded-lg p-2.5 text-[14px] sm:text-[12px] outline-none resize-y"
                   style={{
                     background: "var(--bg-input)",

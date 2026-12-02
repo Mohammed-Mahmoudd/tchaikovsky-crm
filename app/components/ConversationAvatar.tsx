@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { User, Users } from "lucide-react";
 import { getChatAvatarInitials } from "../utils/conversationAvatar";
 
+export type ConversationAvatarSize = "md" | "lg";
+
 export interface ConversationAvatarProps {
   conversationId: string;
   src?: string | null;
@@ -13,9 +15,18 @@ export interface ConversationAvatarProps {
   isActive?: boolean;
   eager?: boolean;
   isFailed?: boolean;
+  size?: ConversationAvatarSize;
   onImageError?: (conversationId: string, failedUrl: string) => void;
   className?: string;
 }
+
+const AVATAR_SIZE_CLASSES: Record<
+  ConversationAvatarSize,
+  { container: string; icon: string }
+> = {
+  md: { container: "w-10 h-10 text-[13px]", icon: "w-[18px] h-[18px]" },
+  lg: { container: "w-12 h-12 text-[14px]", icon: "w-5 h-5" },
+};
 
 /**
  * Circular contact/group avatar using CRM theme tokens with zero layout shift:
@@ -31,6 +42,7 @@ export const ConversationAvatar = React.memo(function ConversationAvatar({
   isActive = false,
   eager = false,
   isFailed = false,
+  size = "lg",
   onImageError,
   className = "",
 }: ConversationAvatarProps) {
@@ -57,26 +69,28 @@ export const ConversationAvatar = React.memo(function ConversationAvatar({
     ? ""
     : getChatAvatarInitials(name) || getChatAvatarInitials(leadName);
 
+  const sizeStyles = AVATAR_SIZE_CLASSES[size];
+
   return (
     <div
       aria-hidden="true"
-      className={`relative w-9 h-9 rounded-full shrink-0 overflow-hidden border flex items-center justify-center text-[12px] font-semibold select-none ${className}`}
+      className={`relative ${sizeStyles.container} rounded-full shrink-0 overflow-hidden border flex items-center justify-center font-semibold select-none ${className}`}
       style={{
         background: isActive ? "var(--bg-card)" : "var(--bg-pill)",
         borderColor: "var(--border-main)",
         color: isGroup
           ? "var(--bg-banner)"
           : isActive
-          ? "var(--bg-banner)"
-          : "var(--text-secondary)",
+            ? "var(--bg-banner)"
+            : "var(--text-secondary)",
       }}
     >
       {isGroup ? (
-        <Users className="w-4 h-4" />
+        <Users className={sizeStyles.icon} />
       ) : initials ? (
         <span>{initials}</span>
       ) : (
-        <User className="w-4 h-4" />
+        <User className={sizeStyles.icon} />
       )}
 
       {cleanSrc && (
@@ -92,9 +106,8 @@ export const ConversationAvatar = React.memo(function ConversationAvatar({
             setLoadedSrc(null);
             onImageError?.(conversationId, cleanSrc);
           }}
-          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${
-            isLoaded ? "opacity-100" : "opacity-0"
-          }`}
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${isLoaded ? "opacity-100" : "opacity-0"
+            }`}
         />
       )}
     </div>

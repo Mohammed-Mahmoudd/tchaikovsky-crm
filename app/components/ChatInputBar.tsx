@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
+import dynamic from "next/dynamic";
 import {
   Smile,
   Pencil,
@@ -15,19 +16,43 @@ import {
   Plus,
   Loader2,
 } from "lucide-react";
-import { EmojiPicker, recordRecentEmoji } from "./EmojiPicker";
+import { recordRecentEmoji } from "../utils/emojiQuick";
 import { ComposerAssistBar, FormatAction } from "./ComposerAssistBar";
 import { FastRepliesPopover } from "./FastRepliesPopover";
-import { FastReplyModal } from "./FastReplyModal";
-import { GroupMentionPopover } from "./GroupMentionPopover";
 import { ComposerAgentControl, type ComposerAgentNotice } from "./ComposerAgentControl";
+import {
+  type OutgoingAttachmentPayload,
+  formatFileSize,
+} from "../utils/attachmentTypes";
+
+export { type OutgoingAttachmentPayload, formatFileSize };
+
+const EmojiPicker = dynamic(
+  () => import("./EmojiPicker").then((mod) => mod.EmojiPicker),
+  { ssr: false }
+);
+const FastReplyModal = dynamic(
+  () => import("./FastReplyModal").then((mod) => mod.FastReplyModal),
+  { ssr: false }
+);
+const GroupMentionPopover = dynamic(
+  () => import("./GroupMentionPopover").then((mod) => mod.GroupMentionPopover),
+  { ssr: false }
+);
 import {
   ComposerEditor,
   type ComposerEditorHandle,
   type ComposerPopoverKey,
   type ComposerSnapshot,
+  type ComposerSnapshotMeta,
 } from "./composer/ComposerEditor";
 import { useAuth, normalizeRole } from "./AuthProvider";
+import { useSidebarLayout } from "./SidebarLayoutContext";
+import {
+  addDismissedAssignedConversationKey,
+  getAssignedBannerConversationKey,
+  shouldShowAssignedReplyBanner,
+} from "../utils/assignedReplyBanner";
 import type { LeadAgentScope } from "../utils/followupAgent";
 import type { ComposerAgentId } from "../utils/composerAgent";
 import { EMPTY_COMPOSER_FORMAT, detectSlashTrigger } from "../utils/composerCodec";
@@ -62,22 +87,11 @@ import {
   planImageUploadTransform,
   replaceFileExtension,
 } from "../utils/imageUpload";
-
-export interface OutgoingAttachmentPayload {
-  type: "image" | "video" | "audio" | "file";
-  url?: string;
-  publicUrl?: string;
-  storedFileName?: string;
-  dataBase64?: string;
-  fileName: string;
-  mimeType: string;
-  fileSize: number;
-  forceDocument?: boolean;
-  width?: number;
-  height?: number;
-  jpegThumbnail?: string;
-  previewUrl?: string;
-}
+import {
+  defaultMessageDraftStore,
+  ensureMessageDraftBrowserListeners,
+  getMessageDraftScope,
+} from "../utils/messageDrafts";
 
 interface QueuedAttachment {
   id: string;
@@ -91,15 +105,6 @@ interface QueuedAttachment {
   status: "uploading" | "ready" | "error";
   uploadedPayload?: OutgoingAttachmentPayload;
   uploadPromise: Promise<OutgoingAttachmentPayload>;
-}
-
-export function formatFileSize(bytes?: number): string {
-  if (!bytes || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(kb < 10 ? 1 : 0)} KB`;
-  const mb = kb / 1024;
-  return `${mb.toFixed(1)} MB`;
 }
 
 function getFileType(file: File, forceDocument: boolean): "image" | "video" | "audio" | "file" {
@@ -413,8 +418,21 @@ export type ActiveReplyContext = {
   attachments?: unknown[];
 };
 
+interface PendingDraftState {
+  scope: string;
+  chatId: string;
+  text: string;
+  mentions?: MessageMention[];
+  mentionAll?: boolean;
+  dirty: boolean;
+  sessionEpoch: number;
+  deletionVersion: number;
+}
+
 interface ChatInputBarProps {
   chatId: string;
+  /** False when the chat pane is hidden (e.g. mobile Back to list) so drafts commit immediately on leave */
+  isActiveView?: boolean;
   /** Conversation channel — controls formatting support (WhatsApp) vs plain text (IG / FB) */
   channel?: MessageChannel;
   isGroup?: boolean;
@@ -456,7 +474,7 @@ interface ChatInputBarProps {
   onJumpToMessage?: (id: string) => void;
   externalDroppedFiles?: { files: File[]; timestamp: number; chatId?: string } | null;
   onExternalDroppedFilesConsumed?: () => void;
-  inboxMode?: "admissions" | "operation";
+  inboxMode?: "admissions" | "operation" | "finance";
   agentScope?: LeadAgentScope;
   claudeEnabled?: boolean;
   claudePaused?: boolean;
@@ -468,6 +486,7 @@ interface ChatInputBarProps {
 
 export const ChatInputBar = React.memo(function ChatInputBar({
   chatId,
+  isActiveView = true,
   channel = "WA",
   isGroup = false,
   groupParticipants = [],
@@ -504,7 +523,9 @@ export const ChatInputBar = React.memo(function ChatInputBar({
   agentRewriteRequest = null,
 }: ChatInputBarProps) {
   const { user, authFetch } = useAuth();
+  const { hideAssignedReplyBanner, setHideAssignedReplyBanner } = useSidebarLayout();
   const isChairman = normalizeRole(user?.role) === "chairman";
+  const [dismissedAssignedKeys, setDismissedAssignedKeys] = useState<Record<string, true>>({});
   // Local state completely isolated from parent page — typing does NOT re-render chat or sidebar
   const [snapshot, setSnapshot] = useState<ComposerSnapshot>({
     text: "",
@@ -530,6 +551,88 @@ export const ChatInputBar = React.memo(function ChatInputBar({
   const editorRef = useRef<ComposerEditorHandle>(null);
   const activeChatIdRef = useRef<string>(chatId);
   const editingMessageIdRef = useRef<string | null>(editingMessage?.id ?? null);
+  const draftScope = useMemo(() => getMessageDraftScope(user), [user]);
+  const isWindowClosed = windowLeft === "Closed";
+  const supportsFormatting = CHANNEL_CAPABILITIES[channel]?.formatting ?? false;
+  const mentionsEnabled = Boolean(isGroup && channel === "WA");
+  const canPersistDrafts = Boolean(draftScope && !isReadOnly && canSendMessages);
+
+  const draftScopeRef = useRef<string | null>(draftScope);
+  const canPersistDraftsRef = useRef<boolean>(canPersistDrafts);
+  const mentionsEnabledRef = useRef<boolean>(mentionsEnabled);
+  const hydratedDraftKeyRef = useRef<string | null>(null);
+  const lastFocusedChatIdRef = useRef<string | null>(null);
+  const wasEditingRef = useRef<boolean>(false);
+  const pendingDraftRef = useRef<PendingDraftState | null>(null);
+
+  const commitPendingDraft = useCallback(() => {
+    const pending = pendingDraftRef.current;
+    if (!pending || !pending.dirty) return;
+    pending.dirty = false;
+
+    if (
+      pending.sessionEpoch !== defaultMessageDraftStore.getSessionEpoch() ||
+      pending.deletionVersion !== defaultMessageDraftStore.getChatDeletionVersion(pending.chatId)
+    ) {
+      return;
+    }
+
+    if (!pending.text.trim()) {
+      defaultMessageDraftStore.clearDraft(pending.scope, pending.chatId, { immediate: true });
+      return;
+    }
+
+    defaultMessageDraftStore.setDraft(
+      pending.scope,
+      pending.chatId,
+      {
+        text: pending.text,
+        mentions: pending.mentions,
+        mentionAll: pending.mentionAll,
+      },
+      { immediate: true }
+    );
+  }, []);
+
+  useEffect(() => {
+    ensureMessageDraftBrowserListeners();
+    if (typeof window === "undefined") return;
+
+    const handleLeavePage = () => {
+      commitPendingDraft();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        commitPendingDraft();
+      }
+    };
+
+    window.addEventListener("pagehide", handleLeavePage);
+    window.addEventListener("beforeunload", handleLeavePage);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener("pagehide", handleLeavePage);
+      window.removeEventListener("beforeunload", handleLeavePage);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [commitPendingDraft]);
+
+  // Commit draft synchronously before paint when switching conversations or unmounting (route/drawer change)
+  useLayoutEffect(() => {
+    return () => {
+      commitPendingDraft();
+      pendingDraftRef.current = null;
+    };
+  }, [chatId, draftScope, commitPendingDraft]);
+
+  // Commit draft synchronously before paint when moving back to the conversation list on mobile
+  useLayoutEffect(() => {
+    if (!isActiveView) {
+      commitPendingDraft();
+    }
+  }, [isActiveView, commitPendingDraft]);
+
   useEffect(() => {
     activeChatIdRef.current = chatId;
     return () => {
@@ -541,6 +644,11 @@ export const ChatInputBar = React.memo(function ChatInputBar({
   useEffect(() => {
     editingMessageIdRef.current = editingMessage?.id ?? null;
   }, [editingMessage?.id]);
+  useEffect(() => {
+    draftScopeRef.current = draftScope;
+    canPersistDraftsRef.current = canPersistDrafts;
+    mentionsEnabledRef.current = mentionsEnabled;
+  }, [draftScope, canPersistDrafts, mentionsEnabled]);
   const groupParticipantsRef = useRef<GroupParticipant[]>(groupParticipants);
   useEffect(() => {
     groupParticipantsRef.current = groupParticipants;
@@ -548,15 +656,37 @@ export const ChatInputBar = React.memo(function ChatInputBar({
 
   // Word count at which the agent dismissed suggestions (Esc) — reappear on the next word
   const [dismissedAtWords, setDismissedAtWords] = useState<number | null>(null);
-  const supportsFormatting = CHANNEL_CAPABILITIES[channel]?.formatting ?? false;
-  const mentionsEnabled = Boolean(isGroup && channel === "WA");
 
-  const handleSnapshotChange = useCallback((next: ComposerSnapshot) => {
-    setSnapshot(next);
-    if (!next.text || (next.paragraphCount <= 1 && next.text.length < 24)) {
-      setHasWrappedMultiline(false);
-    }
-  }, []);
+  const handleSnapshotChange = useCallback(
+    (next: ComposerSnapshot, meta?: ComposerSnapshotMeta) => {
+      setSnapshot(next);
+      if (!next.text || (next.paragraphCount <= 1 && next.text.length < 24)) {
+        setHasWrappedMultiline(false);
+      }
+
+      if (meta?.isProgrammatic) return;
+      if (!canPersistDraftsRef.current) return;
+      if (editingMessageIdRef.current !== null) return;
+
+      const currentChatId = activeChatIdRef.current;
+      const currentScope = draftScopeRef.current;
+      if (!currentChatId || !currentScope) return;
+      if (hydratedDraftKeyRef.current !== `${currentScope}::${currentChatId}`) return;
+
+      // Track live unsent text in a ref only (0ms per keystroke; committed on leave)
+      pendingDraftRef.current = {
+        scope: currentScope,
+        chatId: currentChatId,
+        text: next.text,
+        mentions: mentionsEnabledRef.current ? next.mentions : undefined,
+        mentionAll: mentionsEnabledRef.current ? next.mentionAll : false,
+        dirty: true,
+        sessionEpoch: defaultMessageDraftStore.getSessionEpoch(),
+        deletionVersion: defaultMessageDraftStore.getChatDeletionVersion(currentChatId),
+      };
+    },
+    []
+  );
 
   const handleWrapMultiline = useCallback(() => {
     setHasWrappedMultiline(true);
@@ -625,9 +755,8 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     };
   }, [token, authFetch]);
 
-  // Reset input, attachments, and focus when switching conversations
+  // Reset transient composer overlays and attachments when switching conversations
   useEffect(() => {
-    editorRef.current?.clear();
     setDismissedAtWords(null);
     setIsFastRepliesDismissed(false);
     setActiveReplyIndex(0);
@@ -640,10 +769,105 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     setAgentNotice(null);
     onAgentGeneratingChange?.(null);
     setQueuedAttachments([]);
-    if (typeof window !== "undefined" && window.innerWidth >= 768) {
+  }, [chatId, onAgentGeneratingChange]);
+
+  // Hydrate saved per-conversation draft on chat switch, mount, window reopen, or exiting edit mode
+  useEffect(() => {
+    if (editingMessage) {
+      wasEditingRef.current = true;
+      return;
+    }
+
+    if (isWindowClosed) {
+      commitPendingDraft();
+      hydratedDraftKeyRef.current = null;
+      wasEditingRef.current = false;
+      return;
+    }
+
+    const targetKey = draftScope ? `${draftScope}::${chatId}` : `anon::${chatId}`;
+    const exitedEditMode = wasEditingRef.current;
+    const isChatOrScopeSwitch = hydratedDraftKeyRef.current !== targetKey;
+    if (!isChatOrScopeSwitch && !exitedEditMode) {
+      return;
+    }
+
+    wasEditingRef.current = false;
+    hydratedDraftKeyRef.current = targetKey;
+
+    const pendingForChat =
+      exitedEditMode &&
+      !isChatOrScopeSwitch &&
+      draftScope &&
+      pendingDraftRef.current?.scope === draftScope &&
+      pendingDraftRef.current?.chatId === chatId
+        ? pendingDraftRef.current
+        : null;
+
+    const savedDraft = pendingForChat
+      ? pendingForChat
+      : canPersistDrafts
+        ? defaultMessageDraftStore.getDraft(draftScope, chatId)
+        : null;
+
+    if (!pendingForChat && draftScope && canPersistDrafts && savedDraft?.text.trim()) {
+      pendingDraftRef.current = {
+        scope: draftScope,
+        chatId,
+        text: savedDraft.text,
+        mentions: savedDraft.mentions,
+        mentionAll: savedDraft.mentionAll,
+        dirty: false,
+        sessionEpoch: defaultMessageDraftStore.getSessionEpoch(),
+        deletionVersion: defaultMessageDraftStore.getChatDeletionVersion(chatId),
+      };
+    } else if (!pendingForChat) {
+      pendingDraftRef.current = null;
+    }
+
+    setHasWrappedMultiline(false);
+    if (savedDraft && savedDraft.text.trim()) {
+      editorRef.current?.setContent(savedDraft.text, {
+        mentions: savedDraft.mentions,
+        mentionAll: savedDraft.mentionAll,
+        participants: groupParticipantsRef.current,
+        clearHistory: true,
+        parseFormatting: supportsFormatting,
+        silent: true,
+      });
+    } else {
+      editorRef.current?.clear({ silent: true });
+    }
+
+    const switchedChat = lastFocusedChatIdRef.current !== chatId;
+    lastFocusedChatIdRef.current = chatId;
+
+    if (exitedEditMode && !switchedChat) {
+      requestAnimationFrame(() => {
+        editorRef.current?.focus();
+      });
+    } else if (
+      switchedChat &&
+      isActiveView &&
+      !isReadOnly &&
+      canSendMessages &&
+      typeof window !== "undefined" &&
+      window.innerWidth >= 768
+    ) {
       editorRef.current?.focus();
     }
-  }, [chatId, onAgentGeneratingChange]);
+  }, [
+    chatId,
+    draftScope,
+    canPersistDrafts,
+    isWindowClosed,
+    isActiveView,
+    isReadOnly,
+    canSendMessages,
+    editingMessage,
+    supportsFormatting,
+    commitPendingDraft,
+  ]);
 
   // Close attach popover when clicking outside
   useEffect(() => {
@@ -657,7 +881,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [showAttachMenu]);
 
-  // Populate input when entering WhatsApp Edit Message mode
+  // Populate input when entering WhatsApp Edit Message mode (without modifying saved draft)
   useEffect(() => {
     if (editingMessage) {
       setDismissedAtWords(null);
@@ -680,12 +904,14 @@ export const ChatInputBar = React.memo(function ChatInputBar({
         mentionAll: Boolean(editingMessage.mentionAll),
         participants: groupParticipantsRef.current,
         clearHistory: true,
+        parseFormatting: supportsFormatting,
+        silent: true,
       });
       requestAnimationFrame(() => {
         editorRef.current?.focus();
       });
     }
-  }, [editingMessage]);
+  }, [editingMessage, supportsFormatting]);
 
   // Focus input when entering Threaded Reply mode
   useEffect(() => {
@@ -828,14 +1054,17 @@ export const ChatInputBar = React.memo(function ChatInputBar({
   }, []);
 
   const handleCancelEditMode = useCallback(() => {
-    editorRef.current?.clear();
     setHasWrappedMultiline(false);
     setIsMentionDismissed(false);
     setShowEmojiPicker(false);
-    onCancelEdit?.();
-    requestAnimationFrame(() => {
-      editorRef.current?.focus();
-    });
+    if (onCancelEdit) {
+      onCancelEdit();
+    } else {
+      editorRef.current?.clear({ silent: true });
+      requestAnimationFrame(() => {
+        editorRef.current?.focus();
+      });
+    }
   }, [onCancelEdit]);
 
   const handleSendOrSave = useCallback(async () => {
@@ -849,6 +1078,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     if ((!trimmed && !hasAttachments) || isSending || isReadOnly || !canSendMessages) return;
 
     const originChatId = chatId;
+    const originDraftScope = draftScope;
     const mentionPayload = mentionsEnabled
       ? {
           mentions: payload.mentions,
@@ -880,7 +1110,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
       const originEditId = editingMessage.id;
       setIsSending(true);
       setShowEmojiPicker(false);
-      editorRef.current?.clear();
+      editorRef.current?.clear({ silent: true });
       let ok = false;
       try {
         ok = await onSaveEdit(originEditId, trimmed, mentionPayload);
@@ -897,6 +1127,8 @@ export const ChatInputBar = React.memo(function ChatInputBar({
             mentions: payload.mentions,
             mentionAll: payload.mentionAll,
             participants: groupParticipantsRef.current,
+            parseFormatting: supportsFormatting,
+            silent: true,
           });
         }
       } else {
@@ -919,12 +1151,72 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     setShowEmojiPicker(false);
     setShowAttachMenu(false);
     setShowAgentTray(false);
-    // Optimistically clear immediately so the user can keep typing without waiting
-    editorRef.current?.clear();
+    // Optimistically clear composer, pending draft, and any previously saved draft immediately
+    editorRef.current?.clear({ silent: true });
+    pendingDraftRef.current = null;
+    if (originDraftScope) {
+      defaultMessageDraftStore.clearDraft(originDraftScope, originChatId, { immediate: true });
+    }
     setHasWrappedMultiline(false);
     setIsMentionDismissed(false);
     setQueuedAttachments([]);
     onCancelReply?.();
+
+    const originSessionEpoch = defaultMessageDraftStore.getSessionEpoch();
+    const originDeletionVersion = defaultMessageDraftStore.getChatDeletionVersion(originChatId);
+
+    const restoreFailedSend = () => {
+      const canRestoreTextDraft = Boolean(
+        originDraftScope &&
+          trimmed &&
+          originSessionEpoch === defaultMessageDraftStore.getSessionEpoch() &&
+          originDeletionVersion === defaultMessageDraftStore.getChatDeletionVersion(originChatId)
+      );
+      if (activeChatIdRef.current !== originChatId) {
+        if (
+          canRestoreTextDraft &&
+          originDraftScope &&
+          !defaultMessageDraftStore.getDraft(originDraftScope, originChatId)
+        ) {
+          defaultMessageDraftStore.setDraft(
+            originDraftScope,
+            originChatId,
+            {
+              text: trimmed,
+              mentions: mentionsEnabled ? payload.mentions : undefined,
+              mentionAll: mentionsEnabled ? payload.mentionAll : false,
+            },
+            { immediate: true }
+          );
+        }
+        return;
+      }
+
+      setIsSending(false);
+      const currentEditorText = editorRef.current?.getPayload().text.trim() ?? "";
+      if (trimmed && !currentEditorText) {
+        editorRef.current?.setContent(trimmed, {
+          mentions: payload.mentions,
+          mentionAll: payload.mentionAll,
+          participants: groupParticipantsRef.current,
+          parseFormatting: supportsFormatting,
+          silent: true,
+        });
+        if (canRestoreTextDraft && originDraftScope) {
+          pendingDraftRef.current = {
+            scope: originDraftScope,
+            chatId: originChatId,
+            text: trimmed,
+            mentions: mentionsEnabled ? payload.mentions : undefined,
+            mentionAll: mentionsEnabled ? payload.mentionAll : false,
+            dirty: true,
+            sessionEpoch: originSessionEpoch,
+            deletionVersion: originDeletionVersion,
+          };
+        }
+      }
+      setQueuedAttachments(attachmentsSnapshot);
+    };
 
     try {
       let readyPayloads: OutgoingAttachmentPayload[] | undefined = undefined;
@@ -940,36 +1232,21 @@ export const ChatInputBar = React.memo(function ChatInputBar({
       const outgoing = supportsFormatting ? trimmed : stripWhatsAppMarkup(trimmed);
 
       const success = await onSendMessage(outgoing, readyPayloads, replyPayload, mentionPayload);
-      if (activeChatIdRef.current !== originChatId) {
-        return;
-      }
-      setIsSending(false);
-
       if (!success) {
-        // Restore input text, mentions, and attachments on network/server error so nothing is lost
-        editorRef.current?.setContent(trimmed, {
-          mentions: payload.mentions,
-          mentionAll: payload.mentionAll,
-          participants: groupParticipantsRef.current,
-        });
-        setQueuedAttachments(attachmentsSnapshot);
-      } else {
-        editorRef.current?.focus();
+        restoreFailedSend();
+        return;
       }
-    } catch {
       if (activeChatIdRef.current !== originChatId) {
         return;
       }
       setIsSending(false);
-      editorRef.current?.setContent(trimmed, {
-        mentions: payload.mentions,
-        mentionAll: payload.mentionAll,
-        participants: groupParticipantsRef.current,
-      });
-      setQueuedAttachments(attachmentsSnapshot);
+      editorRef.current?.focus();
+    } catch {
+      restoreFailedSend();
     }
   }, [
     chatId,
+    draftScope,
     snapshot.text,
     snapshot.mentions,
     snapshot.mentionAll,
@@ -987,14 +1264,36 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     supportsFormatting,
   ]);
 
-  const isWindowClosed = windowLeft === "Closed";
   const isDisabled = isSending || isReadOnly || !canSendMessages;
+  const assignedBannerKey = getAssignedBannerConversationKey(chatId, assignedAgent);
+  const showAssignedBanner = shouldShowAssignedReplyBanner({
+    isEditingMessage: Boolean(editingMessage),
+    isReadOnly,
+    canSendMessages,
+    isWindowClosed,
+    isAssignedToOther,
+    isChairman,
+    isGlobalHidden: hideAssignedReplyBanner,
+    dismissedConversationKeys: dismissedAssignedKeys,
+    conversationKey: assignedBannerKey,
+  });
+
+  const handleDismissAssignedBanner = useCallback(() => {
+    if (isChairman) {
+      setHideAssignedReplyBanner(true);
+    } else {
+      setDismissedAssignedKeys((prev) =>
+        addDismissedAssignedConversationKey(prev, assignedBannerKey)
+      );
+    }
+  }, [isChairman, setHideAssignedReplyBanner, assignedBannerKey]);
   const hasQueuedAttachments = queuedAttachments.length > 0;
   const showAgentControl = Boolean(
     isChairman &&
       !isGroup &&
-      inboxMode !== "operation" &&
+      inboxMode === "admissions" &&
       !chatId.startsWith("op_") &&
+      !chatId.startsWith("fin_") &&
       !editingMessage &&
       !isReadOnly &&
       canSendMessages
@@ -1727,24 +2026,42 @@ export const ChatInputBar = React.memo(function ChatInputBar({
         </div>
       )}
 
-      {!editingMessage && isAssignedToOther && (
+      {showAssignedBanner && (
         <div
-          className="rounded-[8px] px-3 py-1.5 text-[11px] mb-2.5 flex items-center justify-between"
+          className="rounded-[8px] px-3 py-1.5 text-[11px] mb-2.5 flex items-center justify-between gap-2"
           style={{
             background: "var(--bg-pill)",
             border: "1px solid var(--border-input)",
             color: "var(--text-secondary)",
           }}
         >
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
             <span className="font-medium" style={{ color: "var(--text-primary)" }}>
               Assigned to {assignedAgent || "Staff"}
             </span>
-            <span>·</span>
+            <span aria-hidden="true">·</span>
             <span>
               Sending as <strong style={{ color: "var(--text-primary)" }}>{userName || "Staff"}</strong>
             </span>
           </div>
+          <button
+            type="button"
+            onClick={handleDismissAssignedBanner}
+            aria-label={
+              isChairman
+                ? "Hide assignment notice across all conversations"
+                : "Dismiss assignment notice for this conversation"
+            }
+            title={
+              isChairman
+                ? "Hide across all conversations (re-enable in Settings → Display)"
+                : "Dismiss for this conversation"
+            }
+            className="min-w-[32px] min-h-[32px] sm:min-w-[22px] sm:min-h-[22px] -my-1 -me-1 rounded-md flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--bg-banner)]"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

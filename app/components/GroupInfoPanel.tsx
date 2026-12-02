@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import type { Conversation } from "../context/CRMContext";
+import { resolveConvInboxMode } from "../utils/inboxFilters";
 import {
   filterAndSortGroupParticipants,
   findExistingDmForParticipant,
@@ -190,10 +191,12 @@ function GroupInfoPanelInner({
     }, 1800);
   };
 
+  const groupInboxMode = resolveConvInboxMode(groupConv);
+
   const handleStartMemberChat = async (member: GroupParticipant) => {
     if (member.isSelf) return;
     setActionError(null);
-    const localMatch = findExistingDmForParticipant(allInboxConversations, member, "operation");
+    const localMatch = findExistingDmForParticipant(allInboxConversations, member, groupInboxMode);
     if (localMatch) {
       onSelectConversation(localMatch.id);
       return;
@@ -225,7 +228,7 @@ function GroupInfoPanelInner({
   const activeMemberProfile = selectedKey ? loadedProfiles[selectedKey] || null : null;
   const activeMemberBatched = selectedMember ? batchedSnapshots[selectedMember.jid] || null : null;
   const activeMemberExistingLocal = selectedMember
-    ? findExistingDmForParticipant(allInboxConversations, selectedMember, "operation")
+    ? findExistingDmForParticipant(allInboxConversations, selectedMember, groupInboxMode)
     : null;
 
   const activeMemberExistingSummary =
@@ -503,7 +506,7 @@ function GroupInfoPanelInner({
                   const existingDm = findExistingDmForParticipant(
                     allInboxConversations,
                     member,
-                    "operation"
+                    groupInboxMode
                   );
                   const batched = batchedSnapshots[member.jid];
                   const loadedProf = loadedProfiles[`${groupConv.id}:${member.jid}`];

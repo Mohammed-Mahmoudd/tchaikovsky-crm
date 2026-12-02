@@ -138,7 +138,7 @@ export interface ExportLabelLike {
 
 export interface BuildTranscriptOptions {
   labels?: ReadonlyArray<ExportLabelLike>;
-  inboxMode?: "admissions" | "operation";
+  inboxMode?: "admissions" | "operation" | "finance";
   exportedAt?: number | Date;
   origin?: string;
 }
@@ -227,20 +227,26 @@ function isRealPhone(phone?: string | null): boolean {
 function isGroupConv(conv: ExportConversationInput): boolean {
   if (conv.isGroup) return true;
   const rawId = String(conv.id || conv.senderId || "").trim().toLowerCase();
-  return rawId.startsWith("op_grp_") || rawId.startsWith("grp_") || rawId.endsWith("@g.us");
+  return (
+    rawId.startsWith("op_grp_") ||
+    rawId.startsWith("fin_grp_") ||
+    rawId.startsWith("grp_") ||
+    rawId.endsWith("@g.us")
+  );
 }
 
 function resolveInboxLabel(
   conv: ExportConversationInput,
-  explicitMode?: "admissions" | "operation"
+  explicitMode?: "admissions" | "operation" | "finance"
 ): string {
+  if (explicitMode === "finance") return "Finance";
   if (explicitMode === "operation") return "Operation";
   if (explicitMode === "admissions") return "Admissions";
-  if (isGroupConv(conv)) return "Operation";
   const raw = String(conv.inbox || conv.whatsappAccount || "").trim().toLowerCase();
-  if (raw === "operation") return "Operation";
   const id = String(conv.id || conv.senderId || "").trim();
-  return id.startsWith("op_") ? "Operation" : "Admissions";
+  if (raw === "finance" || id.startsWith("fin_")) return "Finance";
+  if (raw === "operation" || id.startsWith("op_") || isGroupConv(conv)) return "Operation";
+  return "Admissions";
 }
 
 function formatChannelLabel(conv: ExportConversationInput): string {
@@ -445,6 +451,8 @@ export function formatConversationTranscript(
   const isGroup = isGroupConv(conv);
   const inboxLabel = resolveInboxLabel(conv, options.inboxMode);
   const isOperation = inboxLabel === "Operation";
+  const isFinance = inboxLabel === "Finance";
+  const isDedicatedWa = isOperation || isFinance;
   const contactDisplay = resolveContactDisplayName(conv);
   const leadFallbackName =
     String(conv.leadName || conv.profileName || conv.name || "").trim() || "Lead";
@@ -502,7 +510,7 @@ export function formatConversationTranscript(
   headerLines.push(`Status: ${statusDisplay}`);
   headerLines.push(`Assigned to: ${String(conv.agent || "").trim() || "Unassigned"}`);
 
-  if (!isOperation && conv.pipeline && conv.pipeline !== "direct") {
+  if (!isDedicatedWa && conv.pipeline && conv.pipeline !== "direct") {
     headerLines.push(`Pipeline: ${conv.pipeline}`);
   }
   if (conv.branch) {
@@ -512,7 +520,7 @@ export function formatConversationTranscript(
     headerLines.push(`Labels: ${resolvedLabels.join(", ")}`);
   }
 
-  if (!isOperation) {
+  if (!isDedicatedWa) {
     const sourceText = formatSourceLine(conv.source);
     if (sourceText) {
       headerLines.push(`Source: ${sourceText}`);
@@ -542,6 +550,9 @@ export function formatConversationTranscript(
       ].filter(Boolean);
       headerLines.push(`Follow-up: ${followParts.join(" · ")}`);
     }
+  }
+
+  if (!isOperation) {
     const cashPayments = resolveConversationCashPayments(conv);
     const totalCash = cashPayments.length > 0 ? computeActiveCashTotal(conv) : Number(conv.cashIn) || 0;
     if (totalCash > 0) {

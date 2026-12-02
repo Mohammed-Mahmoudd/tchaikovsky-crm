@@ -2,8 +2,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   ROLE_OPTIONS,
+  canAccessConversationInboxData,
   canAccessInbox,
   canAccessRoute,
+  canManageLabelScopeRole,
   canManageTeamRole,
   canViewDirectorLeadInfoSidebarRole,
   formatRoleLabel,
@@ -13,6 +15,7 @@ import {
   isAssignableForInbox,
   isAssignableRole,
   isDirectorOrChairmanRole,
+  isFinanceRole,
   isOperationRole,
   isReadOnlyRole,
   normalizeRole,
@@ -158,6 +161,41 @@ describe("CRM roles & permissions", () => {
     );
   });
 
+  it("grants Finance role access to /finance-inbox alongside /pipeline and /reports while blocking Operation inbox", () => {
+    assert.equal(isFinanceRole("finance"), true);
+    assert.equal(isFinanceRole("analyst"), true);
+    assert.equal(isFinanceRole("operation"), false);
+    assert.equal(getDefaultRouteForRole("finance"), "/finance-inbox");
+
+    assert.equal(canAccessRoute("finance", "/finance-inbox"), true);
+    assert.equal(canAccessRoute("finance", "/pipeline"), true);
+    assert.equal(canAccessRoute("finance", "/reports"), true);
+    assert.equal(canAccessRoute("finance", "/settings"), true);
+    assert.equal(canAccessRoute("finance", "/profile"), true);
+    for (const forbidden of ["/", "/operation-inbox", "/leads", "/auditions", "/follow-ups", "/team-performance", "/agent"]) {
+      assert.equal(canAccessRoute("finance", forbidden), false, `finance must not access ${forbidden}`);
+    }
+
+    for (const role of ["admission_officer", "admission_advanced", "marketing", "operation", "enrollment_director"]) {
+      assert.equal(canAccessRoute(role, "/finance-inbox"), false, `${role} must not access /finance-inbox`);
+    }
+    assert.equal(canAccessRoute("chairman", "/finance-inbox"), true);
+
+    assert.equal(canAccessInbox("finance", "finance"), true);
+    assert.equal(canAccessInbox("finance", "admissions"), false);
+    assert.equal(canAccessInbox("finance", "operation"), false);
+    assert.equal(canAccessInbox("chairman", "finance"), true);
+
+    assert.equal(canAccessConversationInboxData("finance", "finance"), true);
+    assert.equal(canAccessConversationInboxData("finance", "admissions"), true);
+    assert.equal(canAccessConversationInboxData("finance", "operation"), false);
+
+    assert.equal(isAssignableForInbox("finance", "finance"), true);
+    assert.equal(isAssignableForInbox("chairman", "finance"), true);
+    assert.equal(isAssignableForInbox("operation", "finance"), false);
+    assert.equal(isAssignableForInbox("admission_officer", "finance"), false);
+  });
+
   it("reconciles team-member PATCH responses and detects silent server role rejections", () => {
     const prev = {
       id: "u1",
@@ -223,6 +261,23 @@ describe("CRM roles & permissions", () => {
         `${String(otherRole)} should not see Enrollment Director Lead Info sidebar`
       );
     }
+  });
+
+  it("isolates label catalog management permissions between Finance and default scopes", () => {
+    assert.equal(canManageLabelScopeRole("chairman", "default"), true);
+    assert.equal(canManageLabelScopeRole("chairman", "finance"), true);
+
+    assert.equal(canManageLabelScopeRole("finance", "finance"), true);
+    assert.equal(canManageLabelScopeRole("finance", "default"), false);
+
+    assert.equal(canManageLabelScopeRole("operation", "default"), true);
+    assert.equal(canManageLabelScopeRole("operation", "finance"), false);
+
+    assert.equal(canManageLabelScopeRole("admission_officer", "default"), true);
+    assert.equal(canManageLabelScopeRole("admission_officer", "finance"), false);
+
+    assert.equal(canManageLabelScopeRole("marketing", "default"), false);
+    assert.equal(canManageLabelScopeRole("marketing", "finance"), false);
   });
 });
 

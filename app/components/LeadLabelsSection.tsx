@@ -14,12 +14,15 @@ import {
   X,
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
+import { useAuth } from "./AuthProvider";
+import { canManageLabelScopeRole } from "../utils/roles";
 import {
   DEFAULT_LEAD_LABEL_COLOR,
   LEAD_LABEL_COLOR_OPTIONS,
   MAX_LEAD_LABEL_NAME_LENGTH,
   type LeadLabel,
   type LeadLabelColor,
+  type LeadLabelScope,
   countLeadsWithLabel,
   filterLeadLabels,
   getLeadLabelCssVars,
@@ -32,6 +35,7 @@ import {
 export interface LeadLabelsSectionProps {
   conversationId: string;
   labelIds?: ReadonlyArray<string>;
+  labelScope?: LeadLabelScope;
   isReadOnly?: boolean;
   onUpdateLabels: (nextLabelIds: string[]) => Promise<{ ok: boolean; error?: string } | void>;
 }
@@ -41,7 +45,12 @@ export interface LeadLabelsSectionProps {
  * Keyed by `conversationId` so switching leads cleanly resets open picker/edit state.
  */
 export default function LeadLabelsSection(props: LeadLabelsSectionProps) {
-  return <LeadLabelsSectionInner key={props.conversationId} {...props} />;
+  return (
+    <LeadLabelsSectionInner
+      key={`${props.conversationId}:${props.labelScope || "default"}`}
+      {...props}
+    />
+  );
 }
 
 function ColorSwatchPicker({
@@ -88,16 +97,25 @@ function ColorSwatchPicker({
 
 function LeadLabelsSectionInner({
   labelIds,
+  labelScope = "default",
   isReadOnly = false,
   onUpdateLabels,
 }: LeadLabelsSectionProps) {
+  const { user } = useAuth();
   const {
-    labels,
-    conversations,
+    labels: defaultLabels,
+    financeLabels,
+    admissionsConversations,
+    operationConversations,
+    financeConversations,
     createLabel,
     updateLabel,
     deleteLabel,
   } = useCRM();
+
+  const isFinanceScope = labelScope === "finance";
+  const labels = isFinanceScope ? financeLabels : defaultLabels;
+  const canManageCatalog = !isReadOnly && canManageLabelScopeRole(user?.role, labelScope);
 
   const createInputId = useId();
   const editInputId = useId();
@@ -134,7 +152,11 @@ function LeadLabelsSectionInner({
     () => resolveConversationLabels(labelIds, labels),
     [labelIds, labels]
   );
-  const assignedSet = useMemo(() => new Set(assignedLabels.map((l) => l.id)), [assignedLabels]);
+  const scopedAssignedIds = useMemo(
+    () => assignedLabels.map((l) => l.id),
+    [assignedLabels]
+  );
+  const assignedSet = useMemo(() => new Set(scopedAssignedIds), [scopedAssignedIds]);
 
   const filteredCatalog = useMemo(
     () => filterLeadLabels(labels, searchQuery),
@@ -148,9 +170,17 @@ function LeadLabelsSectionInner({
     return labels.some((l) => l.name.trim().toLowerCase() === lower);
   }, [labels, trimmedSearch]);
 
+  const scopedConversations = useMemo(
+    () =>
+      isFinanceScope
+        ? financeConversations
+        : [...admissionsConversations, ...operationConversations],
+    [isFinanceScope, financeConversations, admissionsConversations, operationConversations]
+  );
+
   const deleteImpactCount = useMemo(
-    () => (labelToDelete ? countLeadsWithLabel(conversations, labelToDelete.id) : 0),
-    [conversations, labelToDelete]
+    () => (labelToDelete ? countLeadsWithLabel(scopedConversations, labelToDelete.id) : 0),
+    [scopedConversations, labelToDelete]
   );
 
   useEffect(() => {
@@ -217,12 +247,12 @@ function LeadLabelsSectionInner({
   };
 
   const handleToggleAssign = (targetId: string) => {
-    const nextIds = toggleLeadLabelId(labelIds, targetId);
+    const nextIds = toggleLeadLabelId(scopedAssignedIds, targetId);
     void applyLabelIds(nextIds);
   };
 
   const handleRemoveAssigned = (targetId: string) => {
-    const nextIds = removeLeadLabelId(labelIds, targetId);
+    const nextIds = removeLeadLabelId(scopedAssignedIds, targetId);
     void applyLabelIds(nextIds);
   };
 
@@ -237,7 +267,7 @@ function LeadLabelsSectionInner({
 
   const handleSubmitCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isReadOnly || isSubmittingCreate) return;
+    if (!canManageCatalog || isSubmittingCreate) return;
     const validation = validateLeadLabelName(createName, labels);
     if (!validation.ok) {
       setCreateError(validation.error);
@@ -248,7 +278,11 @@ function LeadLabelsSectionInner({
     setCreateError(null);
     setIsSubmittingCreate(true);
     try {
-      const res = await createLabel({ name: validation.value, color: createColor });
+      const res = await createLabel({
+        name: validation.value,
+        color: createColor,
+        scope: labelScope,
+      });
       if (!res.ok || !res.label) {
         setCreateError(res.error || "Could not create label. Please try again.");
         return;
@@ -258,7 +292,7 @@ function LeadLabelsSectionInner({
       setSearchQuery("");
 
       const nextIds = toggleLeadLabelId(
-        removeLeadLabelId(labelIds, res.label.id),
+        removeLeadLabelId(scopedAssignedIds, res.label.id),
         res.label.id
       );
       void applyLabelIds(nextIds);
@@ -278,7 +312,7 @@ function LeadLabelsSectionInner({
 
   const handleSubmitEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isReadOnly || !editingLabelId || isSubmittingEdit) return;
+    if (!canManageCatalog || !editingLabelId || isSubmittingEdit) return;
     const validation = validateLeadLabelName(editName, labels, editingLabelId);
     if (!validation.ok) {
       setEditError(validation.error);
@@ -304,7 +338,7 @@ function LeadLabelsSectionInner({
   };
 
   const handleConfirmDelete = async () => {
-    if (isReadOnly || !labelToDelete || isDeleting) return;
+    if (!canManageCatalog || !labelToDelete || isDeleting) return;
     setDeleteError(null);
     setIsDeleting(true);
     try {
@@ -329,7 +363,7 @@ function LeadLabelsSectionInner({
           className="text-[9px] font-bold tracking-widest uppercase"
           style={{ color: "var(--bg-banner)" }}
         >
-          Labels
+          {isFinanceScope ? "Finance Labels" : "Labels"}
         </h3>
         {!isReadOnly && (
           <button
@@ -606,30 +640,34 @@ function LeadLabelsSectionInner({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => startEditingLabel(label)}
-                      aria-label={`Edit label ${label.name}`}
-                      title={`Edit ${label.name}`}
-                      className="min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--bg-banner)]"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
+                    {canManageCatalog && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startEditingLabel(label)}
+                          aria-label={`Edit label ${label.name}`}
+                          title={`Edit ${label.name}`}
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--bg-banner)]"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeleteError(null);
-                        setLabelToDelete(label);
-                      }}
-                      aria-label={`Delete label ${label.name}`}
-                      title={`Delete ${label.name}`}
-                      className="min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--bg-banner)]"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setLabelToDelete(label);
+                          }}
+                          aria-label={`Delete label ${label.name}`}
+                          title={`Delete ${label.name}`}
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--bg-banner)]"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 );
               })}
@@ -638,14 +676,19 @@ function LeadLabelsSectionInner({
             <div className="py-3 px-2 text-center">
               <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
                 {labels.length === 0
-                  ? "No labels created yet. Create your first label below."
+                  ? !canManageCatalog
+                    ? "No labels available yet."
+                    : isFinanceScope
+                      ? "No Finance labels created yet. Create your first Finance label below."
+                      : "No labels created yet. Create your first label below."
                   : `No labels match "${trimmedSearch}".`}
               </p>
             </div>
           )}
 
           {/* Create form or trigger */}
-          {isCreating ? (
+          {canManageCatalog &&
+            (isCreating ? (
             <form
               onSubmit={handleSubmitCreate}
               className="rounded-lg p-2.5 space-y-2.5"
@@ -668,7 +711,11 @@ function LeadLabelsSectionInner({
                   type="text"
                   value={createName}
                   maxLength={MAX_LEAD_LABEL_NAME_LENGTH}
-                  placeholder="e.g. VIP, Trial Ready"
+                  placeholder={
+                    isFinanceScope
+                      ? "e.g. Paid, Invoice Sent, Pending Receipt"
+                      : "e.g. VIP, Trial Ready"
+                  }
                   onChange={(e) => {
                     setCreateName(e.target.value);
                     if (createError) setCreateError(null);
@@ -799,10 +846,10 @@ function LeadLabelsSectionInner({
                 }}
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Create new label</span>
+                <span>{isFinanceScope ? "Create Finance label" : "Create new label"}</span>
               </button>
             </div>
-          )}
+          ))}
         </div>
       )}
 
@@ -849,10 +896,20 @@ function LeadLabelsSectionInner({
                   </h3>
                   <p className="text-[12px] mt-1 leading-relaxed" style={{ color: "var(--text-secondary)" }}>
                     {deleteImpactCount > 0
-                      ? `This permanently deletes the label and removes it from ${deleteImpactCount} ${
-                          deleteImpactCount === 1 ? "lead" : "leads"
+                      ? `This permanently deletes the ${
+                          isFinanceScope ? "Finance label" : "label"
+                        } and removes it from ${deleteImpactCount} ${
+                          isFinanceScope
+                            ? deleteImpactCount === 1
+                              ? "Finance conversation"
+                              : "Finance conversations"
+                            : deleteImpactCount === 1
+                              ? "lead"
+                              : "leads"
                         }.`
-                      : "This permanently deletes the label. No leads currently use it."}
+                      : isFinanceScope
+                        ? "This permanently deletes the Finance label. No Finance conversations currently use it."
+                        : "This permanently deletes the label. No leads currently use it."}
                   </p>
                 </div>
               </div>

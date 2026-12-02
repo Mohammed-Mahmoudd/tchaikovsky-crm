@@ -1,15 +1,17 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef, useCallback, useId } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useDeferredValue } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
-import { useAuth, canAccessRoute, canAccessInbox, isOperationRole, normalizeRole } from './AuthProvider';
+import { useAuth, canAccessRoute, canAccessInbox, isOperationRole, isFinanceRole, normalizeRole } from './AuthProvider';
+import { useSidebarLayout } from './SidebarLayoutContext';
 import {
   Search,
   X,
   Inbox,
   MessageSquare,
+  Wallet,
   Download,
   Calendar,
   ListTodo,
@@ -25,6 +27,9 @@ import {
   ShieldCheck,
   Layers,
   Repeat,
+  PanelLeftClose,
+  PanelLeftOpen,
+  LogOut,
 } from 'lucide-react';
 
 import { useCRM } from '../context/CRMContext';
@@ -64,22 +69,42 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
   const { theme, toggle } = useTheme();
   const { user, logout, roleDisplayName, isReadOnly, authFetch } = useAuth();
   const {
+    isNavCollapsed,
+    isTabletNavOpen,
+    isMdUp,
+    isLgUp,
+    toggleNavCollapsed,
+    setTabletNavOpen,
+    toggleTabletNavOpen,
+  } = useSidebarLayout();
+  const {
     badgeCounts,
     searchQuery,
     setSearchQuery,
     conversations,
-    labels,
+    labels: defaultLabels,
+    financeLabels,
+    allLabels,
     openChat,
   } = useCRM();
   const closeTouchedRef = useRef(false);
   const agentWarmStartedRef = useRef(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const railSearchInputRef = useRef<HTMLInputElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
+  const railFlyoutRef = useRef<HTMLDivElement>(null);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isRailSearchOpen, setIsRailSearchOpen] = useState(false);
+  const [railFlyout, setRailFlyout] = useState<{ groupId: string; top: number; left: number } | null>(null);
   const [groupToggles, setGroupToggles] = useState<SidebarGroupToggleMap>({});
   const navIdPrefix = useId();
 
-  const labelNameMap = useMemo(() => buildLabelNameMap(labels), [labels]);
+  const showTabletOverlay = isMdUp && !isLgUp && isTabletNavOpen;
+  const isRailMode = isMdUp && (isLgUp ? isNavCollapsed : !isTabletNavOpen);
+  const activeRailFlyout = isRailMode ? railFlyout : null;
+  const activeRailSearchOpen = isRailMode ? isRailSearchOpen : false;
+
+  const labelNameMap = useMemo(() => buildLabelNameMap(allLabels), [allLabels]);
 
   const navEntries = useMemo(
     () =>
@@ -157,52 +182,139 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     [pathname, warmAgentWorkspace]
   );
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   // Top matching leads/conversations for the quick sidebar search dropdown (scoped by authorized inbox)
   const sidebarMatches = useMemo(() => {
-    const q = searchQuery.trim();
+    const q = deferredSearchQuery.trim();
     if (!q) return [];
-    return conversations
-      .filter((c) => canAccessInbox(user?.role, resolveConvInboxMode(c)) && matchLeadSearch(c, q, labelNameMap))
-      .slice(0, 6);
-  }, [conversations, searchQuery, labelNameMap, user?.role]);
+    const results: typeof conversations = [];
+    for (let i = 0; i < conversations.length; i += 1) {
+      const c = conversations[i];
+      if (canAccessInbox(user?.role, resolveConvInboxMode(c)) && matchLeadSearch(c, q, labelNameMap)) {
+        results.push(c);
+        if (results.length >= 6) break;
+      }
+    }
+    return results;
+  }, [conversations, deferredSearchQuery, labelNameMap, user?.role]);
 
-  // Close dropdown on click outside
+  // Close dropdowns/flyouts on click outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (searchContainerRef.current && !searchContainerRef.current.contains(target)) {
         setIsDropdownOpen(false);
+        setIsRailSearchOpen(false);
+      }
+      if (railFlyoutRef.current && !railFlyoutRef.current.contains(target)) {
+        const trigger = (e.target as HTMLElement | null)?.closest?.('[data-rail-group-trigger]');
+        if (!trigger) {
+          setRailFlyout(null);
+        }
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Global keyboard shortcut: ⌘K or Ctrl+K to focus search input
+  // Global keyboard shortcuts: ⌘K / Ctrl+K to focus search; Escape to dismiss rail popovers & tablet overlay
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
-        setIsDropdownOpen(true);
+        if (isRailMode) {
+          setRailFlyout(null);
+          setIsRailSearchOpen(true);
+          requestAnimationFrame(() => {
+            railSearchInputRef.current?.focus();
+            railSearchInputRef.current?.select();
+          });
+        } else {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+          setIsDropdownOpen(true);
+        }
+      } else if (e.key === 'Escape') {
+        setRailFlyout(null);
+        setIsRailSearchOpen(false);
+        if (showTabletOverlay) {
+          setTabletNavOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isRailMode, showTabletOverlay, setTabletNavOpen]);
+
+  const handleCloseNavigationOverlays = useCallback(() => {
+    onCloseMobile?.();
+    setTabletNavOpen(false);
+    setRailFlyout(null);
+    setIsRailSearchOpen(false);
+  }, [onCloseMobile, setTabletNavOpen]);
+
+  const handleToggleCollapse = useCallback(() => {
+    setRailFlyout(null);
+    setIsRailSearchOpen(false);
+    if (isLgUp) {
+      toggleNavCollapsed();
+    } else if (isMdUp) {
+      toggleTabletNavOpen();
+    }
+  }, [isLgUp, isMdUp, toggleNavCollapsed, toggleTabletNavOpen]);
+
+  const handleOpenRailSearch = useCallback(() => {
+    setRailFlyout(null);
+    setIsRailSearchOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        requestAnimationFrame(() => {
+          railSearchInputRef.current?.focus();
+          railSearchInputRef.current?.select();
+        });
+      }
+      return next;
+    });
   }, []);
+
+  const handleToggleRailGroup = useCallback(
+    (group: SidebarGroupItem, buttonEl: HTMLButtonElement) => {
+      if (group.id === 'agent') {
+        warmAgentWorkspace();
+      }
+      setIsRailSearchOpen(false);
+      setRailFlyout((prev) => {
+        if (prev?.groupId === group.id) return null;
+        const rect = buttonEl.getBoundingClientRect();
+        const estimatedHeight = Math.min(340, 56 + group.children.length * 42);
+        const maxTop = Math.max(8, window.innerHeight - estimatedHeight - 12);
+        return {
+          groupId: group.id,
+          top: Math.max(8, Math.min(rect.top, maxTop)),
+          left: rect.right + 8,
+        };
+      });
+    },
+    [warmAgentWorkspace]
+  );
 
   const handleSelectLead = useCallback(
     (id: string) => {
       markTeamSidebarNavigation();
       openChat(id);
       setIsDropdownOpen(false);
-      onCloseMobile?.();
+      handleCloseNavigationOverlays();
     },
-    [openChat, onCloseMobile]
+    [openChat, handleCloseNavigationOverlays]
   );
 
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    const defaultInboxPath = isOperationRole(user?.role) ? '/operation-inbox' : '/';
+    const defaultInboxPath = isOperationRole(user?.role)
+      ? '/operation-inbox'
+      : isFinanceRole(user?.role)
+      ? '/finance-inbox'
+      : '/';
     if (e.key === 'Enter') {
       if (sidebarMatches.length > 0) {
         handleSelectLead(sidebarMatches[0].id);
@@ -210,12 +322,14 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         markTeamSidebarNavigation();
         router.push(defaultInboxPath);
         setIsDropdownOpen(false);
-        onCloseMobile?.();
+        handleCloseNavigationOverlays();
       }
     } else if (e.key === 'Escape') {
       setSearchQuery('');
       setIsDropdownOpen(false);
+      setIsRailSearchOpen(false);
       searchInputRef.current?.blur();
+      railSearchInputRef.current?.blur();
     }
   };
 
@@ -230,6 +344,125 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     if (closeTouchedRef.current) return;
     onCloseMobile?.();
   }, [onCloseMobile]);
+
+  const activeRailFlyoutGroup = useMemo(() => {
+    if (!activeRailFlyout) return null;
+    const match = navEntries.find(
+      (entry): entry is SidebarGroupItem =>
+        entry.kind === 'group' && entry.id === activeRailFlyout.groupId
+    );
+    return match ?? null;
+  }, [activeRailFlyout, navEntries]);
+
+  const fallbackInboxPath = isOperationRole(user?.role)
+    ? '/operation-inbox'
+    : isFinanceRole(user?.role)
+    ? '/finance-inbox'
+    : '/';
+
+  const renderSearchResults = () => (
+    <>
+      {sidebarMatches.length > 0 ? (
+        <div className="max-h-[260px] overflow-y-auto divide-y divide-[var(--border-main)]">
+          {sidebarMatches.map((lead) => (
+            <button
+              key={lead.id}
+              type="button"
+              onClick={() => handleSelectLead(lead.id)}
+              className="w-full text-left p-2 hover:bg-[var(--bg-hover)] transition-colors flex items-center justify-between gap-1.5 cursor-pointer"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-[12px] font-semibold truncate leading-tight" style={{ color: 'var(--text-primary)' }}>
+                  {lead.name}
+                </p>
+                <p className="text-[10px] truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  {lead.agent || 'Unassigned'}
+                </p>
+                <LeadLabelBadges
+                  labelIds={lead.labels}
+                  catalog={resolveConvInboxMode(lead) === 'finance' ? financeLabels : defaultLabels}
+                  maxVisible={2}
+                  className="mt-1"
+                />
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {resolveConvInboxMode(lead) === 'operation' && canAccessRoute(user?.role, '/') && (
+                  <span
+                    className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
+                    style={{
+                      background: 'var(--bg-selected)',
+                      color: 'var(--bg-banner)',
+                    }}
+                  >
+                    Ops
+                  </span>
+                )}
+                {resolveConvInboxMode(lead) === 'finance' && canAccessRoute(user?.role, '/') && (
+                  <span
+                    className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
+                    style={{
+                      background: 'var(--bg-selected)',
+                      color: 'var(--bg-banner)',
+                    }}
+                  >
+                    Fin
+                  </span>
+                )}
+                {isConversationArchived(lead) ? (
+                  <span
+                    className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
+                    style={{
+                      background: 'var(--bg-pill)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    Archived
+                  </span>
+                ) : isConversationDone(lead) ? (
+                  <span
+                    className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
+                    style={{
+                      background: 'var(--bg-pill)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    DONE
+                  </span>
+                ) : null}
+                <span
+                  className="text-[9px] font-bold px-1.5 py-0.5 rounded"
+                  style={{
+                    background: 'var(--bg-pill)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {lead.channel}
+                </span>
+              </div>
+            </button>
+          ))}
+          {pathname !== fallbackInboxPath && (
+            <button
+              type="button"
+              onClick={() => {
+                router.push(fallbackInboxPath);
+                setIsDropdownOpen(false);
+                handleCloseNavigationOverlays();
+              }}
+              className="w-full text-center py-1.5 text-[11px] font-medium hover:underline cursor-pointer"
+              style={{ color: 'var(--bg-banner)', background: 'var(--bg-panel)' }}
+            >
+              View all in {fallbackInboxPath === '/operation-inbox' ? 'Operation Inbox' : fallbackInboxPath === '/finance-inbox' ? 'Finance Inbox' : 'Inbox'} →
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="p-3 text-center text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+          No leads matching &ldquo;{searchQuery}&rdquo;
+        </div>
+      )}
+    </>
+  );
 
   return (
     <>
@@ -247,10 +480,25 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         />
       )}
 
+      {/* Tablet Expanded Overlay Backdrop + In-Flow Rail Spacer (zero layout shift on md) */}
+      {showTabletOverlay && (
+        <>
+          <div
+            className="fixed inset-0 z-40 hidden md:block lg:hidden bg-black/40"
+            onClick={() => setTabletNavOpen(false)}
+          />
+          <div className="hidden md:block lg:hidden w-[60px] shrink-0" aria-hidden="true" />
+        </>
+      )}
+
       {/* Sidebar Panel */}
       <div
-        className={`flex flex-col h-full w-[260px] md:w-[244px] fixed md:relative inset-y-0 left-0 z-50 transform transition-transform duration-200 ease-in-out ${
-          isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        className={`flex flex-col h-full inset-y-0 left-0 z-50 transition-[width,transform] duration-150 ease-out ${
+          showTabletOverlay
+            ? 'fixed w-[244px] translate-x-0 shadow-2xl'
+            : `fixed md:relative md:shrink-0 w-[260px] ${
+                isRailMode ? 'md:w-[60px]' : 'md:w-[244px]'
+              } ${isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`
         }`}
         style={{
           background: 'var(--bg-sidebar)',
@@ -260,166 +508,210 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         }}
       >
         {/* Header */}
-        <div className="px-4 py-3 mb-2 flex items-center" style={{ borderBottom: '1px solid var(--border-sidebar)' }}>
-          <div>
-            <h2 className="text-[10px] font-bold tracking-widest text-[#0066FF] uppercase">Tchaikovsky School</h2>
-            <p className="text-lg font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>CRM</p>
-          </div>
+        <div
+          className={`flex items-center ${
+            isRailMode ? 'justify-center px-2 py-2.5' : 'justify-between gap-2 px-4 py-3 mb-2'
+          }`}
+          style={{ borderBottom: '1px solid var(--border-sidebar)' }}
+        >
+          {!isRailMode && (
+            <div className="min-w-0">
+              <h2
+                className="text-[10px] font-bold tracking-widest uppercase truncate"
+                style={{ color: 'var(--bg-banner)' }}
+              >
+                Tchaikovsky School
+              </h2>
+              <p className="text-lg font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+                CRM
+              </p>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleToggleCollapse}
+            aria-label={isRailMode ? 'Expand navigation' : 'Collapse navigation'}
+            aria-expanded={!isRailMode}
+            title={isRailMode ? 'Expand navigation' : 'Collapse navigation'}
+            className={`hidden md:flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${
+              isRailMode ? 'w-10 h-10' : 'w-8 h-8'
+            }`}
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {isRailMode ? (
+              <PanelLeftOpen className="w-[18px] h-[18px]" />
+            ) : (
+              <PanelLeftClose className="w-[17px] h-[17px]" />
+            )}
+          </button>
         </div>
 
         {/* Search */}
-        <div ref={searchContainerRef} className="relative px-3 pb-3">
-          <div
-            className="relative flex items-center w-full h-[28px] px-2 rounded-[6px]"
-            style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)' }}
-          >
-            <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
-            <input
-              ref={searchInputRef}
-              type="text"
-              placeholder="Search lead, label, or ID…"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setIsDropdownOpen(true);
-              }}
-              onFocus={() => {
-                if (searchQuery.trim()) setIsDropdownOpen(true);
-              }}
-              onKeyDown={handleSearchKeyDown}
-              className="flex-1 w-full h-full px-1.5 text-[12px] bg-transparent outline-none placeholder-gray-500"
-              style={{ color: 'var(--text-primary)' }}
-            />
-            {searchQuery ? (
+        <div ref={searchContainerRef} className={`relative ${isRailMode ? 'px-2 pt-3 pb-1 flex justify-center' : 'px-3 pb-3'}`}>
+          {isRailMode ? (
+            <>
               <button
                 type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setIsDropdownOpen(false);
-                }}
-                className="flex items-center justify-center w-4 h-4 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
-                title="Clear search"
-                aria-label="Clear search"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            ) : (
-              <div
-                className="flex items-center justify-center shrink-0 h-[18px] px-1.5 rounded-[4px] text-[10px] font-medium"
+                onClick={handleOpenRailSearch}
+                aria-label="Search leads"
+                aria-expanded={activeRailSearchOpen}
+                title={searchQuery.trim() ? `Search: ${searchQuery} (⌘K)` : 'Search lead, label, or ID (⌘K)'}
+                className="relative flex items-center justify-center w-10 h-10 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
                 style={{
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-input)',
-                  color: 'var(--text-secondary)',
+                  background: activeRailSearchOpen ? 'var(--bg-selected)' : 'var(--bg-input)',
+                  border: `1px solid ${
+                    searchQuery.trim() || activeRailSearchOpen ? 'var(--bg-banner)' : 'var(--border-input)'
+                  }`,
+                  color: searchQuery.trim() || activeRailSearchOpen ? 'var(--bg-banner)' : 'var(--text-secondary)',
                 }}
               >
-                ⌘K
-              </div>
-            )}
-          </div>
+                <Search className="w-4 h-4" />
+                {searchQuery.trim() && (
+                  <span
+                    className="absolute top-1.5 end-1.5 w-2 h-2 rounded-full"
+                    style={{ background: 'var(--bg-banner)' }}
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
 
-          {/* Quick Search Popover / Dropdown for Sidebar */}
-          {isDropdownOpen && searchQuery.trim() && (
-            <div
-              className="absolute left-3 right-3 top-[32px] z-50 rounded-lg overflow-hidden shadow-lg"
-              style={{
-                background: 'var(--bg-card)',
-                border: '1px solid var(--border-input)',
-              }}
-            >
-              {sidebarMatches.length > 0 ? (
-                <div className="max-h-[260px] overflow-y-auto divide-y divide-[var(--border-main)]">
-                  {sidebarMatches.map((lead) => (
-                    <button
-                      key={lead.id}
-                      type="button"
-                      onClick={() => handleSelectLead(lead.id)}
-                      className="w-full text-left p-2 hover:bg-[var(--bg-hover)] transition-colors flex items-center justify-between gap-1.5"
+              {activeRailSearchOpen && (
+                <div
+                  className="absolute start-[calc(100%+8px)] top-0 z-[60] w-[280px] rounded-xl shadow-xl overflow-hidden"
+                  style={{
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-input)',
+                  }}
+                >
+                  <div className="p-2" style={{ borderBottom: searchQuery.trim() ? '1px solid var(--border-main)' : undefined }}>
+                    <div
+                      className="flex items-center w-full h-[32px] px-2 rounded-[6px]"
+                      style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)' }}
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[12px] font-semibold truncate leading-tight" style={{ color: 'var(--text-primary)' }}>
-                          {lead.name}
-                        </p>
-                        <p className="text-[10px] truncate mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                          {lead.agent || 'Unassigned'}
-                        </p>
-                        <LeadLabelBadges labelIds={lead.labels} catalog={labels} maxVisible={2} className="mt-1" />
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {resolveConvInboxMode(lead) === 'operation' && canAccessRoute(user?.role, '/') && (
-                          <span
-                            className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
-                            style={{
-                              background: 'var(--bg-selected)',
-                              color: '#0066FF',
-                            }}
-                          >
-                            Ops
-                          </span>
-                        )}
-                        {isConversationArchived(lead) ? (
-                          <span
-                            className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
-                            style={{
-                              background: 'var(--bg-pill)',
-                              color: 'var(--text-muted)',
-                            }}
-                          >
-                            Archived
-                          </span>
-                        ) : isConversationDone(lead) ? (
-                          <span
-                            className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
-                            style={{
-                              background: 'var(--bg-pill)',
-                              color: 'var(--text-secondary)',
-                            }}
-                          >
-                            DONE
-                          </span>
-                        ) : null}
-                        <span
-                          className="text-[9px] font-bold px-1.5 py-0.5 rounded"
-                          style={{
-                            background: 'var(--bg-pill)',
-                            color: 'var(--text-secondary)',
-                          }}
+                      <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                      <input
+                        ref={railSearchInputRef}
+                        type="text"
+                        placeholder="Search lead, label, or ID…"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        onKeyDown={handleSearchKeyDown}
+                        className="flex-1 w-full h-full px-1.5 text-[12px] bg-transparent outline-none placeholder-gray-500"
+                        style={{ color: 'var(--text-primary)' }}
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="flex items-center justify-center w-4 h-4 rounded transition-colors cursor-pointer"
+                          style={{ color: 'var(--text-secondary)' }}
+                          title="Clear search"
+                          aria-label="Clear search"
                         >
-                          {lead.channel}
-                        </span>
-                      </div>
-                    </button>
-                  ))}
-                  {(() => {
-                    const fallbackInboxPath = isOperationRole(user?.role) ? '/operation-inbox' : '/';
-                    if (pathname === fallbackInboxPath) return null;
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          router.push(fallbackInboxPath);
-                          setIsDropdownOpen(false);
-                          onCloseMobile?.();
-                        }}
-                        className="w-full text-center py-1.5 text-[11px] font-medium text-[#0066FF] hover:underline bg-[var(--bg-panel)]"
-                      >
-                        View all in {fallbackInboxPath === '/operation-inbox' ? 'Operation Inbox' : 'Inbox'} →
-                      </button>
-                    );
-                  })()}
-                </div>
-              ) : (
-                <div className="p-3 text-center text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  No leads matching &ldquo;{searchQuery}&rdquo;
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {searchQuery.trim() && renderSearchResults()}
                 </div>
               )}
-            </div>
+            </>
+          ) : (
+            <>
+              <div
+                className="relative flex items-center w-full h-[28px] px-2 rounded-[6px]"
+                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)' }}
+              >
+                <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  placeholder="Search lead, label, or ID…"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setIsDropdownOpen(true);
+                  }}
+                  onFocus={() => {
+                    if (searchQuery.trim()) setIsDropdownOpen(true);
+                  }}
+                  onKeyDown={handleSearchKeyDown}
+                  className="flex-1 w-full h-full px-1.5 text-[12px] bg-transparent outline-none placeholder-gray-500"
+                  style={{ color: 'var(--text-primary)' }}
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setIsDropdownOpen(false);
+                    }}
+                    className="flex items-center justify-center w-4 h-4 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors cursor-pointer"
+                    title="Clear search"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                ) : (
+                  <div
+                    className="flex items-center justify-center shrink-0 h-[18px] px-1.5 rounded-[4px] text-[10px] font-medium"
+                    style={{
+                      background: 'var(--bg-card)',
+                      border: '1px solid var(--border-input)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    ⌘K
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Search Popover / Dropdown for Sidebar */}
+              {isDropdownOpen && searchQuery.trim() && (
+                <div
+                  className="absolute left-3 right-3 top-[32px] z-50 rounded-lg overflow-hidden shadow-lg"
+                  style={{
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-input)',
+                  }}
+                >
+                  {renderSearchResults()}
+                </div>
+              )}
+            </>
           )}
         </div>
 
         {/* Navigation */}
-        <nav aria-label="Main navigation" className="flex-1 px-2.5 space-y-2.5 overflow-y-auto mt-2 pb-2">
+        <nav
+          aria-label="Main navigation"
+          className={`flex-1 overflow-y-auto ${
+            isRailMode
+              ? 'px-2 pt-3 pb-3 flex flex-col items-center gap-3 no-scrollbar'
+              : 'px-2.5 mt-2 pb-2 space-y-2.5'
+          }`}
+        >
           {navEntries.map((entry) => {
             if (entry.kind === 'link') {
+              const active = isSidebarRouteActive(pathname, entry.href, {
+                exact: entry.exact,
+                activePrefixes: entry.activePrefixes,
+              });
+              if (isRailMode) {
+                return (
+                  <RailNavItem
+                    key={entry.id}
+                    href={entry.href}
+                    icon={renderSidebarIcon(entry.icon)}
+                    label={entry.label}
+                    badge={entry.badge}
+                    active={active}
+                    onClick={handleCloseNavigationOverlays}
+                  />
+                );
+              }
               return (
                 <NavItem
                   key={entry.id}
@@ -427,16 +719,27 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                   icon={renderSidebarIcon(entry.icon)}
                   label={entry.label}
                   badge={entry.badge}
-                  active={isSidebarRouteActive(pathname, entry.href, {
-                    exact: entry.exact,
-                    activePrefixes: entry.activePrefixes,
-                  })}
-                  onClick={onCloseMobile}
+                  active={active}
+                  onClick={handleCloseNavigationOverlays}
                 />
               );
             }
 
             const hasActiveChild = isSidebarGroupActive(entry, pathname);
+            if (isRailMode) {
+              const isFlyoutOpen = activeRailFlyout?.groupId === entry.id;
+              return (
+                <RailNavGroupButton
+                  key={entry.id}
+                  group={entry}
+                  isActive={hasActiveChild}
+                  isOpen={isFlyoutOpen}
+                  onHoverGroup={entry.id === 'agent' ? warmAgentWorkspace : undefined}
+                  onToggle={(el) => handleToggleRailGroup(entry, el)}
+                />
+              );
+            }
+
             const isExpanded = isSidebarGroupExpanded({
               group: entry,
               pathname,
@@ -453,105 +756,239 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                 hasActiveChild={hasActiveChild}
                 onToggle={() => handleToggleGroup(entry, isExpanded, hasActiveChild)}
                 onHoverGroup={entry.id === 'agent' ? warmAgentWorkspace : undefined}
-                onSelectChild={onCloseMobile}
+                onSelectChild={handleCloseNavigationOverlays}
               />
             );
           })}
         </nav>
 
         {/* Footer */}
-        <div className="p-3" style={{ borderTop: '1px solid var(--border-sidebar)' }}>
-          <button
-            type="button"
-            onClick={toggle}
-            className="flex items-center justify-between min-h-[44px] md:min-h-[32px] mb-3 px-1 w-full rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-          >
-            <div className="flex items-center" style={{ color: 'var(--text-secondary)' }}>
-              {theme === 'dark' ? <Moon className="w-4 h-4 mr-2" /> : <Sun className="w-4 h-4 mr-2" />}
-              <span className="text-[13px]">Appearance</span>
-            </div>
-            <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md" style={{ background: 'var(--bg-pill)', color: 'var(--text-secondary)' }}>
-              {theme === 'dark' ? 'DARK' : 'LIGHT'}
-            </span>
-          </button>
+        <div
+          className={isRailMode ? 'p-2 flex flex-col items-center gap-1.5' : 'p-3'}
+          style={{ borderTop: '1px solid var(--border-sidebar)' }}
+        >
+          {isRailMode ? (
+            <>
+              <button
+                type="button"
+                onClick={toggle}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                title={`Appearance: ${theme === 'dark' ? 'Dark' : 'Light'}`}
+                className="w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {theme === 'dark' ? <Moon className="w-[17px] h-[17px]" /> : <Sun className="w-[17px] h-[17px]" />}
+              </button>
 
-          <div className="mb-3 flex items-center gap-1">
-            <Link
-              href="/profile"
-              onClick={() => {
-                markTeamSidebarNavigation();
-                onCloseMobile?.();
-              }}
-              className={`flex-1 min-w-0 p-1.5 flex items-center gap-2.5 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${
-                pathname === '/profile' ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'
-              }`}
-            >
-              {user?.avatar ? (
-                <img
-                  src={user.avatar}
-                  alt={user.name || 'User'}
-                  className="w-8 h-8 rounded-full object-cover shrink-0 shadow-xs"
-                  style={{ border: '1px solid var(--border-input)' }}
-                />
-              ) : (
-                <div
-                  className="w-8 h-8 rounded-full flex items-center justify-center font-semibold text-[13px] shrink-0"
-                  style={{
-                    background: 'var(--bg-pill)',
-                    border: '1px solid var(--border-input)',
-                    color: 'var(--text-secondary)',
+              {canAccessRoute(user?.role, '/settings') && (
+                <Link
+                  href="/settings"
+                  onClick={() => {
+                    markTeamSidebarNavigation();
+                    handleCloseNavigationOverlays();
                   }}
+                  aria-label="Settings"
+                  title="Settings"
+                  className="w-10 h-10 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                  style={
+                    isSidebarRouteActive(pathname, '/settings')
+                      ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
+                      : { color: 'var(--text-secondary)' }
+                  }
                 >
-                  {(user?.name || 'U').charAt(0).toUpperCase()}
-                </div>
+                  <Settings className="w-[17px] h-[17px]" />
+                </Link>
               )}
-              <div className="min-w-0 flex-1">
-                <p className="text-[13px] font-medium leading-snug truncate" style={{ color: 'var(--text-primary)' }}>
-                  {user?.name || 'User'}
-                </p>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <p className="text-[11px] truncate font-medium" style={{ color: 'var(--text-secondary)' }}>
-                    {roleDisplayName}
-                  </p>
-                  {isReadOnly && (
-                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded text-[#FF9500] bg-[rgba(255,149,0,0.12)] shrink-0">
-                      View Only
-                    </span>
-                  )}
-                </div>
-              </div>
-            </Link>
 
-            {canAccessRoute(user?.role, '/settings') && (
               <Link
-                href="/settings"
+                href="/profile"
                 onClick={() => {
                   markTeamSidebarNavigation();
-                  onCloseMobile?.();
+                  handleCloseNavigationOverlays();
                 }}
-                aria-label="Settings"
-                title="Settings"
-                className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] flex items-center justify-center rounded-lg transition-colors shrink-0 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
-                style={
-                  isSidebarRouteActive(pathname, '/settings')
-                    ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
-                    : { color: 'var(--text-secondary)' }
-                }
+                aria-label={`${user?.name || 'User'} (${roleDisplayName}) — Profile`}
+                title={`${user?.name || 'User'} · ${roleDisplayName}`}
+                className={`w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${
+                  pathname === '/profile' ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'
+                }`}
               >
-                <Settings className="w-[17px] h-[17px]" />
+                {user?.avatar ? (
+                  <img
+                    src={user.avatar}
+                    alt={user.name || 'User'}
+                    className="w-7 h-7 rounded-full object-cover shrink-0 shadow-xs"
+                    style={{ border: '1px solid var(--border-input)' }}
+                  />
+                ) : (
+                  <div
+                    className="w-7 h-7 rounded-full flex items-center justify-center font-semibold text-[12px] shrink-0"
+                    style={{
+                      background: 'var(--bg-pill)',
+                      border: '1px solid var(--border-input)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {(user?.name || 'U').charAt(0).toUpperCase()}
+                  </div>
+                )}
               </Link>
-            )}
-          </div>
 
-          <button
-            onClick={logout}
-            className="w-full py-1.5 text-[12px] font-medium transition-colors rounded-lg hover:opacity-80 cursor-pointer"
-            style={{ color: 'var(--text-secondary)', border: '1px solid var(--border-input)', background: 'transparent' }}
-          >
-            Sign out
-          </button>
+              <button
+                type="button"
+                onClick={logout}
+                aria-label="Sign out"
+                title="Sign out"
+                className="w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <LogOut className="w-[16px] h-[16px]" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={toggle}
+                className="flex items-center justify-between min-h-[44px] md:min-h-[32px] mb-3 px-1 w-full rounded-md transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <div className="flex items-center" style={{ color: 'var(--text-secondary)' }}>
+                  {theme === 'dark' ? <Moon className="w-4 h-4 mr-2" /> : <Sun className="w-4 h-4 mr-2" />}
+                  <span className="text-[13px]">Appearance</span>
+                </div>
+                <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md" style={{ background: 'var(--bg-pill)', color: 'var(--text-secondary)' }}>
+                  {theme === 'dark' ? 'DARK' : 'LIGHT'}
+                </span>
+              </button>
+
+              <div className="mb-3 flex items-center gap-1">
+                <Link
+                  href="/profile"
+                  onClick={() => {
+                    markTeamSidebarNavigation();
+                    handleCloseNavigationOverlays();
+                  }}
+                  className={`flex-1 min-w-0 p-1.5 flex items-center gap-2.5 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${
+                    pathname === '/profile' ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {user?.avatar ? (
+                    <img
+                      src={user.avatar}
+                      alt={user.name || 'User'}
+                      className="w-8 h-8 rounded-full object-cover shrink-0 shadow-xs"
+                      style={{ border: '1px solid var(--border-input)' }}
+                    />
+                  ) : (
+                    <div
+                      className="w-8 h-8 rounded-full flex items-center justify-center font-semibold text-[13px] shrink-0"
+                      style={{
+                        background: 'var(--bg-pill)',
+                        border: '1px solid var(--border-input)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {(user?.name || 'U').charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-medium leading-snug truncate" style={{ color: 'var(--text-primary)' }}>
+                      {user?.name || 'User'}
+                    </p>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      <p className="text-[11px] truncate font-medium" style={{ color: 'var(--text-secondary)' }}>
+                        {roleDisplayName}
+                      </p>
+                      {isReadOnly && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded text-[#FF9500] bg-[rgba(255,149,0,0.12)] shrink-0">
+                          View Only
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </Link>
+
+                {canAccessRoute(user?.role, '/settings') && (
+                  <Link
+                    href="/settings"
+                    onClick={() => {
+                      markTeamSidebarNavigation();
+                      handleCloseNavigationOverlays();
+                    }}
+                    aria-label="Settings"
+                    title="Settings"
+                    className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] flex items-center justify-center rounded-lg transition-colors shrink-0 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                    style={
+                      isSidebarRouteActive(pathname, '/settings')
+                        ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                  >
+                    <Settings className="w-[17px] h-[17px]" />
+                  </Link>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={logout}
+                className="w-full py-1.5 text-[12px] font-medium transition-colors rounded-lg hover:opacity-80 cursor-pointer"
+                style={{ color: 'var(--text-secondary)', border: '1px solid var(--border-input)', background: 'transparent' }}
+              >
+                Sign out
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {/* Collapsed Rail Group Flyout Menu (fixed-positioned to avoid nav scroll clipping) */}
+      {activeRailFlyout && activeRailFlyoutGroup && (
+        <div
+          ref={railFlyoutRef}
+          role="menu"
+          aria-label={activeRailFlyoutGroup.label}
+          className="fixed z-[60] w-[216px] rounded-xl shadow-xl p-1.5"
+          style={{
+            top: `${activeRailFlyout.top}px`,
+            left: `${activeRailFlyout.left}px`,
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-input)',
+          }}
+        >
+          <div
+            className="px-2.5 py-1.5 text-[10px] font-bold tracking-wider uppercase"
+            style={{ color: 'var(--text-muted)', borderBottom: '1px solid var(--border-main)' }}
+          >
+            {activeRailFlyoutGroup.label}
+          </div>
+          <div className="pt-1 space-y-0.5">
+            {activeRailFlyoutGroup.children.map((child) => (
+              <div
+                key={child.id}
+                className={child.separatorBefore ? 'mt-1.5 pt-1.5' : undefined}
+                style={
+                  child.separatorBefore
+                    ? { borderTop: '1px solid var(--border-main)' }
+                    : undefined
+                }
+              >
+                <NavItem
+                  href={child.href}
+                  icon={renderSidebarIcon(child.icon, 'sm')}
+                  label={child.label}
+                  badge={child.badge}
+                  active={isSidebarRouteActive(pathname, child.href, {
+                    exact: child.exact,
+                    activePrefixes: child.activePrefixes,
+                  })}
+                  onClick={handleCloseNavigationOverlays}
+                  nested
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </>
   );
 }
@@ -589,6 +1026,8 @@ function renderSidebarIcon(icon: SidebarIconKey, size: 'md' | 'sm' = 'md') {
       return <Inbox className={cls} />;
     case 'operation-inbox':
       return <MessageSquare className={cls} />;
+    case 'finance-inbox':
+      return <Wallet className={cls} />;
     case 'leads-management':
       return <Users className={cls} />;
     case 'auditions':
@@ -769,6 +1208,118 @@ function NavItem({
       </div>
       {badge && <NavBadge badge={badge} />}
     </Link>
+  );
+}
+
+function RailCornerBadge({ badge }: { badge: SidebarBadge }) {
+  const isSolidBanner = badge.tone === 'banner';
+  const label = badge.count > 99 ? '99+' : String(badge.count);
+  const baseStyle: React.CSSProperties =
+    badge.tone === 'neutral'
+      ? {
+          background: 'var(--bg-card)',
+          border: '1px solid var(--border-input)',
+          color: 'var(--text-secondary)',
+        }
+      : BADGE_TONE_STYLES[badge.tone];
+
+  return (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute -top-1.5 -end-0.5 flex items-center justify-center min-w-[15px] h-[15px] px-1 text-[9px] font-semibold tracking-tight tabular-nums leading-none rounded-full ${
+        isSolidBanner ? 'text-white' : ''
+      }`}
+      style={{
+        ...baseStyle,
+        boxShadow: '0 0 0 2px var(--bg-sidebar)',
+      }}
+    >
+      {label}
+    </span>
+  );
+}
+
+function RailNavItem({
+  icon,
+  label,
+  active,
+  badge,
+  href,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  active?: boolean;
+  badge?: SidebarBadge;
+  href: string;
+  onClick?: () => void;
+}) {
+  const accessibleLabel = badge ? `${label} (${badge.title || badge.count})` : label;
+  return (
+    <Link
+      href={href}
+      onClick={() => {
+        markTeamSidebarNavigation();
+        onClick?.();
+      }}
+      aria-label={accessibleLabel}
+      aria-current={active ? 'page' : undefined}
+      title={accessibleLabel}
+      className="relative w-10 h-10 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+      style={
+        active
+          ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
+          : { color: 'var(--text-secondary)' }
+      }
+    >
+      <span className="shrink-0" style={active ? { color: 'var(--text-primary)' } : { color: 'var(--text-muted)' }}>
+        {icon}
+      </span>
+      {badge && <RailCornerBadge badge={badge} />}
+    </Link>
+  );
+}
+
+function RailNavGroupButton({
+  group,
+  isActive,
+  isOpen,
+  onHoverGroup,
+  onToggle,
+}: {
+  group: SidebarGroupItem;
+  isActive: boolean;
+  isOpen: boolean;
+  onHoverGroup?: () => void;
+  onToggle: (buttonEl: HTMLButtonElement) => void;
+}) {
+  const badge = group.collapsedBadge;
+  const accessibleLabel = badge ? `${group.label} (${badge.title || badge.count})` : group.label;
+  const highlighted = isActive || isOpen;
+
+  return (
+    <button
+      type="button"
+      data-rail-group-trigger="true"
+      onClick={(e) => onToggle(e.currentTarget)}
+      onMouseEnter={onHoverGroup}
+      onFocus={onHoverGroup}
+      aria-label={accessibleLabel}
+      aria-haspopup="menu"
+      aria-expanded={isOpen}
+      title={accessibleLabel}
+      className="relative w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+      style={
+        highlighted
+          ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
+          : { color: 'var(--text-secondary)' }
+      }
+    >
+      <span className="shrink-0" style={highlighted ? { color: 'var(--text-primary)' } : { color: 'var(--text-muted)' }}>
+        {renderSidebarIcon(group.icon, 'md')}
+      </span>
+      {badge && <RailCornerBadge badge={badge} />}
+    </button>
   );
 }
 

@@ -93,6 +93,12 @@
   /* Font */
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  /* Conversation message typography (customized per device in Settings) */
+  --chat-font-size: 15px;
+  --chat-line-height: 1.6;
+  --chat-quote-font-size: 12px;
+  --chat-deleted-font-size: 14px;
 }
 
 .dark {
@@ -486,4 +492,18 @@ select option:disabled {
 .msg-jump-highlight {
   animation: msg-jump-pulse 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) forwards !important;
   z-index: 20;
+}
+
+/* Conversation message typography helpers (driven by --chat-* CSS variables) */
+.chat-message-text {
+  font-size: var(--chat-font-size);
+  line-height: var(--chat-line-height);
+}
+.chat-quote-text {
+  font-size: var(--chat-quote-font-size);
+  line-height: 1.45;
+}
+.chat-deleted-text {
+  font-size: var(--chat-deleted-font-size);
+  line-height: var(--chat-line-height);
 }

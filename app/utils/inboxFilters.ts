@@ -27,7 +27,12 @@ export type InboxFilter =
   | (typeof INBOX_FILTERS)[number]
   | (typeof OPERATION_INBOX_FILTERS)[number]
   | "Saved";
-export type InboxMode = "admissions" | "operation";
+export type InboxMode = "admissions" | "operation" | "finance";
+
+/** Returns true for dedicated WhatsApp-only inboxes (`operation` and `finance`) that support groups and read-on-open unread semantics. */
+export function isDedicatedWhatsAppInboxMode(inboxMode: InboxMode): boolean {
+  return inboxMode === "operation" || inboxMode === "finance";
+}
 
 /** Returns Inbox filter tabs scoped for the current inbox mode and Chairman Saved-export permission. */
 export function getInboxFilters(
@@ -35,14 +40,14 @@ export function getInboxFilters(
   canUseSaved: boolean
 ): ReadonlyArray<InboxFilter> {
   const base: ReadonlyArray<InboxFilter> =
-    inboxMode === "operation" ? OPERATION_INBOX_FILTERS : INBOX_FILTERS;
+    isDedicatedWhatsAppInboxMode(inboxMode) ? OPERATION_INBOX_FILTERS : INBOX_FILTERS;
   if (!canUseSaved) return base;
   const doneIdx = base.indexOf("DONE");
   if (doneIdx === -1) return [...base, "Saved"];
   return [...base.slice(0, doneIdx), "Saved", ...base.slice(doneIdx)];
 }
 
-/** Returns true when a conversation or senderId represents a WhatsApp group (`@g.us` / `op_grp_...` / `grp_...`). */
+/** Returns true when a conversation or senderId represents a WhatsApp group (`@g.us` / `op_grp_...` / `fin_grp_...` / `grp_...`). */
 export function isGroupConversation(
   convOrId?: { isGroup?: boolean | null; id?: string | null; senderId?: string | null } | string | null
 ): boolean {
@@ -51,6 +56,7 @@ export function isGroupConversation(
     const trimmed = convOrId.trim().toLowerCase();
     return (
       trimmed.startsWith("op_grp_") ||
+      trimmed.startsWith("fin_grp_") ||
       trimmed.startsWith("grp_") ||
       trimmed.endsWith("@g.us")
     );
@@ -61,6 +67,7 @@ export function isGroupConversation(
     .toLowerCase();
   return (
     rawId.startsWith("op_grp_") ||
+    rawId.startsWith("fin_grp_") ||
     rawId.startsWith("grp_") ||
     rawId.endsWith("@g.us")
   );
@@ -88,21 +95,25 @@ export interface InboxConversationLike {
   unreadCount?: number | null;
 }
 
-/** Resolves whether a conversation or raw senderId belongs to Operation Inbox or Admissions Inbox. */
+/** Resolves whether a conversation or raw senderId belongs to Finance, Operation, or Admissions Inbox. */
 export function resolveConvInboxMode(
   convOrId?: InboxConversationLike | string | null
 ): InboxMode {
   if (!convOrId) return "admissions";
-  if (isGroupConversation(convOrId)) return "operation";
   if (typeof convOrId === "string") {
-    return convOrId.trim().startsWith("op_") ? "operation" : "admissions";
+    const trimmed = convOrId.trim();
+    if (trimmed.startsWith("fin_")) return "finance";
+    if (trimmed.startsWith("op_")) return "operation";
+    return isGroupConversation(trimmed) ? "operation" : "admissions";
   }
   const rawInbox = String(convOrId.inbox || convOrId.whatsappAccount || "")
     .trim()
     .toLowerCase();
-  if (rawInbox === "operation") return "operation";
   const rawId = String(convOrId.id || convOrId.senderId || "").trim();
-  if (rawId.startsWith("op_")) return "operation";
+  if (rawInbox === "finance" || rawId.startsWith("fin_")) return "finance";
+  if (rawInbox === "operation" || rawId.startsWith("op_") || isGroupConversation(convOrId)) {
+    return "operation";
+  }
   return "admissions";
 }
 

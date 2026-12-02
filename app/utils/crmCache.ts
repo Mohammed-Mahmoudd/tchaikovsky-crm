@@ -11,6 +11,7 @@ export const CRM_STATIC_LOCAL_STORAGE_KEYS = [
   "crm_labels_cache_v1",
   "tchaikovsky_quick_replies_v1",
   "crm_team_metrics_cache_v1",
+  "crm_message_drafts_v1",
 ] as const;
 
 export const CRM_LOCAL_STORAGE_PREFIXES = ["crm_cash_", "crm_team_metrics_", "crm_agent_"] as const;

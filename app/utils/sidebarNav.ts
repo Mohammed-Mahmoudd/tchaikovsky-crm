@@ -1,6 +1,7 @@
 export type SidebarIconKey =
   | "inbox"
   | "operation-inbox"
+  | "finance-inbox"
   | "leads-management"
   | "auditions"
   | "pipeline"
@@ -26,6 +27,7 @@ export interface SidebarBadge {
 export interface SidebarBadgeCounts {
   inbox: number;
   operationInbox: number;
+  financeInbox?: number;
   leads: number;
   auditions: number;
   followUps: number;
@@ -241,7 +243,11 @@ export function buildSidebarNav({
 }): SidebarNavEntry[] {
   const entries: SidebarNavEntry[] = [];
 
-  const inboxTotal = Math.max(0, badgeCounts.inbox) + Math.max(0, badgeCounts.operationInbox);
+  const financeInboxCount = Math.max(0, badgeCounts.financeInbox ?? 0);
+  const inboxTotal =
+    Math.max(0, badgeCounts.inbox) +
+    Math.max(0, badgeCounts.operationInbox) +
+    financeInboxCount;
   const inboxEntry = resolveGroupOrLeaf({
     id: "inbox",
     label: "Inbox",
@@ -264,6 +270,14 @@ export function buildSidebarNav({
         icon: "operation-inbox",
         badge: buildPositiveBadge(badgeCounts.operationInbox, "banner"),
       },
+      {
+        id: "inbox-finance",
+        href: "/finance-inbox",
+        label: "Finance",
+        standaloneLabel: "Finance Inbox",
+        icon: "finance-inbox",
+        badge: buildPositiveBadge(financeInboxCount, "banner"),
+      },
     ],
     collapsedBadge: buildPositiveBadge(
       inboxTotal,
@@ -271,6 +285,7 @@ export function buildSidebarNav({
       formatSummaryTitle([
         { count: badgeCounts.inbox, singular: "admission unread", plural: "admission unread" },
         { count: badgeCounts.operationInbox, singular: "operation unread", plural: "operation unread" },
+        { count: financeInboxCount, singular: "finance unread", plural: "finance unread" },
       ])
     ),
   });

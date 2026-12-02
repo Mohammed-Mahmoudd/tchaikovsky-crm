@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
 
 type Theme = "light" | "dark";
 
@@ -17,24 +17,38 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>("light");
 
   useEffect(() => {
-    const stored = localStorage.getItem("tchaikovsky-theme") as Theme | null;
-    if (stored === "dark" || stored === "light") {
-      setTheme(stored);
-      document.documentElement.classList.toggle("dark", stored === "dark");
-    }
+    let cancelled = false;
+    try {
+      const stored = localStorage.getItem("tchaikovsky-theme") as Theme | null;
+      if (stored === "dark" || stored === "light") {
+        document.documentElement.classList.toggle("dark", stored === "dark");
+        queueMicrotask(() => {
+          if (!cancelled) {
+            setTheme((prev) => (prev === stored ? prev : stored));
+          }
+        });
+      }
+    } catch {}
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const toggle = useCallback(() => {
     setTheme((prev) => {
       const next = prev === "light" ? "dark" : "light";
-      localStorage.setItem("tchaikovsky-theme", next);
+      try {
+        localStorage.setItem("tchaikovsky-theme", next);
+      } catch {}
       document.documentElement.classList.toggle("dark", next === "dark");
       return next;
     });
   }, []);
 
+  const value = useMemo(() => ({ theme, toggle }), [theme, toggle]);
+
   return (
-    <ThemeContext.Provider value={{ theme, toggle }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

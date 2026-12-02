@@ -180,17 +180,28 @@ describe("inboxFilters", () => {
     const mixed = [
       { id: "201001234567", channel: "WA", unreadCount: 2, isDone: false, isArchived: false },
       { id: "op_201001234567", channel: "WA", inbox: "operation", unreadCount: 4, isDone: false, isArchived: false },
+      { id: "fin_201001234567", channel: "WA", inbox: "finance", unreadCount: 3, isDone: false, isArchived: false },
+      { id: "fin_grp_1203630999888777", channel: "WA", inbox: "finance", isGroup: true, unreadCount: 1, isDone: false, isArchived: false },
     ];
     assert.equal(resolveConvInboxMode(mixed[0]), "admissions");
     assert.equal(resolveConvInboxMode(mixed[1]), "operation");
+    assert.equal(resolveConvInboxMode(mixed[2]), "finance");
+    assert.equal(resolveConvInboxMode(mixed[3]), "finance");
     assert.equal(resolveConvInboxMode("op_201009998888"), "operation");
+    assert.equal(resolveConvInboxMode("fin_201009998888"), "finance");
+    assert.equal(resolveConvInboxMode("fin_grp_1203630999888777"), "finance");
+    assert.equal(isGroupConversation("fin_grp_1203630999888777"), true);
 
     const adm = filterConversationsByInbox(mixed, "admissions");
     const op = filterConversationsByInbox(mixed, "operation");
+    const fin = filterConversationsByInbox(mixed, "finance");
     assert.equal(adm.length, 1);
     assert.equal(op.length, 1);
+    assert.equal(fin.length, 2);
     assert.equal(computeInboxUnreadBadge(adm), 2);
     assert.equal(computeInboxUnreadBadge(op), 4);
+    assert.equal(computeInboxUnreadBadge(fin), 4);
+    assert.equal(getGroupConversationCount(fin), 1);
   });
 
   it("routes WhatsApp groups exclusively into operation inbox and excludes them from admissions", () => {

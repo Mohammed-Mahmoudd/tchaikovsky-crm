@@ -12,6 +12,7 @@ import {
 const SAMPLE_BADGES = {
   inbox: 3,
   operationInbox: 2,
+  financeInbox: 1,
   leads: 4,
   auditions: 5,
   followUps: 1,
@@ -48,6 +49,7 @@ describe("sidebarNav", () => {
           children: [
             { label: "Admission", href: "/" },
             { label: "Operation", href: "/operation-inbox" },
+            { label: "Finance", href: "/finance-inbox" },
           ],
         },
         {
@@ -85,7 +87,7 @@ describe("sidebarNav", () => {
     );
 
     // Group collapsed summary badges aggregate child counts accurately
-    assert.equal(entries[0].kind === "group" && entries[0].collapsedBadge?.count, 5);
+    assert.equal(entries[0].kind === "group" && entries[0].collapsedBadge?.count, 6);
     assert.equal(entries[1].kind === "group" && entries[1].collapsedBadge?.count, 10);
     assert.equal(entries[2].kind === "group" && entries[2].collapsedBadge, undefined);
     assert.equal(entries[3].kind === "group" && entries[3].collapsedBadge, undefined);
@@ -144,6 +146,7 @@ describe("sidebarNav", () => {
     assert.deepEqual(
       buildForRole("finance").map((e) => ({ kind: e.kind, label: e.label, href: e.kind === "link" ? e.href : null })),
       [
+        { kind: "link", label: "Finance Inbox", href: "/finance-inbox" },
         { kind: "link", label: "Pipeline", href: "/pipeline" },
         { kind: "link", label: "Reports", href: "/reports" },
         { kind: "link", label: "Profile", href: "/profile" },
@@ -163,6 +166,7 @@ describe("sidebarNav", () => {
     const entries = buildForRole("chairman", {
       inbox: 0,
       operationInbox: 0,
+      financeInbox: 0,
       leads: 0,
       auditions: 0,
       followUps: 0,

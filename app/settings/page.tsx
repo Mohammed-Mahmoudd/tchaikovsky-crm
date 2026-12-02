@@ -8,7 +8,15 @@ import { resolveAgentRouteFromHash } from "../utils/agentWorkspaceCache";
 import { useCRM } from "../context/CRMContext";
 import { useBranches } from "../lib/branches";
 import { BranchSelect } from "../components/BranchSelect";
-import { ChevronDown, Check, Trash2, Search, X, AlertTriangle, Bell, BellOff } from "lucide-react";
+import { useSidebarLayout } from "../components/SidebarLayoutContext";
+import {
+  CHAT_FONT_SIZE_OPTIONS,
+  DEFAULT_CHAT_FONT_SIZE,
+  getChatFontSizeByIndex,
+  getChatFontSizeIndex,
+  getChatFontSizeOption,
+} from "../utils/chatFontSize";
+import { ChevronDown, Check, Trash2, Search, X, AlertTriangle, Bell, BellOff, RotateCcw } from "lucide-react";
 
 interface TeamMember {
   id: string;
@@ -92,6 +100,11 @@ function NotificationSwitch({
 export default function SettingsPage() {
   const router = useRouter();
   const { user, updateCurrentUser, updateSessionToken, authFetch, canManageTeam: authCanManageTeam, roleDisplayName } = useAuth();
+  const { chatFontSize, setChatFontSize, hideAssignedReplyBanner, setHideAssignedReplyBanner } = useSidebarLayout();
+  const activeChatFontOption = getChatFontSizeOption(chatFontSize);
+  const activeChatFontIndex = getChatFontSizeIndex(chatFontSize);
+  const maxChatFontIndex = CHAT_FONT_SIZE_OPTIONS.length - 1;
+  const chatFontFillPct = maxChatFontIndex > 0 ? (activeChatFontIndex / maxChatFontIndex) * 100 : 0;
 
   // Profile state
   const [nameSaving, setNameSaving] = useState(false);
@@ -174,7 +187,9 @@ export default function SettingsPage() {
   } = useCRM();
   const isOperation = isOperationRole(user?.role);
   const canUseInboxNotifications =
-    canAccessRoute(user?.role, "/") || canAccessRoute(user?.role, "/operation-inbox");
+    canAccessRoute(user?.role, "/") ||
+    canAccessRoute(user?.role, "/operation-inbox") ||
+    canAccessRoute(user?.role, "/finance-inbox");
   const [pushStatus, setPushStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const pushStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -310,8 +325,8 @@ export default function SettingsPage() {
     return () => { cancelled = true; };
   }, [branchToDelete, authFetch]);
 
-  // Settings tab: "general" or "branches"
-  const [activeTab, setActiveTab] = useState<"general" | "branches">("general");
+  // Settings tab: "general", "display", or "branches"
+  const [activeTab, setActiveTab] = useState<"general" | "display" | "branches">("general");
 
   // Region dropdown state in add branch container
   const [isRegionOpen, setIsRegionOpen] = useState(false);
@@ -350,7 +365,13 @@ export default function SettingsPage() {
           router.replace(resolveAgentRouteFromHash(h));
           return;
         }
-        setActiveTab(h === "#branches" ? "branches" : "general");
+        if (h === "#display") {
+          setActiveTab("display");
+        } else if (h === "#branches" && !isOperation) {
+          setActiveTab("branches");
+        } else {
+          setActiveTab("general");
+        }
       };
       queueMicrotask(() => {
         if (!cancelled) {
@@ -363,13 +384,13 @@ export default function SettingsPage() {
         window.removeEventListener("hashchange", syncFromHash);
       };
     }
-  }, [isChairman, router]);
+  }, [isChairman, isOperation, router]);
 
-  const handleTabChange = (tab: "general" | "branches") => {
+  const handleTabChange = (tab: "general" | "display" | "branches") => {
     setActiveTab(tab);
     if (typeof window !== "undefined") {
-      if (tab === "branches") {
-        window.location.hash = "branches";
+      if (tab === "branches" || tab === "display") {
+        window.location.hash = tab;
       } else {
         history.replaceState(null, "", window.location.pathname);
       }
@@ -997,19 +1018,25 @@ export default function SettingsPage() {
       <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 pb-12 w-full" style={{ background: "var(--bg-page)", color: "var(--text-primary)", WebkitOverflowScrolling: "touch" }}>
       <div className="max-w-4xl mx-auto">
         {/* Header & Simple Formal Tabs */}
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-5">
           <h1 className="text-[15px] font-bold" style={{ color: "var(--text-primary)" }}>
             Settings
           </h1>
 
-          {!isOperation && (
-          <div className="flex items-center gap-1 p-0.5 rounded-[8px]" style={{ background: "var(--bg-pill)", border: "1px solid var(--border-input)" }}>
+          <div
+            role="tablist"
+            aria-label="Settings sections"
+            className="flex items-center gap-1 p-0.5 rounded-[8px]"
+            style={{ background: "var(--bg-pill)", border: "1px solid var(--border-input)" }}
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === "general"}
               onClick={() => handleTabChange("general")}
               className="h-[24px] px-3 text-[11px] font-semibold rounded-[6px] transition-colors cursor-pointer"
               style={activeTab === "general"
-                ? { background: "#0066FF", color: "#fff" }
+                ? { background: "var(--bg-banner)", color: "#fff" }
                 : { background: "transparent", color: "var(--text-secondary)" }
               }
             >
@@ -1017,17 +1044,33 @@ export default function SettingsPage() {
             </button>
             <button
               type="button"
-              onClick={() => handleTabChange("branches")}
+              role="tab"
+              aria-selected={activeTab === "display"}
+              onClick={() => handleTabChange("display")}
               className="h-[24px] px-3 text-[11px] font-semibold rounded-[6px] transition-colors cursor-pointer"
-              style={activeTab === "branches"
-                ? { background: "#0066FF", color: "#fff" }
+              style={activeTab === "display"
+                ? { background: "var(--bg-banner)", color: "#fff" }
                 : { background: "transparent", color: "var(--text-secondary)" }
               }
             >
-              Branches
+              Display
             </button>
+            {!isOperation && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "branches"}
+                onClick={() => handleTabChange("branches")}
+                className="h-[24px] px-3 text-[11px] font-semibold rounded-[6px] transition-colors cursor-pointer"
+                style={activeTab === "branches"
+                  ? { background: "var(--bg-banner)", color: "#fff" }
+                  : { background: "transparent", color: "var(--text-secondary)" }
+                }
+              >
+                Branches
+              </button>
+            )}
           </div>
-          )}
         </div>
 
       {/* ── GENERAL TAB CONTENT ─────────────────────────────────────────── */}
@@ -1827,7 +1870,7 @@ export default function SettingsPage() {
               <span className="font-semibold" style={{ color: "var(--text-primary)" }}>Enrollment Director</span> — branch-scoped auditions access: manage auditions for their assigned branch and view read-only conversation history from Auditions without Inbox page access or chat downloads.
             </li>
             <li>
-              <span className="font-semibold" style={{ color: "var(--text-primary)" }}>Finance</span> — access to pipeline and reports: financial tracking, campaign analytics, and conversion metrics.
+              <span className="font-semibold" style={{ color: "var(--text-primary)" }}>Finance</span> — access to Finance Inbox (Finance WhatsApp account), Pipeline, Reports, and personal Settings.
             </li>
             <li>
               <span className="font-semibold" style={{ color: "var(--text-primary)" }}>Marketing</span> — view-only access across the entire CRM (all sections visible in read-only mode).
@@ -1836,6 +1879,335 @@ export default function SettingsPage() {
         </div>
       </>
       )}
+        </>
+      )}
+
+      {/* ── DISPLAY TAB CONTENT ─────────────────────────────────────────── */}
+      {activeTab === "display" && (
+        <>
+        <div
+          className="rounded-xl p-5 mb-5"
+          style={{
+            background: "var(--bg-card)",
+            border: "1px solid var(--border-main)",
+            boxShadow: "var(--shadow-card)",
+          }}
+        >
+          <div className="flex items-start justify-between gap-3 sm:gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2
+                  id="chat-font-size-heading"
+                  className="text-[13px] font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  Conversation text size
+                </h2>
+                <span
+                  className="px-2 py-0.5 text-[10px] font-semibold rounded-md"
+                  style={{
+                    background: "var(--bg-selected)",
+                    border: "1px solid var(--border-main)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  {activeChatFontOption.label}
+                </span>
+              </div>
+              <p className="text-[12px] mt-1 leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Changes message text size inside Inbox conversations on this device. Saved automatically.
+              </p>
+            </div>
+
+            {chatFontSize !== DEFAULT_CHAT_FONT_SIZE && (
+              <button
+                type="button"
+                onClick={() => setChatFontSize(DEFAULT_CHAT_FONT_SIZE)}
+                className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[28px] px-2.5 text-[11px] font-medium rounded-md transition-colors shrink-0 cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bg-banner)]"
+                style={{
+                  background: "var(--bg-card)",
+                  border: "1px solid var(--border-input)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <RotateCcw className="w-3 h-3 shrink-0" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+
+          {/* Stepped Discrete Text Size Control (7 stops, zero raw px labels) */}
+          <div
+            className="mt-4 rounded-xl px-3.5 py-3.5"
+            style={{
+              background: "var(--bg-input)",
+              border: "1px solid var(--border-input)",
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={activeChatFontIndex <= 0}
+                onClick={() => setChatFontSize(getChatFontSizeByIndex(activeChatFontIndex - 1))}
+                aria-label="Decrease conversation text size"
+                title="Smaller"
+                className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] rounded-lg flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bg-banner)]"
+                style={{
+                  background: "var(--bg-card)",
+                  border: "1px solid var(--border-main)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <span className="text-[12px] font-semibold leading-none select-none">A</span>
+              </button>
+
+              <div className="relative flex-1 flex items-center h-9 select-none">
+                {/* Base Track */}
+                <div
+                  className="w-full mx-2 h-1 rounded-full relative"
+                  style={{ background: "var(--border-input)" }}
+                >
+                  {/* Active Filled Track */}
+                  <div
+                    className="h-full rounded-full transition-[width] duration-150 ease-out"
+                    style={{
+                      width: `${chatFontFillPct}%`,
+                      background: "var(--bg-banner)",
+                    }}
+                  />
+                </div>
+
+                {/* Clickable Step Ticks */}
+                <div className="absolute inset-x-1 flex items-center justify-between pointer-events-none">
+                  {CHAT_FONT_SIZE_OPTIONS.map((option, idx) => {
+                    const isActive = idx === activeChatFontIndex;
+                    const isFilled = idx <= activeChatFontIndex;
+                    const isDefaultStop = option.id === DEFAULT_CHAT_FONT_SIZE;
+                    return (
+                      <span
+                        key={option.id}
+                        aria-hidden="true"
+                        className={`rounded-full transition-all duration-150 ${
+                          isActive
+                            ? "w-4 h-4"
+                            : isDefaultStop
+                            ? "w-2.5 h-2.5"
+                            : "w-2 h-2"
+                        }`}
+                        style={
+                          isActive
+                            ? {
+                                background: "var(--bg-banner)",
+                                boxShadow: "0 0 0 3px var(--bg-card)",
+                              }
+                            : {
+                                background: isFilled ? "var(--bg-banner)" : "var(--border-input)",
+                                boxShadow: "0 0 0 2px var(--bg-input)",
+                              }
+                        }
+                      />
+                    );
+                  })}
+                </div>
+
+                {/* Accessible Native Range Overlay (supports click, drag, touch & arrow keys) */}
+                <input
+                  type="range"
+                  min={0}
+                  max={maxChatFontIndex}
+                  step={1}
+                  value={activeChatFontIndex}
+                  aria-labelledby="chat-font-size-heading"
+                  aria-valuetext={activeChatFontOption.label}
+                  onChange={(e) => setChatFontSize(getChatFontSizeByIndex(Number(e.target.value)))}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10 outline-none focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="button"
+                disabled={activeChatFontIndex >= maxChatFontIndex}
+                onClick={() => setChatFontSize(getChatFontSizeByIndex(activeChatFontIndex + 1))}
+                aria-label="Increase conversation text size"
+                title="Larger"
+                className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] rounded-lg flex items-center justify-center shrink-0 transition-colors cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bg-banner)]"
+                style={{
+                  background: "var(--bg-card)",
+                  border: "1px solid var(--border-main)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <span className="text-[18px] font-semibold leading-none select-none">A</span>
+              </button>
+            </div>
+
+            {/* Subtle Reference Scale Markers */}
+            <div className="mt-2 px-[52px] sm:px-[44px] flex items-center justify-between text-[10px] font-medium">
+              <button
+                type="button"
+                onClick={() => setChatFontSize("xsmall")}
+                className="cursor-pointer transition-colors hover:opacity-80"
+                style={{
+                  color:
+                    activeChatFontIndex < getChatFontSizeIndex(DEFAULT_CHAT_FONT_SIZE)
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                }}
+              >
+                Smaller
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatFontSize(DEFAULT_CHAT_FONT_SIZE)}
+                className="cursor-pointer transition-colors hover:opacity-80"
+                style={{
+                  color:
+                    chatFontSize === DEFAULT_CHAT_FONT_SIZE
+                      ? "var(--bg-banner)"
+                      : "var(--text-muted)",
+                }}
+              >
+                Default
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatFontSize("xxlarge")}
+                className="cursor-pointer transition-colors hover:opacity-80"
+                style={{
+                  color:
+                    activeChatFontIndex > getChatFontSizeIndex(DEFAULT_CHAT_FONT_SIZE)
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                }}
+              >
+                Larger
+              </button>
+            </div>
+          </div>
+
+          {/* Live Conversation Preview */}
+          <div
+            className="mt-4 rounded-xl p-3.5 space-y-2.5"
+            style={{
+              background: "var(--bg-page)",
+              border: "1px solid var(--border-main)",
+            }}
+          >
+            <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+              Preview
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex justify-start">
+                <div
+                  className="max-w-[88%] sm:max-w-[78%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm"
+                  style={{
+                    background: "var(--bg-chat-incoming)",
+                    border: "1px solid var(--border-main)",
+                  }}
+                >
+                  <p
+                    className="chat-message-text break-words"
+                    style={{ color: "var(--text-chat-incoming)" }}
+                  >
+                    Hello, is there a piano audition slot available this Thursday?
+                  </p>
+                  <p
+                    className="chat-message-text break-words mt-1 text-right"
+                    style={{ color: "var(--text-chat-incoming)" }}
+                    dir="rtl"
+                  >
+                    السلام عليكم، هل يوجد موعد متاح لاختبار البيانو يوم الخميس؟
+                  </p>
+                  <div className="text-[10px] mt-1 flex justify-end" style={{ color: "var(--text-muted)" }}>
+                    04:12 PM
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <div
+                  className="max-w-[88%] sm:max-w-[78%] px-3.5 py-2.5 rounded-2xl rounded-tr-sm"
+                  style={{
+                    background: "var(--bg-chat-outgoing)",
+                  }}
+                >
+                  <div
+                    className="mb-1.5 rounded-md px-2 py-1 border-s-2"
+                    style={{
+                      background: "var(--bg-hover)",
+                      borderInlineStartColor: "var(--bg-banner)",
+                    }}
+                  >
+                    <p className="chat-quote-text truncate" style={{ color: "var(--text-chat-outgoing)", opacity: 0.9 }}>
+                      Hello, is there a piano audition slot available this Thursday?
+                    </p>
+                  </div>
+                  <p
+                    className="chat-message-text break-words"
+                    style={{ color: "var(--text-chat-outgoing)" }}
+                  >
+                    Yes, we have openings at 4:00 PM and 5:30 PM.
+                  </p>
+                  <div className="text-[10px] mt-1 flex justify-end" style={{ color: "var(--text-muted)" }}>
+                    04:13 PM
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        {isChairman && (
+          <div
+            className="rounded-xl p-5 mb-5"
+            style={{
+              background: "var(--bg-card)",
+              border: "1px solid var(--border-main)",
+              boxShadow: "var(--shadow-card)",
+            }}
+          >
+            <div className="flex items-start justify-between gap-3 sm:gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2
+                    id="assigned-reply-banner-heading"
+                    className="text-[13px] font-semibold"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    &ldquo;Assigned to&rdquo; reply notice
+                  </h2>
+                  <span
+                    className="px-2 py-0.5 text-[10px] font-semibold rounded-md"
+                    style={
+                      !hideAssignedReplyBanner
+                        ? {
+                            background: "var(--bg-selected)",
+                            border: "1px solid var(--border-main)",
+                            color: "var(--text-primary)",
+                          }
+                        : {
+                            background: "var(--bg-pill)",
+                            border: "1px solid var(--border-main)",
+                            color: "var(--text-secondary)",
+                          }
+                    }
+                  >
+                    {!hideAssignedReplyBanner ? "Shown" : "Hidden"}
+                  </span>
+                </div>
+                <p className="text-[12px] mt-1 leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                  Show the reminder bar above the message box when replying to a conversation assigned to another agent. You can also dismiss it directly from the Inbox.
+                </p>
+              </div>
+
+              <NotificationSwitch
+                checked={!hideAssignedReplyBanner}
+                labelledBy="assigned-reply-banner-heading"
+                onToggle={() => setHideAssignedReplyBanner(!hideAssignedReplyBanner)}
+              />
+            </div>
+          </div>
+        )}
         </>
       )}
 

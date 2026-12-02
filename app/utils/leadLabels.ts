@@ -9,10 +9,13 @@ export type LeadLabelColor =
   | "red"
   | "purple";
 
+export type LeadLabelScope = "default" | "finance";
+
 export interface LeadLabel {
   id: string;
   name: string;
   color: LeadLabelColor;
+  scope?: LeadLabelScope;
   order?: number;
   createdBy?: string;
 }
@@ -56,6 +59,36 @@ export type LeadLabelValidationResult =
 
 export function isLeadLabelColor(value: unknown): value is LeadLabelColor {
   return typeof value === "string" && (LEAD_LABEL_COLORS as ReadonlyArray<string>).includes(value);
+}
+
+/**
+ * Normalize a label catalog scope (`finance` vs shared `default` for Admissions & Operation).
+ */
+export function normalizeLeadLabelScope(value: unknown): LeadLabelScope {
+  if (typeof value === "string" && value.trim().toLowerCase() === "finance") {
+    return "finance";
+  }
+  return "default";
+}
+
+/**
+ * Resolve which label catalog scope belongs to a given inbox mode.
+ */
+export function getLabelScopeForInbox(inboxMode?: string | null): LeadLabelScope {
+  return typeof inboxMode === "string" && inboxMode.trim().toLowerCase() === "finance"
+    ? "finance"
+    : "default";
+}
+
+/**
+ * Filter a full label catalog to only labels in the requested scope.
+ */
+export function filterLabelsByScope(
+  catalog: ReadonlyArray<LeadLabel>,
+  scope: LeadLabelScope
+): LeadLabel[] {
+  const target = normalizeLeadLabelScope(scope);
+  return catalog.filter((label) => normalizeLeadLabelScope(label.scope) === target);
 }
 
 /**
@@ -125,6 +158,7 @@ export function normalizeLeadLabelCatalog(rawList: unknown): LeadLabel[] {
       id,
       name,
       color: isLeadLabelColor(item.color) ? item.color : DEFAULT_LEAD_LABEL_COLOR,
+      scope: normalizeLeadLabelScope(item.scope),
       order: typeof item.order === "number" ? item.order : i,
       createdBy: typeof item.createdBy === "string" ? item.createdBy : undefined,
     });

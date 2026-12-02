@@ -30,6 +30,7 @@ import {
   $isRangeSelection,
   $isTextNode,
   $setTextFormat,
+  type EditorState,
   type EditorThemeClasses,
   type LexicalEditor,
   type LexicalNode,
@@ -80,9 +81,13 @@ export interface ComposerSnapshot {
   isEmpty: boolean;
 }
 
+export interface ComposerSnapshotMeta {
+  isProgrammatic: boolean;
+}
+
 export interface ComposerEditorHandle {
   focus: () => void;
-  clear: () => void;
+  clear: (opts?: { silent?: boolean }) => void;
   setContent: (
     text: string,
     opts?: {
@@ -90,6 +95,8 @@ export interface ComposerEditorHandle {
       mentionAll?: boolean;
       participants?: GroupParticipant[];
       clearHistory?: boolean;
+      parseFormatting?: boolean;
+      silent?: boolean;
     }
   ) => void;
   insertText: (value: string) => void;
@@ -116,12 +123,14 @@ interface ComposerEditorProps {
   supportsFormatting: boolean;
   isMultiline?: boolean;
   onWrapMultiline?: () => void;
-  onSnapshotChange: (snapshot: ComposerSnapshot) => void;
+  onSnapshotChange: (snapshot: ComposerSnapshot, meta?: ComposerSnapshotMeta) => void;
   onSend: () => void;
   onPasteFiles?: (files: File[]) => void;
   onPopoverKey?: (key: ComposerPopoverKey) => boolean;
   ariaLabel?: string;
 }
+
+const COMPOSER_PROGRAMMATIC_TAG = "composer-programmatic";
 
 const COMPOSER_THEME: EditorThemeClasses = {
   paragraph: "composer-p",
@@ -1104,6 +1113,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
     const lexicalEditorRef = useRef<LexicalEditor | null>(null);
     const supportsFormattingRef = useRef(supportsFormatting);
     const onSnapshotChangeRef = useRef(onSnapshotChange);
+    const onWrapMultilineRef = useRef(onWrapMultiline);
     const lastSnapshotRef = useRef<ComposerSnapshot | null>(null);
 
     useEffect(() => {
@@ -1113,6 +1123,10 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
     useEffect(() => {
       onSnapshotChangeRef.current = onSnapshotChange;
     }, [onSnapshotChange]);
+
+    useEffect(() => {
+      onWrapMultilineRef.current = onWrapMultiline;
+    }, [onWrapMultiline]);
 
     const initialConfig = useMemo(
       () => ({
@@ -1126,17 +1140,19 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
       []
     );
 
-    const handleEditorChange = useCallback(() => {
-      const editor = lexicalEditorRef.current;
-      if (!editor) return;
-      editor.getEditorState().read(() => {
-        const snapshot = readEditorSnapshot(supportsFormattingRef.current);
-        if (!snapshotsEqual(lastSnapshotRef.current, snapshot)) {
-          lastSnapshotRef.current = snapshot;
-          onSnapshotChangeRef.current(snapshot);
-        }
-      });
-    }, []);
+    const handleEditorChange = useCallback(
+      (editorState: EditorState, _editor: LexicalEditor, tags: Set<string>) => {
+        const isProgrammatic = tags.has(COMPOSER_PROGRAMMATIC_TAG);
+        editorState.read(() => {
+          const snapshot = readEditorSnapshot(supportsFormattingRef.current);
+          if (!snapshotsEqual(lastSnapshotRef.current, snapshot)) {
+            lastSnapshotRef.current = snapshot;
+            onSnapshotChangeRef.current(snapshot, { isProgrammatic });
+          }
+        });
+      },
+      []
+    );
 
     useImperativeHandle(
       ref,
@@ -1146,31 +1162,13 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
           if (!editor || !editor.isEditable()) return;
           editor.focus();
         },
-        clear: () => {
+        clear: (opts) => {
           const editor = lexicalEditorRef.current;
           if (!editor) return;
-          editor.update(() => {
-            const root = $getRoot();
-            root.clear();
-            const para = $createParagraphNode();
-            root.append(para);
-            para.select();
-            const sel = $getSelection();
-            if ($isRangeSelection(sel)) {
-              sel.setFormat(0);
-            }
-          });
-          editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-        },
-        setContent: (text, opts) => {
-          const editor = lexicalEditorRef.current;
-          if (!editor) return;
-          editor.update(() => {
-            const root = $getRoot();
-            root.clear();
-
-            const normalized = String(text ?? "");
-            if (!normalized) {
+          editor.update(
+            () => {
+              const root = $getRoot();
+              root.clear();
               const para = $createParagraphNode();
               root.append(para);
               para.select();
@@ -1178,53 +1176,87 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
               if ($isRangeSelection(sel)) {
                 sel.setFormat(0);
               }
-              return;
-            }
+            },
+            opts?.silent ? { tag: COMPOSER_PROGRAMMATIC_TAG } : undefined
+          );
+          editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
+        },
+        setContent: (text, opts) => {
+          const editor = lexicalEditorRef.current;
+          if (!editor) return;
+          const parseFormatting =
+            typeof opts?.parseFormatting === "boolean"
+              ? opts.parseFormatting
+              : supportsFormattingRef.current;
+          editor.update(
+            () => {
+              const root = $getRoot();
+              root.clear();
 
-            const hasMentionsInput = Boolean(
-              (opts?.mentions && opts.mentions.length > 0) ||
-                opts?.mentionAll ||
-                (opts?.participants && opts.participants.length > 0)
-            );
-            const mentionSpans =
-              hasMentionsInput && normalized.includes("@")
-                ? extractMentionSpans(normalized, {
-                    mentions: opts?.mentions,
-                    mentionAll: opts?.mentionAll,
-                    participants: opts?.participants,
-                    preserveTextLength: true,
-                  })
-                : [];
-
-            const parsed = parseWhatsAppToParagraphs(normalized, {
-              formatting: supportsFormattingRef.current,
-              mentionSpans,
-            });
-
-            let lastPara: ParagraphNode | null = null;
-            for (let i = 0; i < parsed.length; i++) {
-              const para = $createParagraphNode();
-              const nodes = createNodesFromSegments(parsed[i].segments);
-              if (nodes.length > 0) {
-                para.append(...nodes);
+              const normalized = String(text ?? "");
+              if (!normalized) {
+                const para = $createParagraphNode();
+                root.append(para);
+                para.select();
+                const sel = $getSelection();
+                if ($isRangeSelection(sel)) {
+                  sel.setFormat(0);
+                }
+                return;
               }
-              root.append(para);
-              lastPara = para;
-            }
 
-            if (lastPara) {
-              lastPara.selectEnd();
-              const sel = $getSelection();
-              if ($isRangeSelection(sel)) {
-                sel.setFormat(0);
+              const hasMentionsInput = Boolean(
+                (opts?.mentions && opts.mentions.length > 0) ||
+                  opts?.mentionAll ||
+                  (opts?.participants && opts.participants.length > 0)
+              );
+              const mentionSpans =
+                hasMentionsInput && normalized.includes("@")
+                  ? extractMentionSpans(normalized, {
+                      mentions: opts?.mentions,
+                      mentionAll: opts?.mentionAll,
+                      participants: opts?.participants,
+                      preserveTextLength: true,
+                    })
+                  : [];
+
+              const parsed = parseWhatsAppToParagraphs(normalized, {
+                formatting: parseFormatting,
+                mentionSpans,
+              });
+
+              let lastPara: ParagraphNode | null = null;
+              for (let i = 0; i < parsed.length; i++) {
+                const para = $createParagraphNode();
+                const nodes = createNodesFromSegments(parsed[i].segments);
+                if (nodes.length > 0) {
+                  para.append(...nodes);
+                }
+                root.append(para);
+                lastPara = para;
               }
-            }
-          });
+
+              if (lastPara) {
+                lastPara.selectEnd();
+                const sel = $getSelection();
+                if ($isRangeSelection(sel)) {
+                  sel.setFormat(0);
+                }
+              }
+            },
+            opts?.silent ? { tag: COMPOSER_PROGRAMMATIC_TAG } : undefined
+          );
 
           if (opts?.clearHistory) {
             editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
           }
-          requestAnimationFrame(() => scrollCaretIntoView(editor));
+          requestAnimationFrame(() => {
+            scrollCaretIntoView(editor);
+            const rootEl = editor.getRootElement();
+            if (rootEl && rootEl.scrollHeight >= 52 && rootEl.textContent?.trim()) {
+              onWrapMultilineRef.current?.();
+            }
+          });
         },
         insertText: (value) => {
           const editor = lexicalEditorRef.current;

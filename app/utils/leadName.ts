@@ -9,6 +9,14 @@ const E164_PHONE_REGEX = /^\+\d{7,13}$/;
 const DIGITS_ONLY_REGEX = /^\+?\d+$/;
 const MAX_LEAD_NAME_LENGTH = 120;
 
+/**
+ * Matches a redundant leading school prefix on WhatsApp group titles (including common
+ * spelling variations and Arabic forms) followed by a separator (`|`, `-`, `:`, `/`, etc.).
+ * Used purely for compact card display without altering stored group names.
+ */
+const GROUP_SCHOOL_PREFIX_REGEX =
+  /^(?:(?:t?cha?i?kov?e?sk[iy]+)(?:\s+(?:music\s+)?(?:school|academy|music))?|(?:(?:مدرسة|أكاديمية|اكاديمية)\s+)?تشايكوفسك[يى])\s*[|｜:\-/–—•·]+\s*/i;
+
 export interface RawConversationLeadFields {
   channel?: unknown;
   name?: unknown;
@@ -235,6 +243,23 @@ export function validateLeadNameInput(raw: string): LeadNameValidationResult {
     };
   }
   return { ok: true, value: trimmed };
+}
+
+/**
+ * Compute the display name shown inside Inbox list cards without mutating the
+ * underlying conversation/group name. For WhatsApp groups that begin with a repeated
+ * school prefix (e.g. `Tchaikovsky | Rayana Alajmi`), strips only that leading prefix
+ * so staff can immediately identify the student or topic.
+ */
+export function getInboxCardDisplayName(
+  name: string | null | undefined,
+  isGroup = false
+): string {
+  const trimmed = typeof name === "string" ? name.trim() : "";
+  if (!trimmed || !isGroup) return trimmed;
+
+  const stripped = trimmed.replace(GROUP_SCHOOL_PREFIX_REGEX, "").trim();
+  return stripped || trimmed;
 }
 
 /**

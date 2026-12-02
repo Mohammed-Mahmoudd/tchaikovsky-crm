@@ -14,7 +14,7 @@ export type Role =
   | "agent"
   | "analyst";
 
-export type InboxScope = "admissions" | "operation";
+export type InboxScope = "admissions" | "operation" | "finance";
 
 export interface RoleOption {
   value: CanonicalRole;
@@ -109,11 +109,20 @@ export function isOperationRole(role?: string): boolean {
   return normalizeRole(role) === "operation";
 }
 
-/** Returns true if users with this role can view the specified inbox (`admissions` vs `operation`). */
+/** Returns true if users with this role belong to the Finance team. */
+export function isFinanceRole(role?: string): boolean {
+  if (!role) return false;
+  return normalizeRole(role) === "finance";
+}
+
+/** Returns true if users with this role can view the specified inbox (`admissions`, `operation`, or `finance`). */
 export function canAccessInbox(role?: string, inbox: InboxScope = "admissions"): boolean {
   const norm = normalizeRole(role);
   if (inbox === "operation") {
     return norm === "chairman" || norm === "operation";
+  }
+  if (inbox === "finance") {
+    return norm === "chairman" || norm === "finance";
   }
   return (
     norm === "chairman" ||
@@ -134,6 +143,7 @@ export function canAccessConversationInboxData(role?: string, inbox: InboxScope 
   const norm = normalizeRole(role);
   if (norm === "chairman") return true;
   if (norm === "operation") return inbox === "operation";
+  if (norm === "finance") return inbox === "finance" || inbox === "admissions";
   return inbox === "admissions";
 }
 
@@ -146,6 +156,23 @@ export function canSendChatMessagesRole(role?: string): boolean {
 /** Returns true if this role may export or download full chat transcripts from the Inbox (Chairman roles only). */
 export function canDownloadChatRole(role?: string): boolean {
   return Boolean(role) && normalizeRole(role) === "chairman";
+}
+
+/**
+ * Returns true if this role may create, rename, recolor, or delete labels in the given catalog scope.
+ * Finance manages Finance labels only; Admissions/Operation manage default labels only; Chairman manages both.
+ */
+export function canManageLabelScopeRole(
+  role?: string,
+  scope: "default" | "finance" = "default"
+): boolean {
+  const norm = normalizeRole(role);
+  if (norm === "marketing") return false;
+  if (norm === "chairman") return true;
+  if (scope === "finance") {
+    return norm === "finance";
+  }
+  return norm !== "finance";
 }
 
 /** Returns true if this role sees Agent Name and Branch pills inside Audition calendar cards. */
@@ -189,6 +216,10 @@ export function isAssignableForInbox(role?: string, inbox: InboxScope = "admissi
     const norm = normalizeRole(role);
     return Boolean(role) && (norm === "chairman" || norm === "operation");
   }
+  if (inbox === "finance") {
+    const norm = normalizeRole(role);
+    return Boolean(role) && (norm === "chairman" || norm === "finance");
+  }
   return isAssignableRole(role);
 }
 
@@ -200,6 +231,10 @@ export function canAccessRoute(role: string | undefined, pathname: string): bool
 
   if (pathname === "/operation-inbox" || pathname.startsWith("/operation-inbox/")) {
     return norm === "chairman" || norm === "operation";
+  }
+
+  if (pathname === "/finance-inbox" || pathname.startsWith("/finance-inbox/")) {
+    return norm === "chairman" || norm === "finance";
   }
 
   if (norm === "operation") {
@@ -228,7 +263,13 @@ export function canAccessRoute(role: string | undefined, pathname: string): bool
   }
 
   if (norm === "finance") {
-    return pathname === "/pipeline" || pathname === "/reports" || pathname === "/settings";
+    return (
+      pathname === "/finance-inbox" ||
+      pathname.startsWith("/finance-inbox/") ||
+      pathname === "/pipeline" ||
+      pathname === "/reports" ||
+      pathname === "/settings"
+    );
   }
 
   if (norm === "admission_officer") {
@@ -244,10 +285,10 @@ export function getDefaultRouteForRole(role?: string): string {
   switch (norm) {
     case "operation":
       return "/operation-inbox";
+    case "finance":
+      return "/finance-inbox";
     case "enrollment_director":
       return "/auditions";
-    case "finance":
-      return "/pipeline";
     case "admission_officer":
     case "admission_advanced":
     case "chairman":

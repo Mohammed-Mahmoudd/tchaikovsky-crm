@@ -10,8 +10,9 @@ import {
   isDirectorOrChairmanRole,
   isAdmissionRole,
   isOperationRole,
+  isFinanceRole,
 } from "./AuthProvider";
-import { isGroupConversation, resolveConvInboxMode } from "../utils/inboxFilters";
+import { isDedicatedWhatsAppInboxMode, isGroupConversation, resolveConvInboxMode } from "../utils/inboxFilters";
 import { useBranches } from "../lib/branches";
 import { BranchSelect } from "./BranchSelect";
 import EditableLeadName from "./EditableLeadName";
@@ -57,9 +58,17 @@ export function ConversationDetailsSidebar({
   const isChairman = isDirectorOrChairmanRole(user?.role);
   const isAdmission = isAdmissionRole(user?.role);
   const isOperation = isOperationRole(user?.role);
-  const isOperationConv = resolveConvInboxMode(conversation) === "operation";
+  const isFinance = isFinanceRole(user?.role);
+  const convInboxMode = resolveConvInboxMode(conversation);
+  const isOperationConv = convInboxMode === "operation";
+  const isFinanceConv = convInboxMode === "finance";
+  const isDedicatedWaConv = isDedicatedWhatsAppInboxMode(convInboxMode);
   const isGroupChat = isGroupConversation(conversation);
-  const canHandleAssignment = isOperationConv ? isOperation || isChairman : isAdmission || isChairman;
+  const canHandleAssignment = isOperationConv
+    ? isOperation || isChairman
+    : isFinanceConv
+    ? isFinance || isChairman
+    : isAdmission || isChairman;
   const canViewTeamActivity = isChairman || canAccessRoute(user?.role, "/team-performance");
   const { branchGroups } = useBranches();
 
@@ -234,6 +243,7 @@ export function ConversationDetailsSidebar({
       <LeadLabelsSection
         conversationId={conversation.id}
         labelIds={conversation.labels}
+        labelScope={isFinanceConv ? "finance" : "default"}
         isReadOnly={isReadOnly}
         onUpdateLabels={(nextIds) => patchConversation(conversation.id, { labels: nextIds })}
       />
@@ -291,7 +301,7 @@ export function ConversationDetailsSidebar({
               Unassign
             </button>
           )}
-          {!isOperationConv && isAssigned && canViewTeamActivity && (
+          {!isDedicatedWaConv && isAssigned && canViewTeamActivity && (
             <Link
               href={`/team-performance?agent=${encodeURIComponent(conversation.agent)}`}
               className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded text-[#0066FF] bg-[#0066FF]/10 hover:bg-[#0066FF]/20 transition-colors shrink-0 cursor-pointer"
@@ -304,7 +314,7 @@ export function ConversationDetailsSidebar({
         </div>
       </div>
 
-      {isOperationConv && (
+      {isDedicatedWaConv && (
         <>
           {!isGroupChat && (
             <div className="mb-5">
@@ -351,21 +361,22 @@ export function ConversationDetailsSidebar({
       )}
 
       {!isOperationConv && (
-        <>
-      {/* CASH IN */}
-      <LeadCashInSection
-        conversationId={conversation.id}
-        cashIn={conversation.cashIn}
-        cashRecordedBy={conversation.cashRecordedBy}
-        cashEntries={conversation.cashEntries}
-        enrolledBy={conversation.enrolledBy}
-        paidAt={conversation.paidAt}
-        activityLog={conversation.activityLog}
-        isReadOnly={isReadOnly}
-        onAddCash={(input) => addConversationCash(conversation.id, input)}
-        onVoidCash={(entryId, reason) => voidConversationCash(conversation.id, entryId, reason)}
-      />
+        <LeadCashInSection
+          conversationId={conversation.id}
+          cashIn={conversation.cashIn}
+          cashRecordedBy={conversation.cashRecordedBy}
+          cashEntries={conversation.cashEntries}
+          enrolledBy={conversation.enrolledBy}
+          paidAt={conversation.paidAt}
+          activityLog={conversation.activityLog}
+          isReadOnly={isReadOnly}
+          onAddCash={(input) => addConversationCash(conversation.id, input)}
+          onVoidCash={(entryId, reason) => voidConversationCash(conversation.id, entryId, reason)}
+        />
+      )}
 
+      {!isDedicatedWaConv && (
+        <>
       {/* SOURCE */}
       <div className="mb-5">
         <h3 className="text-[9px] font-bold tracking-widest text-[#0066FF] uppercase mb-2">

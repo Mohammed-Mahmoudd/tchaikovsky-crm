@@ -49,6 +49,8 @@ export const viewport: Viewport = {
   ],
 };
 
+const THEME_INIT_SCRIPT = `(function(){try{if(localStorage.getItem("tchaikovsky-theme")==="dark"){document.documentElement.classList.add("dark");}}catch(e){}})();`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -56,6 +58,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <link rel="preconnect" href="https://api.tchaikovskyschool.com" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://api.tchaikovskyschool.com" />
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased h-[100dvh] flex flex-col overflow-hidden`}>
         <ThemeProvider>
           <AuthProvider>

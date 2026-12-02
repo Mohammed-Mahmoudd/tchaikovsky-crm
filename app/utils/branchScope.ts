@@ -104,8 +104,8 @@ function isEnrollmentDirectorRoleString(role: unknown): boolean {
 function isAdmissionsInboxConv(conv: BranchScopedConversationLike): boolean {
   const inbox = String(conv.inbox || "").toLowerCase().trim();
   const wa = String(conv.whatsappAccount || "").toLowerCase().trim();
-  if (inbox === "operation" || wa === "operation") return false;
-  if (typeof conv.id === "string" && conv.id.startsWith("op_")) return false;
+  if (inbox === "operation" || wa === "operation" || inbox === "finance" || wa === "finance") return false;
+  if (typeof conv.id === "string" && (conv.id.startsWith("op_") || conv.id.startsWith("fin_"))) return false;
   return true;
 }
 

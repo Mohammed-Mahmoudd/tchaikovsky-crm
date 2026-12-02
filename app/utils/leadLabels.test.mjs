@@ -4,13 +4,16 @@ import {
   MAX_LEAD_LABEL_NAME_LENGTH,
   areStringArraysEqual,
   countLeadsWithLabel,
+  filterLabelsByScope,
   filterLeadLabels,
   getLabelConversationCounts,
   getLabelFilterDisplayText,
+  getLabelScopeForInbox,
   getLeadLabelCssVars,
   matchesLabelFilter,
   normalizeConversationLabelIds,
   normalizeLeadLabelCatalog,
+  normalizeLeadLabelScope,
   partitionVisibleLabels,
   removeLeadLabelId,
   resolveConversationLabels,
@@ -124,6 +127,45 @@ describe("leadLabels utilities", () => {
     assert.equal(getLabelFilterDisplayText([]), "All Labels");
     assert.equal(getLabelFilterDisplayText([catalog[0]]), "VIP");
     assert.equal(getLabelFilterDisplayText([catalog[0], catalog[1]]), "2 Labels");
+  });
+
+  it("isolates Finance labels from default Admissions/Operation labels while preserving backward compatibility", () => {
+    assert.equal(normalizeLeadLabelScope(undefined), "default");
+    assert.equal(normalizeLeadLabelScope("admissions"), "default");
+    assert.equal(normalizeLeadLabelScope("operation"), "default");
+    assert.equal(normalizeLeadLabelScope("FINANCE"), "finance");
+
+    assert.equal(getLabelScopeForInbox("finance"), "finance");
+    assert.equal(getLabelScopeForInbox("operation"), "default");
+    assert.equal(getLabelScopeForInbox("admissions"), "default");
+    assert.equal(getLabelScopeForInbox(undefined), "default");
+
+    const mixed = normalizeLeadLabelCatalog([
+      { id: "d1", name: "Urgent", color: "red" },
+      { id: "d2", name: "VIP", color: "amber", scope: "default" },
+      { id: "f1", name: "Urgent", color: "orange", scope: "finance" },
+      { id: "f2", name: "Paid", color: "green", scope: "finance" },
+    ]);
+
+    const defaultOnly = filterLabelsByScope(mixed, "default");
+    const financeOnly = filterLabelsByScope(mixed, "finance");
+
+    assert.deepEqual(
+      defaultOnly.map((l) => l.id),
+      ["d1", "d2"]
+    );
+    assert.deepEqual(
+      financeOnly.map((l) => l.id),
+      ["f1", "f2"]
+    );
+
+    // Same label name ("VIP") is valid in Finance even though it exists in default catalog
+    assert.deepEqual(validateLeadLabelName("VIP", financeOnly), {
+      ok: true,
+      value: "VIP",
+    });
+    // Duplicate within Finance catalog IS caught
+    assert.equal(validateLeadLabelName("paid", financeOnly).ok, false);
   });
 });
 

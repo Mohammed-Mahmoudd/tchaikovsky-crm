@@ -2,13 +2,14 @@
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { Search, X, Clock, Smile, Hand, Heart, Music, Coffee, Sparkles } from "lucide-react";
+import {
+  SCHOOL_PRIORITY_EMOJIS,
+  WHATSAPP_QUICK_REACTIONS,
+  getRecentEmojis,
+  recordRecentEmoji,
+} from "../utils/emojiQuick";
 
-export const SCHOOL_PRIORITY_EMOJIS = ["👍🏻", "❤️", "🌹", "🙏", "🎹", "✨"];
-
-export const WHATSAPP_QUICK_REACTIONS = ["👍🏻", "❤️", "🌹", "😂", "😮", "🙏"];
-
-const RECENT_EMOJIS_KEY = "crm_whatsapp_recent_emojis";
-const DEFAULT_RECENT = ["👍🏻", "❤️", "🌹", "🙏", "🎹", "🎵", "😊", "🎉", "🔥", "✅", "👏", "💯", "✨", "🤝", "😍", "🙌"];
+export { SCHOOL_PRIORITY_EMOJIS, WHATSAPP_QUICK_REACTIONS, recordRecentEmoji };
 
 type EmojiItem = {
   e: string;
@@ -250,31 +251,6 @@ const EMOJI_CATEGORIES: EmojiCategory[] = [
     ],
   },
 ];
-
-function getRecentEmojis(): string[] {
-  if (typeof window === "undefined") return DEFAULT_RECENT;
-  try {
-    const raw = localStorage.getItem(RECENT_EMOJIS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        // Ensure school priority emojis (👍🏻, 🌹, etc.) are always present and prioritized at the top of Recently used
-        const nonPriority = parsed.filter((e) => !SCHOOL_PRIORITY_EMOJIS.includes(e));
-        return [...SCHOOL_PRIORITY_EMOJIS, ...nonPriority].slice(0, 24);
-      }
-    }
-  } catch {}
-  return DEFAULT_RECENT;
-}
-
-export function recordRecentEmoji(emoji: string) {
-  if (typeof window === "undefined" || !emoji) return;
-  try {
-    const current = getRecentEmojis();
-    const updated = [emoji, ...current.filter((e) => e !== emoji)].slice(0, 24);
-    localStorage.setItem(RECENT_EMOJIS_KEY, JSON.stringify(updated));
-  } catch {}
-}
 
 interface EmojiPickerProps {
   onSelect: (emoji: string) => void;

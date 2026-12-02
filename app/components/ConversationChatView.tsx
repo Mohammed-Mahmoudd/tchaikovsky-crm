@@ -148,6 +148,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
   const {
     conversations,
     operationConversations,
+    financeConversations,
     setActiveChatId,
     fetchChatMessages,
     patchConversation,
@@ -264,7 +265,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
   const isStrictChairman = normalizeRole(user?.role) === "chairman";
   const activeTimelineDraft = useMemo(() => {
     if (!activeConv || !isStrictChairman || activeConv.isGroup) return null;
-    if (resolveConvInboxMode(activeConv) === "operation") return null;
+    if (resolveConvInboxMode(activeConv) !== "admissions") return null;
     return resolveChatDraftState({
       chatId: activeConv.id,
       localDraft: localTimelineDraft,
@@ -1311,7 +1312,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                           {authorName}
                         </p>
                         <p
-                          className="text-[12px] line-clamp-2 break-words leading-snug"
+                          className="chat-quote-text line-clamp-2 break-words"
                           style={{
                             color: msg.isIncoming ? "var(--text-chat-incoming)" : "var(--text-chat-outgoing)",
                             opacity: 0.92,
@@ -1333,7 +1334,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                   {/* Deleted Message Placeholder */}
                   {isDeletedMsg ? (
                     <p
-                      className="text-[13px] md:text-[14px] italic flex items-center gap-1.5 select-none opacity-80"
+                      className="chat-deleted-text italic flex items-center gap-1.5 select-none opacity-80"
                       style={{
                         color: msg.isIncoming ? "var(--text-secondary)" : "var(--text-chat-outgoing)",
                       }}
@@ -1551,7 +1552,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                             </div>
                           )}
                           <p
-                            className="text-[13px] sm:text-[14px] leading-relaxed break-words whitespace-pre-wrap select-text"
+                            className="chat-message-text break-words whitespace-pre-wrap select-text"
                             style={{
                               color: msg.isIncoming ? "var(--text-chat-incoming)" : "var(--text-chat-outgoing)",
                             }}
@@ -2013,7 +2014,11 @@ export const ConversationChatView = React.memo(function ConversationChatView({
         >
           <GroupInfoPanel
             groupConv={activeConv}
-            allInboxConversations={operationConversations}
+            allInboxConversations={
+              resolveConvInboxMode(activeConv) === "finance"
+                ? financeConversations
+                : operationConversations
+            }
             isLoadingParticipants={isLoadingParticipants}
             isReadOnly={isReadOnly}
             onClose={() => setGroupInfoModalOpen(false)}

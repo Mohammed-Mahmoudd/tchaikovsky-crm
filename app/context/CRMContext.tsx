@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { createContext, useContext, useState, useReducer, useEffect, useCallback, useMemo, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   useAuth,
@@ -8,6 +8,7 @@ import {
   isAssignableRole,
   isAssignableForInbox,
   isOperationRole,
+  isFinanceRole,
   canAccessInbox,
   canAccessConversationInboxData,
   canAccessRoute,
@@ -34,6 +35,7 @@ import {
 import {
   computeInboxUnreadBadge,
   filterConversationsByInbox,
+  isDedicatedWhatsAppInboxMode,
   isGroupConversation,
   resolveConvInboxMode,
 } from "../utils/inboxFilters";
@@ -51,10 +53,14 @@ export type { GroupMemberProfileInfo, GroupMetaInfo, GroupParticipant, MessageMe
 import {
   type LeadLabel,
   type LeadLabelColor,
+  type LeadLabelScope,
   LABELS_CACHE_KEY,
   areStringArraysEqual,
+  filterLabelsByScope,
+  getLabelScopeForInbox,
   normalizeConversationLabelIds,
   normalizeLeadLabelCatalog,
+  normalizeLeadLabelScope,
 } from "../utils/leadLabels";
 import {
   type CashEntry,
@@ -87,6 +93,31 @@ import {
   drainAvatarBatch,
   isValidAvatarUrl,
 } from "../utils/conversationAvatar";
+import { defaultMessageDraftStore } from "../utils/messageDrafts";
+import {
+  applyWhatsAppStatusEvent,
+  parseWhatsAppAccountsStatus,
+  type WhatsAppAccountsStatusMap,
+} from "../utils/whatsappPortal";
+import {
+  LOCAL_STORAGE_HOT_BOOT_LIMIT,
+  SERVER_MESSAGE_PAGE_LIMIT,
+  type ChatMessagePagination,
+  areMessageListsEquivalent,
+  isRecentChatFetch,
+  mergeLatestMessagesPage,
+  prependOlderMessagesPage,
+  resolvePollIntervalMs,
+  shouldUseLiteColdBoot,
+  stabilizeArrayByItemRef,
+} from "../utils/crmSyncHelpers";
+import { DIRECT_API_BASE, PROXY_API_BASE } from "../utils/apiBase";
+import {
+  clearThreadMessagesIDB,
+  loadRecentThreadsFromIDB,
+  loadThreadMessagesFromIDB,
+  saveThreadMessagesToIDB,
+} from "../utils/chatMessagesCache";
 
 export {
   computeUnreadFromMessages,
@@ -259,6 +290,7 @@ export type ActivityLogEntry = {
 export type BadgeCounts = {
   inbox: number;
   operationInbox: number;
+  financeInbox: number;
   leads: number;
   auditions: number;
   followUps: number;
@@ -322,16 +354,21 @@ type CRMContextType = {
   conversations: Conversation[];
   admissionsConversations: Conversation[];
   operationConversations: Conversation[];
+  financeConversations: Conversation[];
   loading: boolean;
   badgeCounts: BadgeCounts;
   assignableAgents: AssignableAgent[];
   operationAssignableAgents: AssignableAgent[];
+  financeAssignableAgents: AssignableAgent[];
   teamMembers: AssignableAgent[];
   labels: LeadLabel[];
+  financeLabels: LeadLabel[];
+  allLabels: LeadLabel[];
   labelsLoading: boolean;
   createLabel: (input: {
     name: string;
     color: LeadLabelColor;
+    scope?: LeadLabelScope;
   }) => Promise<{ ok: boolean; label?: LeadLabel; error?: string }>;
   updateLabel: (
     id: string,
@@ -359,12 +396,12 @@ type CRMContextType = {
     senderIds?: string[];
     saved?: boolean;
     clearAll?: boolean;
-    inbox?: "admissions" | "operation";
+    inbox?: InboxScope;
   }) => Promise<{ ok: boolean; modifiedCount?: number; error?: string }>;
   fetchConversationsForBatchExport: (params: {
     senderIds?: string[];
     savedOnly?: boolean;
-    inbox?: "admissions" | "operation";
+    inbox?: InboxScope;
   }) => Promise<{ ok: boolean; conversations: ExportConversationInput[]; error?: string }>;
   updateConversationClaude: (
     id: string,
@@ -404,6 +441,12 @@ type CRMContextType = {
   addOptimisticMessages: (chatId: string, msgs: Message[]) => void;
   finalizeOptimisticMessages: (chatId: string, tempIds: string[], confirmedRawMessages?: any[]) => void;
   fetchChatMessages: (chatId: string) => Promise<void>;
+  fetchFullChatMessages: (chatId: string) => Promise<void>;
+  loadOlderChatMessages: (chatId: string) => Promise<number>;
+  chatPaginationById: Record<string, ChatMessagePagination>;
+  loadingOlderChatId: string | null;
+  loadedChatIds: Record<string, true>;
+  prefetchChatMessages: (chatId: string) => void;
   fetchGroupParticipants: (
     chatId: string,
     options?: { forceRefresh?: boolean }
@@ -437,12 +480,17 @@ type CRMContextType = {
   disableDevicePush: () => Promise<void>;
   toggleDevicePush: () => Promise<EnablePushResult | { ok: true }>;
   testDevicePush: () => Promise<TestPushResult>;
+  whatsappStatuses: WhatsAppAccountsStatusMap | null;
+  whatsappStatusLoaded: boolean;
+  refreshWhatsAppStatuses: () => Promise<void>;
 };
 
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
 
-const API = "/api";
-const DIRECT_API = "https://api.tchaikovskyschool.com/crm-api";
+// Prefer direct backend origin to avoid Next.js rewrite proxy double-hops;
+// fall back transparently to same-origin `/api` when direct origin is unreachable.
+const API = DIRECT_API_BASE;
+const DIRECT_API = PROXY_API_BASE;
 const CACHE_KEY = "crm_conversations_cache_v3";
 const V2_CACHE_KEY = "crm_conversations_cache_v2";
 const LEGACY_CACHE_KEY = "crm_conversations_cache";
@@ -679,42 +727,78 @@ function getCachedConversations(): Conversation[] {
 }
 
 let cachePersistTimer: ReturnType<typeof setTimeout> | null = null;
+let cacheIdleHandle: number | null = null;
 let pendingCacheSnapshot: Conversation[] | null = null;
+
+function cancelScheduledCacheFlush() {
+  if (cachePersistTimer !== null) {
+    clearTimeout(cachePersistTimer);
+    cachePersistTimer = null;
+  }
+  if (
+    cacheIdleHandle !== null &&
+    typeof window !== "undefined" &&
+    typeof window.cancelIdleCallback === "function"
+  ) {
+    window.cancelIdleCallback(cacheIdleHandle);
+    cacheIdleHandle = null;
+  }
+}
 
 function flushCacheSnapshotSync() {
   if (typeof window === "undefined" || !pendingCacheSnapshot) return;
   const snapshot = pendingCacheSnapshot;
   pendingCacheSnapshot = null;
-  if (cachePersistTimer !== null) {
-    clearTimeout(cachePersistTimer);
-    cachePersistTimer = null;
-  }
+  cancelScheduledCacheFlush();
   try {
     localStorage.removeItem(LEGACY_CACHE_KEY);
     localStorage.removeItem(V2_CACHE_KEY);
-    const slimmed = slimConversationsForStorage(snapshot);
+    // Keep localStorage small (~50KB) for sub-millisecond boot hydration;
+    // the full untruncated dataset lives in IndexedDB below.
+    const slimmed = slimConversationsForStorage(snapshot, LOCAL_STORAGE_HOT_BOOT_LIMIT);
     localStorage.setItem(CACHE_KEY, JSON.stringify(slimmed));
   } catch {
     try {
-      const fallbackSlim = slimConversationsForStorage(snapshot, 1500);
+      const fallbackSlim = slimConversationsForStorage(snapshot, 60);
       localStorage.setItem(CACHE_KEY, JSON.stringify(fallbackSlim));
     } catch {}
   }
   saveConversationsToIDB(snapshot).catch(() => {});
 }
 
+function scheduleIdleCacheFlush() {
+  if (typeof window === "undefined") return;
+  if (typeof window.requestIdleCallback === "function") {
+    if (cacheIdleHandle !== null) return;
+    cacheIdleHandle = window.requestIdleCallback(
+      () => {
+        cacheIdleHandle = null;
+        flushCacheSnapshotSync();
+      },
+      { timeout: 2000 }
+    );
+    return;
+  }
+  flushCacheSnapshotSync();
+}
+
 function persistConversationsCache(convs: Conversation[], immediate = false) {
   if (typeof window === "undefined") return;
   pendingCacheSnapshot = convs;
-  if (immediate) {
-    flushCacheSnapshotSync();
-    return;
+  const delayMs = immediate ? 180 : 1200;
+  if (cachePersistTimer !== null) {
+    if (!immediate) return;
+    clearTimeout(cachePersistTimer);
+    cachePersistTimer = null;
   }
-  if (cachePersistTimer !== null) return;
   cachePersistTimer = setTimeout(() => {
     cachePersistTimer = null;
-    flushCacheSnapshotSync();
-  }, 120);
+    if (immediate) {
+      flushCacheSnapshotSync();
+    } else {
+      scheduleIdleCacheFlush();
+    }
+  }, delayMs);
 }
 
 if (typeof window !== "undefined") {
@@ -807,6 +891,46 @@ function resolvePendingPatchState(
   return { keepOptimistic: true, shouldEvict: false };
 }
 
+interface PartitionedConversations {
+  all: Conversation[];
+  admissions: Conversation[];
+  operation: Conversation[];
+  finance: Conversation[];
+}
+
+function buildPartitionedConversations(
+  all: Conversation[],
+  prev?: PartitionedConversations
+): PartitionedConversations {
+  const nextAdmissions: Conversation[] = [];
+  const nextOperation: Conversation[] = [];
+  const nextFinance: Conversation[] = [];
+
+  for (let i = 0; i < all.length; i += 1) {
+    const conv = all[i];
+    const mode = resolveConvInboxMode(conv);
+    if (mode === "operation") nextOperation.push(conv);
+    else if (mode === "finance") nextFinance.push(conv);
+    else nextAdmissions.push(conv);
+  }
+
+  return {
+    all,
+    admissions: stabilizeArrayByItemRef(prev?.admissions, nextAdmissions),
+    operation: stabilizeArrayByItemRef(prev?.operation, nextOperation),
+    finance: stabilizeArrayByItemRef(prev?.finance, nextFinance),
+  };
+}
+
+function convPartitionsReducer(
+  prev: PartitionedConversations,
+  action: React.SetStateAction<Conversation[]>
+): PartitionedConversations {
+  const nextAll = typeof action === "function" ? action(prev.all) : action;
+  if (nextAll === prev.all) return prev;
+  return buildPartitionedConversations(nextAll, prev);
+}
+
 export function CRMProvider({ children }: { children: React.ReactNode }) {
   const { isReadOnly, canManageTeam, token, user, authFetch, closeSession, verifySession } = useAuth();
   const userRef = useRef(user);
@@ -819,22 +943,29 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
   // Hydrate instantly from cache so dashboard/reports/pipeline appear in 0ms (no loading spinner),
   // strictly filtering by the signed-in role's authorized inboxes so prior sessions never bleed through.
-  const [conversations, setConversations] = useState<Conversation[]>(() => {
-    const cached = getCachedConversations();
-    const roleFiltered =
-      typeof window !== "undefined" && user?.role
-        ? cached.filter(
-            (c) =>
-              canAccessConversationInboxData(user.role, resolveConvInboxMode(c)) &&
-              (normalizeRole(user.role) !== "enrollment_director" ||
-                canUserViewConversationInStore(c, user))
-          )
-        : cached;
-    if (typeof window !== "undefined" && user?.email?.toLowerCase().trim() === "test@meta.com") {
-      return roleFiltered.filter(isReviewerAllowedConversation);
+  const [convPartitions, setConversations] = useReducer(
+    convPartitionsReducer,
+    undefined,
+    () => {
+      const cached = getCachedConversations();
+      const roleFiltered =
+        typeof window !== "undefined" && user?.role
+          ? cached.filter(
+              (c) =>
+                canAccessConversationInboxData(user.role, resolveConvInboxMode(c)) &&
+                (normalizeRole(user.role) !== "enrollment_director" ||
+                  canUserViewConversationInStore(c, user))
+            )
+          : cached;
+      const initialList =
+        typeof window !== "undefined" && user?.email?.toLowerCase().trim() === "test@meta.com"
+          ? roleFiltered.filter(isReviewerAllowedConversation)
+          : roleFiltered;
+      return buildPartitionedConversations(initialList);
     }
-    return roleFiltered;
-  });
+  );
+
+  const conversations = convPartitions.all;
 
   useEffect(() => {
     setConversations((prev) => {
@@ -851,23 +982,21 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       return next.length === prev.length ? prev : next;
     });
   }, [isMetaReviewer, user]);
-  const [loading, setLoading] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    try {
-      const raw = localStorage.getItem(CACHE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return false;
-      }
-    } catch {}
-    return true;
-  });
+  const [loading, setLoading] = useState<boolean>(() => conversations.length === 0);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [assignableAgents, setAssignableAgents] = useState<AssignableAgent[]>([]);
   const [operationAssignableAgents, setOperationAssignableAgents] = useState<AssignableAgent[]>([]);
+  const [financeAssignableAgents, setFinanceAssignableAgents] = useState<AssignableAgent[]>([]);
   const [teamMembers, setTeamMembers] = useState<AssignableAgent[]>([]);
-  const [labels, setLabels] = useState<LeadLabel[]>(() => getCachedLabels());
+  const [allLabels, setAllLabels] = useState<LeadLabel[]>(() => getCachedLabels());
+  const allLabelsRef = useRef<LeadLabel[]>(allLabels);
+  allLabelsRef.current = allLabels;
+  const labels = useMemo(() => filterLabelsByScope(allLabels, "default"), [allLabels]);
+  const financeLabels = useMemo(() => filterLabelsByScope(allLabels, "finance"), [allLabels]);
   const [labelsLoading, setLabelsLoading] = useState<boolean>(false);
+  const [whatsappStatuses, setWhatsappStatuses] = useState<WhatsAppAccountsStatusMap | null>(null);
+  const [whatsappStatusLoaded, setWhatsappStatusLoaded] = useState<boolean>(false);
+  const lastWaStatusFetchAtRef = useRef<number>(0);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [pushSupported, setPushSupported] = useState<boolean>(false);
   const [pushEnabled, setPushEnabled] = useState<boolean>(false);
@@ -880,6 +1009,15 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   conversationsRef.current = conversations;
   const initialLoadDone = useRef(false);
   const pushEndpointRef = useRef<string | null>(null);
+  const lastServerRevRef = useRef<number>(0);
+  const lastDeltaSeqRef = useRef<number>(0);
+  const hasFullActivityLogRef = useRef<boolean>(false);
+  const liteHydrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [chatPaginationById, setChatPaginationById] = useState<Record<string, ChatMessagePagination>>({});
+  const chatPaginationRef = useRef<Record<string, ChatMessagePagination>>({});
+  const [loadingOlderChatId, setLoadingOlderChatId] = useState<string | null>(null);
+  const loadingOlderChatRef = useRef<Set<string>>(new Set());
+  const [loadedChatIds, setLoadedChatIds] = useState<Record<string, true>>({});
 
   // Sync device push notification preference across browser storage & tabs
   useEffect(() => {
@@ -913,7 +1051,9 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
   const canUseInboxPush = Boolean(
     token &&
-      (canAccessRoute(user?.role, "/") || canAccessRoute(user?.role, "/operation-inbox"))
+      (canAccessRoute(user?.role, "/") ||
+        canAccessRoute(user?.role, "/operation-inbox") ||
+        canAccessRoute(user?.role, "/finance-inbox"))
   );
 
   // Sync existing Web Push subscription for signed-in Inbox-authorized staff
@@ -1030,6 +1170,9 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           )
         : idbConvs;
       if (authorizedIdb.length === 0) return;
+      if (authorizedIdb.some((c) => Array.isArray(c.activityLog) && c.activityLog.length > 0)) {
+        hasFullActivityLogRef.current = true;
+      }
       // Only apply IDB snapshot if live server fetch hasn't already populated full activityLog data
       if (lastServerRevRef.current > 0 && conversationsRef.current.length >= authorizedIdb.length) {
         return;
@@ -1078,6 +1221,45 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [isMetaReviewer, user?.role]);
+
+  // Pre-warm the 15 most recently opened chat threads from IndexedDB (~5ms) so reopening
+  // recent conversations after a page refresh paints messages instantaneously.
+  useEffect(() => {
+    if (isMetaReviewer || !token) return;
+    let cancelled = false;
+    loadRecentThreadsFromIDB<Message>(15).then((records) => {
+      if (cancelled || records.length === 0) return;
+      const hydratedMap = new Map<string, Message[]>();
+      for (const rec of records) {
+        if (!rec.chatId || !Array.isArray(rec.messages) || rec.messages.length === 0) continue;
+        if (!messagesCacheRef.current.has(rec.chatId)) {
+          messagesCacheRef.current.set(rec.chatId, rec.messages);
+          hydratedMap.set(rec.chatId, rec.messages);
+          if (rec.pagination && !chatPaginationRef.current[rec.chatId]) {
+            chatPaginationRef.current = {
+              ...chatPaginationRef.current,
+              [rec.chatId]: rec.pagination,
+            };
+          }
+        }
+      }
+      if (hydratedMap.size === 0) return;
+      setConversations((prev) => {
+        let changed = false;
+        const next = prev.map((c) => {
+          if (c.messages.length > 0) return c;
+          const cachedMsgs = hydratedMap.get(c.id);
+          if (!cachedMsgs) return c;
+          changed = true;
+          return { ...c, messages: cachedMsgs };
+        });
+        return changed ? next : prev;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isMetaReviewer, token]);
 
   // Fix B: when true the 3s poll is silently skipped (set during drag + 3s after drop)
   const pollPausedRef = useRef(false);
@@ -1154,6 +1336,11 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           (a: AssignableAgent) => a.active !== false && isAssignableForInbox(a.role, "operation")
         );
         setOperationAssignableAgents(opFiltered);
+
+        const finFiltered = allMembers.filter(
+          (a: AssignableAgent) => a.active !== false && isAssignableForInbox(a.role, "finance")
+        );
+        setFinanceAssignableAgents(finFiltered);
       }
     } catch (e) {
       console.warn("Failed to load assignable agents:", e);
@@ -1176,7 +1363,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       const json = await res.json().catch(() => null);
       if (json?.success && Array.isArray(json.data)) {
         const normalized = normalizeLeadLabelCatalog(json.data);
-        setLabels(normalized);
+        setAllLabels(normalized);
         persistLabelsCache(normalized);
       }
     } catch (e) {
@@ -1185,6 +1372,55 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       setLabelsLoading(false);
     }
   }, [token, authFetch]);
+
+  const fetchWhatsAppStatuses = useCallback(async () => {
+    if (!token) return;
+    lastWaStatusFetchAtRef.current = Date.now();
+    try {
+      let res = await authFetch(`${API}/whatsapp/status`, { cache: "no-store" }).catch(() => null);
+      if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 404)) {
+        res = await authFetch(`${DIRECT_API}/whatsapp/status`, { cache: "no-store" }).catch(() => null);
+      }
+      if (!res || !res.ok) return;
+      const json = await res.json().catch(() => null);
+      const parsed = parseWhatsAppAccountsStatus(json);
+      if (parsed) {
+        setWhatsappStatuses(parsed);
+        setWhatsappStatusLoaded(true);
+      }
+    } catch {
+      // Non-critical: keep previous known status without flashing a false warning
+    }
+  }, [token, authFetch]);
+
+  useEffect(() => {
+    if (!token) {
+      queueMicrotask(() => {
+        setWhatsappStatuses(null);
+        setWhatsappStatusLoaded(false);
+      });
+      return;
+    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        void fetchWhatsAppStatuses();
+      }
+    });
+
+    const handleReturnFocus = () => {
+      if (document.visibilityState === "hidden") return;
+      if (Date.now() - lastWaStatusFetchAtRef.current < 15000) return;
+      void fetchWhatsAppStatuses();
+    };
+    window.addEventListener("focus", handleReturnFocus);
+    document.addEventListener("visibilitychange", handleReturnFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", handleReturnFocus);
+      document.removeEventListener("visibilitychange", handleReturnFocus);
+    };
+  }, [token, fetchWhatsAppStatuses]);
 
   useEffect(() => {
     if (!token) return;
@@ -1200,7 +1436,11 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   }, [token, fetchLabels]);
 
   const createLabel = useCallback(
-    async (input: { name: string; color: LeadLabelColor }): Promise<{ ok: boolean; label?: LeadLabel; error?: string }> => {
+    async (input: {
+      name: string;
+      color: LeadLabelColor;
+      scope?: LeadLabelScope;
+    }): Promise<{ ok: boolean; label?: LeadLabel; error?: string }> => {
       if (isReadOnly) {
         return { ok: false, error: "View-only account: modifications are disabled." };
       }
@@ -1219,7 +1459,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         if (!created) {
           return { ok: false, error: "Invalid label response from server." };
         }
-        setLabels((prev) => {
+        setAllLabels((prev) => {
           const next = prev.some((l) => l.id === created.id)
             ? prev.map((l) => (l.id === created.id ? created : l))
             : [...prev, created];
@@ -1257,7 +1497,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         if (!updated) {
           return { ok: false, error: "Invalid label response from server." };
         }
-        setLabels((prev) => {
+        setAllLabels((prev) => {
           const next = prev.map((l) => (l.id === id ? updated : l));
           persistLabelsCache(next);
           return next;
@@ -1283,14 +1523,22 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || !json?.success) {
           return { ok: false, error: json?.error || "Could not delete label. Please try again." };
         }
-        setLabels((prev) => {
+        const existingLabel = allLabelsRef.current.find((l) => l.id === id);
+        const effectiveScope: LeadLabelScope = json?.scope
+          ? normalizeLeadLabelScope(json.scope)
+          : existingLabel
+            ? normalizeLeadLabelScope(existingLabel.scope)
+            : "default";
+        setAllLabels((prev) => {
           const next = prev.filter((l) => l.id !== id);
           persistLabelsCache(next);
           return next;
         });
-        // Immediately drop the deleted label ID from cached/in-memory conversations
+        // Immediately drop the deleted label ID from matching-scope cached/in-memory conversations
         for (const [cId, pending] of pendingPatchesRef.current.entries()) {
           if (Array.isArray(pending.updates.labels) && pending.updates.labels.includes(id)) {
+            const convScope = getLabelScopeForInbox(resolveConvInboxMode(cId));
+            if (convScope !== effectiveScope) continue;
             pendingPatchesRef.current.set(cId, {
               ...pending,
               updates: {
@@ -1304,6 +1552,8 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           let changed = false;
           const next = prev.map((c) => {
             if (!Array.isArray(c.labels) || !c.labels.includes(id)) return c;
+            const convScope = getLabelScopeForInbox(resolveConvInboxMode(c));
+            if (convScope !== effectiveScope) return c;
             changed = true;
             return { ...c, labels: c.labels.filter((lId) => lId !== id) };
           });
@@ -1431,8 +1681,9 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       unreadCount: (() => {
         const rawUnread = Number(c.unreadCount) || 0;
         const lastMsgTs = Number(c.lastMessageAt) || 0;
-        const lastReadTs = resolvedInbox === "operation" ? Number(c.lastReadAt) || 0 : 0;
-        const isMarkedUnread = resolvedInbox === "operation" && Boolean(c.markedUnread);
+        const isDedicatedWa = isDedicatedWhatsAppInboxMode(resolvedInbox);
+        const lastReadTs = isDedicatedWa ? Number(c.lastReadAt) || 0 : 0;
+        const isMarkedUnread = isDedicatedWa && Boolean(c.markedUnread);
         if (isMarkedUnread) {
           return Math.max(1, rawUnread);
         }
@@ -1448,7 +1699,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         }
         return 0;
       })(),
-      markedUnread: resolvedInbox === "operation" && Boolean(c.markedUnread),
+      markedUnread: isDedicatedWhatsAppInboxMode(resolvedInbox) && Boolean(c.markedUnread),
       windowLeft: "Active",
       pipeline:
         c.auditionOutcome === "joining-later" && (!c.pipeline || c.pipeline === "Contacted" || c.pipeline === "Qualified" || c.pipeline === "New")
@@ -1610,37 +1861,259 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   // Track recently created/opened manual leads so in-flight background polls can NEVER wipe them out before server sync settles
   const recentlyCreatedRef = useRef<Map<string, { conv: Conversation; expiresAt: number }>>(new Map());
   const deletedIdsRef = useRef<Set<string>>(new Set());
-  const lastServerRevRef = useRef<number>(0);
   const fetchConversationsInflightRef = useRef<Promise<void> | null>(null);
   const fetchConversationsQueuedRef = useRef<boolean>(false);
+  const runFetchConversationsRef = useRef<((options?: { forceFull?: boolean }) => Promise<void>) | null>(null);
 
-  // ── Slim bulk fetch — metadata only, never touches messages ──
-  const runFetchConversations = useCallback(async () => {
+  // ── Slim bulk / incremental delta fetch — metadata only, never touches messages ──
+  const runFetchConversations = useCallback(async (options?: { forceFull?: boolean }) => {
     // Fix B: skip this poll cycle if a drag is in progress or we're in the post-drop quiet window
     if (pollPausedRef.current) return;
     try {
       const canUseDeltaRev =
+        !options?.forceFull &&
+        hasFullActivityLogRef.current &&
         lastServerRevRef.current > 0 &&
-        conversationsRef.current.length > 250 &&
+        conversationsRef.current.length > 0 &&
         pendingPatchesRef.current.size === 0 &&
         recentlyCreatedRef.current.size === 0;
+      const wantLiteColdBoot =
+        !options?.forceFull &&
+        !canUseDeltaRev &&
+        !hasFullActivityLogRef.current &&
+        conversationsRef.current.length === 0 &&
+        shouldUseLiteColdBoot(currentScreenRef.current);
       const revQuery = canUseDeltaRev ? `&rev=${lastServerRevRef.current}` : "";
-      let res = await authFetch(`${API}/messages?slim=1${revQuery}`, {
+      const deltaQuery =
+        canUseDeltaRev && lastDeltaSeqRef.current > 0
+          ? `&sinceSeq=${lastDeltaSeqRef.current}`
+          : "";
+      const liteQuery = wantLiteColdBoot ? "&lite=1" : "";
+      let res = await authFetch(`${API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}`, {
         cache: "no-store",
       }).catch(() => null);
       if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-        res = await authFetch(`https://api.tchaikovskyschool.com/crm-api/messages?slim=1${revQuery}`, {
-          cache: "no-store",
-        }).catch(() => null);
+        res = await authFetch(
+          `${DIRECT_API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}`,
+          {
+            cache: "no-store",
+          }
+        ).catch(() => null);
       }
       if (!res || !res.ok) return;
       const json = await res.json().catch(() => null);
       if (json?.unchanged === true) {
+        if (typeof json.rev === "number") lastServerRevRef.current = json.rev;
+        if (typeof json.deltaSeq === "number") lastDeltaSeqRef.current = json.deltaSeq;
         return;
       }
+
+      // Fast incremental delta merge (transfers only changed conversations instead of full list)
+      if (
+        json?.success &&
+        json.delta === true &&
+        Array.isArray(json.upserted) &&
+        Array.isArray(json.deletedIds)
+      ) {
+        if (typeof json.rev === "number") lastServerRevRef.current = json.rev;
+        if (typeof json.deltaSeq === "number") lastDeltaSeqRef.current = json.deltaSeq;
+
+        const now = Date.now();
+        const currentUser = userRef.current;
+        const deleteSet = new Set<string>(
+          json.deletedIds.map((id: unknown) => String(id || "")).filter(Boolean)
+        );
+        const upsertedMap = new Map<string, Conversation>();
+
+        for (let i = 0; i < json.upserted.length; i += 1) {
+          const rawItem = json.upserted[i];
+          const rawId = String(rawItem?.senderId || rawItem?.id || "");
+          if (!rawId || deletedIdsRef.current.has(rawId)) continue;
+          if (isMetaReviewer && !isReviewerAllowedConversation(rawItem)) continue;
+
+          const meta = normalizeConversationMeta(rawItem);
+          if (
+            currentUser?.role &&
+            (!canAccessConversationInboxData(currentUser.role, resolveConvInboxMode(meta)) ||
+              (normalizeRole(currentUser.role) === "enrollment_director" &&
+                !canUserViewConversationInStore(meta, currentUser)))
+          ) {
+            continue;
+          }
+
+          let cachedMessages = messagesCacheRef.current.get(meta.id) || [];
+          if (meta.profilePic) {
+            profilePicCacheRef.current.set(meta.id, meta.profilePic);
+          }
+          const preservedProfilePic = meta.profilePic ?? profilePicCacheRef.current.get(meta.id);
+          const isOpConv = isDedicatedWhatsAppInboxMode(resolveConvInboxMode(meta));
+          if (isOpConv && meta.lastReadAt) {
+            const prevReadRef = lastReadAtRef.current.get(meta.id) || 0;
+            if (meta.lastReadAt > prevReadRef) {
+              lastReadAtRef.current.set(meta.id, meta.lastReadAt);
+            }
+          }
+          const effectiveReadAt = isOpConv
+            ? Math.max(meta.lastReadAt || 0, lastReadAtRef.current.get(meta.id) || 0) || undefined
+            : undefined;
+          const cachedGroup = groupParticipantsCacheRef.current.get(meta.id);
+          const preservedParticipants = meta.groupParticipants ?? cachedGroup?.participants;
+          const preservedGroupMeta =
+            meta.groupMeta && !meta.groupMeta.avatarUrl && cachedGroup?.groupMeta?.avatarUrl
+              ? { ...meta.groupMeta, avatarUrl: cachedGroup.groupMeta.avatarUrl }
+              : meta.groupMeta ?? cachedGroup?.groupMeta;
+
+          if (cachedMessages.length > 0 && meta.id !== activeChatIdRef.current) {
+            const lastCachedTs = cachedMessages[cachedMessages.length - 1]?.timestamp || 0;
+            if ((meta.lastMessageAt || 0) > lastCachedTs + 1000) {
+              messagesCacheRef.current.delete(meta.id);
+              cachedMessages = [];
+            }
+          }
+
+          const unreadGuard = isOpConv
+            ? resolveActiveUnreadGuard(meta.id, Boolean(meta.markedUnread), effectiveReadAt, now)
+            : undefined;
+          const effectiveMarkedUnread = unreadGuard
+            ? unreadGuard.markedUnread
+            : isOpConv && Boolean(meta.markedUnread);
+          const effectiveReadAtGuarded = unreadGuard?.lastReadAt
+            ? Math.max(effectiveReadAt || 0, unreadGuard.lastReadAt)
+            : effectiveReadAt;
+          const resolvedUnread = resolveEffectiveUnreadCount({
+            messages: cachedMessages,
+            lastReadAt: effectiveReadAtGuarded,
+            markedUnread: effectiveMarkedUnread,
+            lastMessageAt: meta.lastMessageAt,
+            serverUnreadCount:
+              unreadGuard && cachedMessages.length === 0 ? unreadGuard.unreadCount : meta.unreadCount,
+          });
+
+          const pending = pendingPatchesRef.current.get(meta.id);
+          const { keepOptimistic, shouldEvict } = resolvePendingPatchState(pending, meta.updatedAt, now);
+          if (shouldEvict) {
+            pendingPatchesRef.current.delete(meta.id);
+          }
+
+          const convObj: Conversation =
+            keepOptimistic && pending
+              ? ({
+                  ...meta,
+                  ...pending.updates,
+                  profilePic: preservedProfilePic,
+                  lastReadAt: effectiveReadAtGuarded,
+                  markedUnread: effectiveMarkedUnread,
+                  groupParticipants: preservedParticipants,
+                  groupMeta: preservedGroupMeta,
+                  unreadCount:
+                    pending.updates.unreadCount !== undefined
+                      ? Number(pending.updates.unreadCount) || 0
+                      : resolvedUnread,
+                  lastMessageAt: Math.max(meta.lastMessageAt || 0, pending.updates.lastMessageAt || 0),
+                  messages: cachedMessages,
+                } as Conversation)
+              : ({
+                  ...meta,
+                  profilePic: preservedProfilePic,
+                  lastReadAt: effectiveReadAtGuarded,
+                  markedUnread: effectiveMarkedUnread,
+                  groupParticipants: preservedParticipants,
+                  groupMeta: preservedGroupMeta,
+                  unreadCount: resolvedUnread,
+                  messages: cachedMessages,
+                } as Conversation);
+
+          upsertedMap.set(convObj.id, convObj);
+        }
+
+        if (upsertedMap.size === 0 && deleteSet.size === 0) {
+          return;
+        }
+
+        setConversations((prev) => {
+          let changed = false;
+          let needsSort = false;
+          const seenIds = new Set<string>();
+          const next: Conversation[] = [];
+
+          for (let i = 0; i < prev.length; i += 1) {
+            const oldConv = prev[i];
+            if (deleteSet.has(oldConv.id) && !upsertedMap.has(oldConv.id)) {
+              changed = true;
+              continue;
+            }
+            const incoming = upsertedMap.get(oldConv.id);
+            seenIds.add(oldConv.id);
+            if (!incoming) {
+              next.push(oldConv);
+              continue;
+            }
+            if (!incoming.profilePic && oldConv.profilePic) {
+              incoming.profilePic = oldConv.profilePic;
+            }
+            if (!incoming.groupParticipants && oldConv.groupParticipants) {
+              incoming.groupParticipants = oldConv.groupParticipants;
+              incoming.groupMeta =
+                incoming.groupMeta && !incoming.groupMeta.avatarUrl && oldConv.groupMeta?.avatarUrl
+                  ? { ...incoming.groupMeta, avatarUrl: oldConv.groupMeta.avatarUrl }
+                  : incoming.groupMeta || oldConv.groupMeta;
+            }
+            if ((incoming.lastMessageAt || 0) !== (oldConv.lastMessageAt || 0)) {
+              needsSort = true;
+            }
+            changed = true;
+            next.push(incoming);
+          }
+
+          for (const [id, incoming] of upsertedMap.entries()) {
+            if (seenIds.has(id)) continue;
+            changed = true;
+            needsSort = true;
+            next.unshift(incoming);
+          }
+
+          if (!changed) return prev;
+          if (needsSort) {
+            next.sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
+          }
+          if (!isMetaReviewer) {
+            persistConversationsCache(next);
+          }
+          return next;
+        });
+        return;
+      }
+
       if (json?.success && Array.isArray(json.data)) {
-        if (typeof json.rev === "number") {
-          lastServerRevRef.current = json.rev;
+        const isLiteResponse = json.lite === true;
+        if (!isLiteResponse) {
+          hasFullActivityLogRef.current = true;
+          if (liteHydrationTimerRef.current) {
+            clearTimeout(liteHydrationTimerRef.current);
+            liteHydrationTimerRef.current = null;
+          }
+          if (typeof json.rev === "number") {
+            lastServerRevRef.current = json.rev;
+          }
+          if (typeof json.deltaSeq === "number") {
+            lastDeltaSeqRef.current = json.deltaSeq;
+          }
+        } else if (!liteHydrationTimerRef.current) {
+          // Cold boot painted fast without activityLog; silently hydrate full activityLog during idle time
+          liteHydrationTimerRef.current = setTimeout(() => {
+            liteHydrationTimerRef.current = null;
+            if (hasFullActivityLogRef.current) return;
+            const runFull = () => {
+              if (!hasFullActivityLogRef.current) {
+                void runFetchConversationsRef.current?.({ forceFull: true });
+              }
+            };
+            if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+              window.requestIdleCallback(runFull, { timeout: 3000 });
+            } else {
+              runFull();
+            }
+          }, 2500);
         }
         const now = Date.now();
 
@@ -1664,7 +2137,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
             }
             const preservedProfilePic =
               meta.profilePic ?? profilePicCacheRef.current.get(meta.id);
-            const isOpConv = resolveConvInboxMode(meta) === "operation";
+            const isOpConv = isDedicatedWhatsAppInboxMode(resolveConvInboxMode(meta));
             if (isOpConv && meta.lastReadAt) {
               const prevReadRef = lastReadAtRef.current.get(meta.id) || 0;
               if (meta.lastReadAt > prevReadRef) {
@@ -1971,6 +2444,10 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     }
   }, [normalizeConversationMeta, isMetaReviewer, authFetch, resolveActiveUnreadGuard]);
 
+  useEffect(() => {
+    runFetchConversationsRef.current = runFetchConversations;
+  }, [runFetchConversations]);
+
   // Coalesce overlapping slim fetches so concurrent triggers (e.g. SSE + Sync button) reuse one active request
   const fetchConversations = useCallback(async () => {
     if (fetchConversationsInflightRef.current) {
@@ -1993,34 +2470,110 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   // NOTE: activeChatId intentionally excluded — we use the ref instead
   // so this callback is stable and the polling interval never restarts on chat selection.
 
-  // ── Fetch full messages for the active chat only ──
-  const fetchActiveChat = useCallback(async (chatId: string) => {
+  // ── Fetch messages for the active chat (paginated latest 80 by default, full on demand) ──
+  const activeChatFetchInflightRef = useRef<Map<string, Promise<void>>>(new Map());
+  const activeChatLastFetchedAtRef = useRef<Map<string, number>>(new Map());
+  const sseConnectedRef = useRef<boolean>(false);
+  const sseHadDisconnectRef = useRef<boolean>(false);
+
+  const updateChatPaginationState = useCallback(
+    (chatId: string, nextPage: ChatMessagePagination) => {
+      const prev = chatPaginationRef.current[chatId];
+      if (
+        prev &&
+        prev.hasMore === nextPage.hasMore &&
+        prev.totalMessages === nextPage.totalMessages &&
+        prev.oldestTimestamp === nextPage.oldestTimestamp &&
+        prev.oldestMessageId === nextPage.oldestMessageId
+      ) {
+        return;
+      }
+      chatPaginationRef.current = { ...chatPaginationRef.current, [chatId]: nextPage };
+      setChatPaginationById((curr) => ({ ...curr, [chatId]: nextPage }));
+    },
+    []
+  );
+
+  const fetchActiveChat = useCallback(async (chatId: string, options?: { full?: boolean }) => {
+    if (!chatId) return;
     if (isMetaReviewer && !isReviewerAllowedConversation({ id: chatId })) {
       return;
     }
-    try {
-      let res = await authFetch(`${API}/messages/${chatId}`, {
-        cache: "no-store",
-      }).catch(() => null);
-      if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-        res = await authFetch(`${DIRECT_API}/messages/${chatId}`, {
+    const fetchFull = Boolean(options?.full);
+    const inflightKey = `${chatId}:${fetchFull ? "full" : "page"}`;
+    const existingInflight = activeChatFetchInflightRef.current.get(inflightKey);
+    if (existingInflight) {
+      return existingInflight;
+    }
+
+    const limitQs = fetchFull ? "" : `?limit=${SERVER_MESSAGE_PAGE_LIMIT}`;
+
+    const run = (async () => {
+      try {
+        let res = await authFetch(`${API}/messages/${chatId}${limitQs}`, {
           cache: "no-store",
         }).catch(() => null);
-      }
-      if (!res || !res.ok) return;
-      const json = await res.json().catch(() => null);
-      if (json?.success && json.data) {
-        const serverMessages = normalizeMessages(json.data.messages);
-        const existingCached = messagesCacheRef.current.get(chatId) || [];
-        // Keep any in-flight optimistic messages (temp_*) that are still uploading/sending
-        const inFlightOptimistic = existingCached.filter(
-          (m) => m.id.startsWith("temp_") && m.status === "pending"
-        );
-        const newMessages =
-          inFlightOptimistic.length > 0 ? [...serverMessages, ...inFlightOptimistic] : serverMessages;
+        if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
+          res = await authFetch(`${DIRECT_API}/messages/${chatId}${limitQs}`, {
+            cache: "no-store",
+          }).catch(() => null);
+        }
+        if (!res || !res.ok) return;
+        const json = await res.json().catch(() => null);
+        if (json?.success && json.data) {
+          activeChatLastFetchedAtRef.current.set(chatId, Date.now());
+          const serverMessages = normalizeMessages(json.data.messages);
+          const existingCached = messagesCacheRef.current.get(chatId) || [];
+          const rawPagination = json.pagination;
+          const serverHasMore = !fetchFull && Boolean(rawPagination?.hasMore);
+          const mergedServerMessages = mergeLatestMessagesPage(
+            existingCached,
+            serverMessages,
+            serverHasMore
+          );
+          // Keep any in-flight optimistic messages (temp_*) that are still uploading/sending
+          const inFlightOptimistic = existingCached.filter(
+            (m) => m.id.startsWith("temp_") && m.status === "pending"
+          );
+          const rawNewMessages =
+            inFlightOptimistic.length > 0
+              ? [...mergedServerMessages, ...inFlightOptimistic]
+              : mergedServerMessages;
+          const newMessages = areMessageListsEquivalent(existingCached, rawNewMessages)
+            ? existingCached
+            : rawNewMessages;
 
-        // Update the messages & group participants caches
-        messagesCacheRef.current.set(chatId, newMessages);
+          // Sync server-side pagination state accurately even when earlier pages were already expanded
+          const oldestLoaded = mergedServerMessages[0] || null;
+          const totalOnServer =
+            typeof rawPagination?.totalMessages === "number"
+              ? Math.max(rawPagination.totalMessages, mergedServerMessages.length)
+              : mergedServerMessages.length;
+          const prevPagination = chatPaginationRef.current[chatId];
+          const computedHasMore = fetchFull
+            ? false
+            : serverHasMore
+            ? prevPagination
+              ? prevPagination.hasMore && mergedServerMessages.length < totalOnServer
+              : true
+            : false;
+          const nextPagination: ChatMessagePagination = {
+            totalMessages: totalOnServer,
+            hasMore: computedHasMore,
+            oldestTimestamp:
+              oldestLoaded?.timestamp ??
+              (typeof rawPagination?.oldestTimestamp === "number" ? rawPagination.oldestTimestamp : null),
+            oldestMessageId:
+              oldestLoaded?.id ??
+              (typeof rawPagination?.oldestMessageId === "string" ? rawPagination.oldestMessageId : null),
+          };
+          updateChatPaginationState(chatId, nextPagination);
+
+          // Update the messages & group participants caches
+          messagesCacheRef.current.set(chatId, newMessages);
+          if (!isMetaReviewer && newMessages.length > 0) {
+            void saveThreadMessagesToIDB(chatId, newMessages, nextPagination);
+          }
         if (Array.isArray(json.data.groupParticipants)) {
           groupParticipantsCacheRef.current.set(chatId, {
             participants: json.data.groupParticipants,
@@ -2032,7 +2585,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         if (normActive.profilePic) {
           profilePicCacheRef.current.set(chatId, normActive.profilePic);
         }
-        const isOpActive = resolveConvInboxMode(normActive) === "operation";
+        const isOpActive = isDedicatedWhatsAppInboxMode(resolveConvInboxMode(normActive));
         if (isOpActive && normActive.lastReadAt) {
           const prevRef = lastReadAtRef.current.get(chatId) || 0;
           if (normActive.lastReadAt > prevRef) {
@@ -2051,11 +2604,17 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         const effectiveActiveReadAtGuarded = activeUnreadGuard?.lastReadAt
           ? Math.max(effectiveActiveReadAt || 0, activeUnreadGuard.lastReadAt)
           : effectiveActiveReadAt;
-        const computedUnread = computeUnreadFromMessages(
+        const rawComputedUnread = computeUnreadFromMessages(
           newMessages,
           effectiveActiveReadAtGuarded,
           effectiveActiveMarkedUnread
         );
+        // If every message in the latest page is unread and older messages exist on the server,
+        // trust the server's full-thread unread count so streaks > 80 are never undercounted.
+        const computedUnread =
+          computedHasMore && rawComputedUnread >= mergedServerMessages.length
+            ? Math.max(rawComputedUnread, Number(normActive.unreadCount) || 0)
+            : rawComputedUnread;
         const computedDirection = getLastRealMessageDirection(newMessages);
         const lastMsgTs =
           newMessages.length > 0 ? newMessages[newMessages.length - 1]?.timestamp || 0 : 0;
@@ -2072,12 +2631,14 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
             (pending?.updates.lastMessageAt || 0) >= lastMsgTs
         );
 
-        // Merge into conversations state (touch active conversation's messages and metadata)
+        // Merge into conversations state (skip full array clone when nothing changed)
         setConversations((prev) => {
-          let metaChanged = false;
-          const next = prev.map((c) => {
-            if (c.id !== chatId) return c;
-            const mergedConv: Conversation = {
+          const targetIdx = prev.findIndex((c) => c.id === chatId);
+          if (targetIdx === -1) return prev;
+          const c = prev[targetIdx];
+          const messagesUnchanged = areMessageListsEquivalent(c.messages, newMessages);
+          const nextMessages = messagesUnchanged ? c.messages : newMessages;
+          const mergedConv: Conversation = {
               ...c,
               name: (hasActivePending && pending?.updates.name) || normActive.name || c.name,
               profileName:
@@ -2092,7 +2653,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
                 (hasActivePending && pending?.updates.source) ||
                 normActive.source ||
                 c.source,
-              messages: newMessages,
+              messages: nextMessages,
               unreadCount: computedUnread,
               markedUnread: effectiveActiveMarkedUnread,
               lastMessageAt: Math.max(c.lastMessageAt || 0, normActive.lastMessageAt || 0),
@@ -2268,35 +2829,66 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
                   ? { ...json.data.groupMeta, avatarUrl: c.groupMeta.avatarUrl }
                   : json.data.groupMeta || c.groupMeta,
             };
-            if (
+            const participantsChanged =
+              (mergedConv.groupParticipants?.length || 0) !== (c.groupParticipants?.length || 0);
+            const metaChanged =
+              mergedConv.name !== c.name ||
+              mergedConv.profileName !== c.profileName ||
+              mergedConv.leadName !== c.leadName ||
+              mergedConv.agent !== c.agent ||
+              mergedConv.status !== c.status ||
+              Boolean(mergedConv.isArchived) !== Boolean(c.isArchived) ||
+              Boolean(mergedConv.isDone) !== Boolean(c.isDone) ||
+              Boolean(mergedConv.savedForAgent) !== Boolean(c.savedForAgent) ||
+              mergedConv.lastMessageAt !== c.lastMessageAt ||
+              mergedConv.lastMessageDirection !== c.lastMessageDirection ||
+              mergedConv.lastOutgoingAt !== c.lastOutgoingAt ||
               mergedConv.pipeline !== c.pipeline ||
               (mergedConv.lostReason || "") !== (c.lostReason || "") ||
               (mergedConv.lostReasonNote || "") !== (c.lostReasonNote || "") ||
               mergedConv.auditionDate !== c.auditionDate ||
               mergedConv.auditionOutcome !== c.auditionOutcome ||
+              mergedConv.auditionBookedAt !== c.auditionBookedAt ||
+              mergedConv.attendedAt !== c.attendedAt ||
+              mergedConv.enrolledAt !== c.enrolledAt ||
+              mergedConv.paidAt !== c.paidAt ||
+              mergedConv.bookedBy !== c.bookedBy ||
+              mergedConv.attendedBy !== c.attendedBy ||
+              mergedConv.enrolledBy !== c.enrolledBy ||
               mergedConv.followUpDate !== c.followUpDate ||
               mergedConv.followUpNote !== c.followUpNote ||
+              Boolean(mergedConv.followUpCompleted) !== Boolean(c.followUpCompleted) ||
+              (mergedConv.followUpTags?.length || 0) !== (c.followUpTags?.length || 0) ||
+              !areStringArraysEqual(mergedConv.labels, c.labels) ||
+              (mergedConv.activityLog?.length || 0) !== (c.activityLog?.length || 0) ||
               mergedConv.branch !== c.branch ||
               mergedConv.notes !== c.notes ||
               mergedConv.cashIn !== c.cashIn ||
               (mergedConv.cashRecordedBy || "") !== (c.cashRecordedBy || "") ||
               getCashEntriesSignature(mergedConv.cashEntries) !== getCashEntriesSignature(c.cashEntries) ||
+              Boolean(mergedConv.claudeEnabled) !== Boolean(c.claudeEnabled) ||
+              Boolean(mergedConv.claudePaused) !== Boolean(c.claudePaused) ||
+              (mergedConv.claudePausedReason || "") !== (c.claudePausedReason || "") ||
+              (mergedConv.claudeDraftText || "") !== (c.claudeDraftText || "") ||
+              (mergedConv.claudeLastError || "") !== (c.claudeLastError || "") ||
               mergedConv.lastReadAt !== c.lastReadAt ||
               mergedConv.unreadCount !== c.unreadCount ||
               Boolean(mergedConv.markedUnread) !== Boolean(c.markedUnread) ||
               mergedConv.profilePic !== c.profilePic ||
-              mergedConv.groupParticipants !== c.groupParticipants ||
-              mergedConv.groupMeta?.avatarUrl !== c.groupMeta?.avatarUrl
-            ) {
-              metaChanged = true;
+              participantsChanged ||
+              mergedConv.groupMeta?.avatarUrl !== c.groupMeta?.avatarUrl ||
+              mergedConv.groupMeta?.participantsSyncedAt !== c.groupMeta?.participantsSyncedAt;
+
+            if (messagesUnchanged && !metaChanged) {
+              return prev;
             }
-            return mergedConv;
+            const next = prev.slice();
+            next[targetIdx] = mergedConv;
+            if (metaChanged && !isMetaReviewer) {
+              persistConversationsCache(next);
+            }
+            return next;
           });
-          if (metaChanged && !isMetaReviewer) {
-            persistConversationsCache(next);
-          }
-          return next;
-        });
 
         const pendingLocalReadSync =
           Boolean(activeUnreadGuard) ||
@@ -2310,10 +2902,127 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           }).catch(() => {});
         }
       }
-    } catch (err) {
-      console.warn("CRMContext: failed to fetch active chat", err);
-    }
-  }, [normalizeMessages, isMetaReviewer, authFetch, isReadOnly, resolveActiveUnreadGuard]);
+      } catch (err) {
+        console.warn("CRMContext: failed to fetch active chat", err);
+      } finally {
+        activeChatFetchInflightRef.current.delete(inflightKey);
+        setLoadedChatIds((prev) => (prev[chatId] ? prev : { ...prev, [chatId]: true }));
+      }
+    })();
+
+    activeChatFetchInflightRef.current.set(inflightKey, run);
+    return run;
+  }, [
+    normalizeMessages,
+    isMetaReviewer,
+    authFetch,
+    isReadOnly,
+    resolveActiveUnreadGuard,
+    updateChatPaginationState,
+  ]);
+
+  const fetchFullChatMessages = useCallback(
+    (chatId: string) => fetchActiveChat(chatId, { full: true }),
+    [fetchActiveChat]
+  );
+
+  const loadOlderChatMessages = useCallback(
+    async (chatId: string): Promise<number> => {
+      if (!chatId || loadingOlderChatRef.current.has(chatId)) return 0;
+      const page = chatPaginationRef.current[chatId];
+      if (!page || !page.hasMore) return 0;
+
+      loadingOlderChatRef.current.add(chatId);
+      setLoadingOlderChatId(chatId);
+      try {
+        const params = new URLSearchParams({ limit: String(SERVER_MESSAGE_PAGE_LIMIT) });
+        if (page.oldestTimestamp) params.set("before", String(page.oldestTimestamp));
+        if (page.oldestMessageId) params.set("beforeId", page.oldestMessageId);
+        const qs = params.toString();
+
+        let res = await authFetch(`${API}/messages/${chatId}?${qs}`, {
+          cache: "no-store",
+        }).catch(() => null);
+        if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
+          res = await authFetch(`${DIRECT_API}/messages/${chatId}?${qs}`, {
+            cache: "no-store",
+          }).catch(() => null);
+        }
+        if (!res || !res.ok) return 0;
+        const json = await res.json().catch(() => null);
+        if (!json?.success || !json.data) return 0;
+
+        const olderNormalized = normalizeMessages(json.data.messages);
+        const existing = messagesCacheRef.current.get(chatId) || [];
+        const combined = prependOlderMessagesPage(existing, olderNormalized);
+        const addedCount = combined.length - existing.length;
+
+        messagesCacheRef.current.set(chatId, combined);
+
+        const rawPagination = json.pagination;
+        const nextOldest = combined[0] || null;
+        updateChatPaginationState(chatId, {
+          totalMessages:
+            typeof rawPagination?.totalMessages === "number"
+              ? Math.max(rawPagination.totalMessages, combined.length)
+              : combined.length,
+          hasMore: Boolean(rawPagination?.hasMore) && addedCount > 0,
+          oldestTimestamp: nextOldest?.timestamp ?? null,
+          oldestMessageId: nextOldest?.id ?? null,
+        });
+
+        if (addedCount > 0) {
+          setConversations((prev) => {
+            const idx = prev.findIndex((c) => c.id === chatId);
+            if (idx === -1) return prev;
+            const next = prev.slice();
+            next[idx] = { ...prev[idx], messages: combined };
+            return next;
+          });
+        }
+        return addedCount;
+      } catch (err) {
+        console.warn("CRMContext: failed to load older chat messages", err);
+        return 0;
+      } finally {
+        loadingOlderChatRef.current.delete(chatId);
+        setLoadingOlderChatId((curr) => (curr === chatId ? null : curr));
+      }
+    },
+    [authFetch, normalizeMessages, setConversations, updateChatPaginationState]
+  );
+
+  const fetchActiveChatRef = useRef(fetchActiveChat);
+  useEffect(() => {
+    fetchActiveChatRef.current = fetchActiveChat;
+  }, [fetchActiveChat]);
+
+  // Warm a conversation's message thread on hover/focus so clicking opens instantaneously
+  const prefetchChatMessages = useCallback(
+    (chatId: string) => {
+      if (!chatId || chatId === activeChatIdRef.current) return;
+      if (
+        activeChatFetchInflightRef.current.has(`${chatId}:page`) ||
+        activeChatFetchInflightRef.current.has(`${chatId}:full`)
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (isRecentChatFetch(activeChatLastFetchedAtRef.current.get(chatId), now, 8_000)) {
+        return;
+      }
+      const existingCached = messagesCacheRef.current.get(chatId);
+      if (existingCached && existingCached.length > 0) {
+        const conv = conversationsRef.current.find((c) => c.id === chatId);
+        const lastCachedTs = existingCached[existingCached.length - 1]?.timestamp || 0;
+        if (!conv || (conv.lastMessageAt || 0) <= lastCachedTs + 1000) {
+          return;
+        }
+      }
+      void fetchActiveChat(chatId);
+    },
+    [fetchActiveChat]
+  );
 
   const fetchGroupParticipants = useCallback(
     async (chatId: string, options?: { forceRefresh?: boolean }) => {
@@ -2756,6 +3465,11 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           setLoading(true);
         }
         lastServerRevRef.current = 0;
+        lastDeltaSeqRef.current = 0;
+        hasFullActivityLogRef.current = false;
+        chatPaginationRef.current = {};
+        setChatPaginationById({});
+        activeChatLastFetchedAtRef.current.clear();
         messagesCacheRef.current.clear();
         profilePicCacheRef.current.clear();
         avatarQueueRef.current.clear();
@@ -2774,9 +3488,14 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       } else {
         // Logged out: clear data and cache
         setConversations([]);
-        setLabels([]);
+        setAllLabels([]);
         setActiveChatId(null);
         lastServerRevRef.current = 0;
+        lastDeltaSeqRef.current = 0;
+        hasFullActivityLogRef.current = false;
+        chatPaginationRef.current = {};
+        setChatPaginationById({});
+        activeChatLastFetchedAtRef.current.clear();
         messagesCacheRef.current.clear();
         profilePicCacheRef.current.clear();
         avatarQueueRef.current.clear();
@@ -2789,6 +3508,8 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         readWriteChainRef.current.clear();
         pendingPatchesRef.current.clear();
         recentlyCreatedRef.current.clear();
+        messagesCacheRef.current.clear();
+        setLoadedChatIds({});
         deletedIdsRef.current.clear();
         initialLoadDone.current = false;
         setLoading(true);
@@ -2798,6 +3519,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           localStorage.removeItem(LEGACY_CACHE_KEY);
           localStorage.removeItem(LABELS_CACHE_KEY);
           clearConversationsIDB();
+          void clearThreadMessagesIDB();
         } catch {}
       }
     }
@@ -2808,10 +3530,12 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     const scopeKey = token ? `${user?.role || ""}|${user?.branch || ""}` : null;
     if (prevUserScopeKeyRef.current !== null && scopeKey !== null && prevUserScopeKeyRef.current !== scopeKey) {
       lastServerRevRef.current = 0;
+      lastDeltaSeqRef.current = 0;
       fetchConversations();
+      fetchLabels();
     }
     prevUserScopeKeyRef.current = scopeKey;
-  }, [token, user?.role, user?.branch, fetchConversations]);
+  }, [token, user?.role, user?.branch, fetchConversations, fetchLabels]);
 
   // ── Real-Time Server-Sent Events (SSE) Stream ──
   // Instant (< 30ms) reflection when messages arrive or someone replies in Meta Inbox
@@ -2827,10 +3551,21 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       if (isCancelled) return;
       try {
         let streamUrl = "";
-        const ticketRes = await authFetch(`${API}/auth/sse-ticket`, {
+        let activeStreamBase = API;
+        let ticketRes = await authFetch(`${API}/auth/sse-ticket`, {
           method: "POST",
           cache: "no-store",
         }).catch(() => null);
+        if (!ticketRes || (!ticketRes.ok && ticketRes.status !== 401 && ticketRes.status !== 403 && ticketRes.status !== 404)) {
+          const fallbackTicketRes = await authFetch(`${DIRECT_API}/auth/sse-ticket`, {
+            method: "POST",
+            cache: "no-store",
+          }).catch(() => null);
+          if (fallbackTicketRes) {
+            ticketRes = fallbackTicketRes;
+            activeStreamBase = DIRECT_API;
+          }
+        }
 
         if (isCancelled) return;
         if (ticketRes?.status === 401) {
@@ -2841,12 +3576,12 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           const ticketData = await ticketRes.json().catch(() => null);
           if (ticketData?.ticket) {
             hasTicketAuth = true;
-            streamUrl = `${API}/messages/stream?ticket=${encodeURIComponent(String(ticketData.ticket))}`;
+            streamUrl = `${activeStreamBase}/messages/stream?ticket=${encodeURIComponent(String(ticketData.ticket))}`;
           }
         } else if (ticketRes?.status === 404) {
           // Graceful compatibility fallback when pointed at an un-deployed backend without /auth/sse-ticket
           hasTicketAuth = false;
-          streamUrl = `${API}/messages/stream`;
+          streamUrl = `${activeStreamBase}/messages/stream`;
         }
 
         if (!streamUrl) {
@@ -2858,11 +3593,31 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
         eventSource = new EventSource(streamUrl);
 
+        const markSseConnected = () => {
+          const wasDisconnected = sseHadDisconnectRef.current;
+          sseConnectedRef.current = true;
+          sseHadDisconnectRef.current = false;
+          if (wasDisconnected && !isCancelled) {
+            void fetchConversations();
+            const currentActiveId = activeChatIdRef.current;
+            if (currentActiveId) {
+              void fetchActiveChatRef.current(currentActiveId);
+            }
+          }
+        };
+
+        eventSource.onopen = markSseConnected;
+
         eventSource.onmessage = (event) => {
           try {
             if (!event.data || typeof event.data !== "string" || !event.data.trim().startsWith("{")) return;
             const payload = JSON.parse(event.data);
             if (!payload || !payload.type) return;
+
+            if (payload.type === "connected") {
+              markSseConnected();
+              return;
+            }
 
             if (isMetaReviewer && payload.data) {
               const cId = payload.data.conversationId;
@@ -2876,6 +3631,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
               verifySession({ force: true, fallbackReason: "deactivated" }).then((stillValid) => {
                 if (!isCancelled && stillValid) {
                   lastServerRevRef.current = 0;
+                  lastDeltaSeqRef.current = 0;
                   fetchConversations();
                 }
               });
@@ -3000,7 +3756,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
                 if (idx >= 0) {
                   const existing = prev[idx];
-                  const isOpSse = resolveConvInboxMode(existing) === "operation";
+                  const isOpSse = isDedicatedWhatsAppInboxMode(resolveConvInboxMode(existing));
                   const opReadCutoff = isOpSse
                     ? Math.max(
                         existing.lastReadAt || 0,
@@ -3261,7 +4017,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
                       localStorage.setItem(`crm_cash_${conversationId}`, String(Number(norm.cashIn) || 0));
                     } catch {}
                   }
-                  const isOpUpdate = resolveConvInboxMode({ ...c, ...norm }) === "operation";
+                  const isOpUpdate = isDedicatedWhatsAppInboxMode(resolveConvInboxMode({ ...c, ...norm }));
                   if (isOpUpdate && norm.lastReadAt) {
                     const prevRef = lastReadAtRef.current.get(conversationId) || 0;
                     if (norm.lastReadAt > prevRef) {
@@ -3347,7 +4103,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
                   const nextList = prev.map((c) => {
                     if (c.id !== conversationId) return c;
                     const cachedMsgs = messagesCacheRef.current.get(conversationId) || c.messages || [];
-                    const isOp = resolveConvInboxMode(c) === "operation";
+                    const isOp = isDedicatedWhatsAppInboxMode(resolveConvInboxMode(c));
                     const cutoff = isOp ? lastReadAtRef.current.get(conversationId) : undefined;
                     const computed = cachedMsgs.length > 0 ? computeUnreadFromMessages(cachedMsgs, cutoff, false) : 0;
                     const nextReadAt = isOp ? cutoff : c.lastReadAt;
@@ -3386,7 +4142,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
                   let changed = false;
                   const nextList = prev.map((c) => {
                     if (c.id !== conversationId) return c;
-                    if (resolveConvInboxMode(c) !== "operation") return c;
+                    if (!isDedicatedWhatsAppInboxMode(resolveConvInboxMode(c))) return c;
                     const cachedMsgs = messagesCacheRef.current.get(conversationId) || c.messages || [];
                     const cutoff = Math.max(c.lastReadAt || 0, lastReadAtRef.current.get(conversationId) || 0) || undefined;
                     const computed =
@@ -3521,9 +4277,17 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
                   setActiveChatId(null);
                 }
               }
+            } else if (payload.type === "whatsapp_status_changed" && payload.data) {
+              setWhatsappStatuses((prev) => applyWhatsAppStatusEvent(prev, payload.data));
+              setWhatsappStatusLoaded(true);
             } else if (payload.type === "conversations_purged" && payload.data) {
               if (payload.data.channel === "WA") {
-                const purgedInbox: InboxScope = payload.data.inbox === "operation" ? "operation" : "admissions";
+                const purgedInbox: InboxScope =
+                  payload.data.inbox === "operation"
+                    ? "operation"
+                    : payload.data.inbox === "finance"
+                    ? "finance"
+                    : "admissions";
                 setConversations((prev) =>
                   prev.filter(
                     (c) => !(c.channel === "WA" && resolveConvInboxMode(c) === purgedInbox)
@@ -3822,6 +4586,8 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         };
 
         eventSource.onerror = () => {
+          sseConnectedRef.current = false;
+          sseHadDisconnectRef.current = true;
           if (eventSource) {
             eventSource.close();
             eventSource = null;
@@ -3834,6 +4600,8 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           });
         };
       } catch (err) {
+        sseConnectedRef.current = false;
+        sseHadDisconnectRef.current = true;
         console.warn("CRMContext: SSE setup error", err);
         if (!isCancelled) {
           reconnectTimer = setTimeout(connectSSE, 5000);
@@ -3845,6 +4613,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       isCancelled = true;
+      sseConnectedRef.current = false;
       if (eventSource) {
         eventSource.close();
       }
@@ -3965,11 +4734,19 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     };
   }, [token]);
 
-  // Report CRM screen navigation transitions immediately
+  // Report CRM screen navigation transitions immediately and upgrade lite boot on activity-log routes
   useEffect(() => {
     const nextPath = pathname || "/";
     const prevPath = currentScreenRef.current;
     currentScreenRef.current = nextPath;
+
+    if (token && !hasFullActivityLogRef.current && !shouldUseLiteColdBoot(nextPath)) {
+      if (liteHydrationTimerRef.current) {
+        clearTimeout(liteHydrationTimerRef.current);
+        liteHydrationTimerRef.current = null;
+      }
+      void runFetchConversations({ forceFull: true });
+    }
 
     if (!token || !sendPresenceRef.current) return;
     if (lastReportedScreenRef.current === nextPath && prevPath === nextPath) return;
@@ -3977,18 +4754,34 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     lastReportedScreenRef.current = nextPath;
     resetPresenceIdleRef.current?.();
     sendPresenceRef.current("navigate");
-  }, [pathname, token]);
+  }, [pathname, token, runFetchConversations]);
 
-  // ── Non-overlapping background polling (3s delay after completion) ──
+  useEffect(() => {
+    return () => {
+      if (liteHydrationTimerRef.current) {
+        clearTimeout(liteHydrationTimerRef.current);
+        liteHydrationTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // ── Adaptive non-overlapping background reconciliation (45s when SSE is healthy, 3s fallback) ──
   useEffect(() => {
     let timer: NodeJS.Timeout;
     let active = true;
 
     async function loop() {
       if (!active) return;
-      // Skip polling if document is hidden to conserve bandwidth and CPU
-      if (typeof document !== "undefined" && document.hidden) {
-        timer = setTimeout(loop, 3000);
+      const isHidden = typeof document !== "undefined" && document.hidden;
+      if (isHidden) {
+        timer = setTimeout(
+          loop,
+          resolvePollIntervalMs({
+            mode: "list",
+            sseConnected: sseConnectedRef.current,
+            isHidden: true,
+          })
+        );
         return;
       }
       try {
@@ -3997,17 +4790,28 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         // Ignored, handled in fetchConversations
       } finally {
         if (active) {
-          timer = setTimeout(loop, 3000);
+          timer = setTimeout(
+            loop,
+            resolvePollIntervalMs({
+              mode: "list",
+              sseConnected: sseConnectedRef.current,
+              isHidden: typeof document !== "undefined" && document.hidden,
+            })
+          );
         }
       }
     }
 
     loop();
 
-    // Trigger immediate fetch when returning to the tab
+    // Trigger immediate reconciliation when returning to the tab
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
-        fetchConversations();
+        void fetchConversations();
+        const currentId = activeChatIdRef.current;
+        if (currentId) {
+          void fetchActiveChatRef.current(currentId);
+        }
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
@@ -4019,53 +4823,107 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     };
   }, [fetchConversations]);
 
-  // ── Active chat polling: fetch full messages for open conversation ──
+  // ── Active chat sync: hydrate from IndexedDB in ~3ms, fetch immediately on open (unless freshly prefetched), then low-frequency safety net while SSE is live ──
   useEffect(() => {
     if (!activeChatId) return;
 
     let timer: NodeJS.Timeout;
     let active = true;
+    let isInitialRun = true;
+
+    // Instant stale-while-revalidate hydration from IndexedDB when memory cache is cold
+    if (!isMetaReviewer && (messagesCacheRef.current.get(activeChatId)?.length || 0) === 0) {
+      const targetId = activeChatId;
+      void loadThreadMessagesFromIDB<Message>(targetId).then((cached) => {
+        if (!active || !cached || cached.messages.length === 0) return;
+        if ((messagesCacheRef.current.get(targetId)?.length || 0) > 0) return;
+        messagesCacheRef.current.set(targetId, cached.messages);
+        if (cached.pagination && !chatPaginationRef.current[targetId]) {
+          updateChatPaginationState(targetId, cached.pagination);
+        }
+        setConversations((prev) => {
+          const idx = prev.findIndex((c) => c.id === targetId);
+          if (idx === -1 || prev[idx].messages.length > 0) return prev;
+          const next = prev.slice();
+          next[idx] = { ...prev[idx], messages: cached.messages };
+          return next;
+        });
+      });
+    }
 
     async function pollChat() {
       if (!active) return;
       const currentId = activeChatIdRef.current;
-      if (currentId && (!document.hidden)) {
-        await fetchActiveChat(currentId);
+      const isHidden = typeof document !== "undefined" && document.hidden;
+      if (currentId && !isHidden) {
+        const skipBecauseJustPrefetched =
+          isInitialRun &&
+          isRecentChatFetch(activeChatLastFetchedAtRef.current.get(currentId), Date.now()) &&
+          (messagesCacheRef.current.get(currentId)?.length || 0) > 0;
+        if (!skipBecauseJustPrefetched) {
+          await fetchActiveChat(currentId);
+        }
       }
+      isInitialRun = false;
       if (active) {
-        timer = setTimeout(pollChat, 3000);
+        timer = setTimeout(
+          pollChat,
+          resolvePollIntervalMs({
+            mode: "activeChat",
+            sseConnected: sseConnectedRef.current,
+            isHidden: typeof document !== "undefined" && document.hidden,
+          })
+        );
       }
     }
 
-    pollChat();
+    void pollChat();
 
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [activeChatId, fetchActiveChat]);
+  }, [activeChatId, fetchActiveChat, isMetaReviewer, updateChatPaginationState]);
 
   // Scoped view for Meta Reviewer test account (test@meta.com) & branch-scoped Enrollment Director
+  const isEnrollmentDirectorUser = Boolean(
+    user && normalizeRole(user.role) === "enrollment_director"
+  );
   const visibleConversations = useMemo(() => {
     let list = conversations;
     if (isMetaReviewer) {
       list = list.filter(isReviewerAllowedConversation);
     }
-    if (user && normalizeRole(user.role) === "enrollment_director") {
+    if (isEnrollmentDirectorUser && user) {
       list = list.filter((c) => canUserViewConversationInStore(c, user));
     }
     return list;
-  }, [conversations, isMetaReviewer, user]);
+  }, [conversations, isMetaReviewer, isEnrollmentDirectorUser, user]);
 
-  // Partitioned inbox views (admissions vs operation) and clean badges per inbox
+  // Partitioned inbox views — stable array references per inbox so activity in Operation/Finance
+  // never invalidates Admission Inbox memos (and vice versa).
   const admissionsConversations = useMemo(
-    () => filterConversationsByInbox(visibleConversations, "admissions"),
-    [visibleConversations]
+    () =>
+      !isMetaReviewer && !isEnrollmentDirectorUser
+        ? convPartitions.admissions
+        : filterConversationsByInbox(visibleConversations, "admissions"),
+    [isMetaReviewer, isEnrollmentDirectorUser, convPartitions.admissions, visibleConversations]
   );
 
   const operationConversations = useMemo(
-    () => filterConversationsByInbox(visibleConversations, "operation"),
-    [visibleConversations]
+    () =>
+      !isMetaReviewer && !isEnrollmentDirectorUser
+        ? convPartitions.operation
+        : filterConversationsByInbox(visibleConversations, "operation"),
+    [isMetaReviewer, isEnrollmentDirectorUser, convPartitions.operation, visibleConversations]
+  );
+
+  const financeConversations = useMemo(
+    () =>
+      !isMetaReviewer && !isEnrollmentDirectorUser
+        ? convPartitions.finance
+        : filterConversationsByInbox(visibleConversations, "finance"),
+    [isMetaReviewer, isEnrollmentDirectorUser, convPartitions.finance, visibleConversations]
   );
 
   // Compute live badges across all pages
@@ -4074,6 +4932,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
     const inbox = computeInboxUnreadBadge(admissionsConversations);
     const operationInbox = computeInboxUnreadBadge(operationConversations);
+    const financeInbox = computeInboxUnreadBadge(financeConversations);
     let leads = 0;
     let auditions = 0;
     let followUps = 0;
@@ -4107,8 +4966,8 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    return { inbox, operationInbox, leads, auditions, followUps };
-  }, [admissionsConversations, operationConversations, user]);
+    return { inbox, operationInbox, financeInbox, leads, auditions, followUps };
+  }, [admissionsConversations, operationConversations, financeConversations, user]);
 
   // Instant optimistic update across all pages + background PATCH
   const patchConversation = useCallback(
@@ -5152,7 +6011,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       if (!id || isReadOnly) return;
       const existing = conversationsRef.current.find((c) => c.id === id);
-      if (resolveConvInboxMode(existing || id) !== "operation") {
+      if (!isDedicatedWhatsAppInboxMode(resolveConvInboxMode(existing || id))) {
         return;
       }
       const readAt = Math.max(Date.now(), existing?.lastMessageAt || 0);
@@ -5217,8 +6076,8 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: "View-only account: modifications are disabled." };
       }
       const existing = conversationsRef.current.find((c) => c.id === id);
-      if (resolveConvInboxMode(existing || id) !== "operation") {
-        return { ok: false, error: "Mark as unseen is only supported in Operation Inbox." };
+      if (!isDedicatedWhatsAppInboxMode(resolveConvInboxMode(existing || id))) {
+        return { ok: false, error: "Mark as unseen is only supported in Operation and Finance inboxes." };
       }
       if (existing?.isArchived || existing?.isDone) {
         return { ok: false, error: "Archived or Done conversations cannot be marked as unseen." };
@@ -5385,14 +6244,21 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       setSearchQuery("");
       const existing = conversationsRef.current.find((c) => c.id === id);
       const inboxMode = existing ? resolveConvInboxMode(existing) : resolveConvInboxMode(id);
-      if (inboxMode === "operation") {
+      if (isDedicatedWhatsAppInboxMode(inboxMode)) {
         markConversationAsRead(id);
       }
-      const targetPath = inboxMode === "operation" ? "/operation-inbox" : "/";
+      const targetPath =
+        inboxMode === "operation"
+          ? "/operation-inbox"
+          : inboxMode === "finance"
+          ? "/finance-inbox"
+          : "/";
       if (canAccessRoute(user?.role, targetPath)) {
         router.push(targetPath);
       } else if (isOperationRole(user?.role)) {
         router.push("/operation-inbox");
+      } else if (isFinanceRole(user?.role)) {
+        router.push("/finance-inbox");
       } else {
         router.push("/");
       }
@@ -5405,7 +6271,9 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     if (
       !token ||
       typeof window === "undefined" ||
-      (!canAccessRoute(user?.role, "/") && !canAccessRoute(user?.role, "/operation-inbox"))
+      (!canAccessRoute(user?.role, "/") &&
+        !canAccessRoute(user?.role, "/operation-inbox") &&
+        !canAccessRoute(user?.role, "/finance-inbox"))
     ) {
       return;
     }
@@ -5453,25 +6321,38 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       }
 
       const targetInbox: InboxScope =
-        input.inbox || (isOperationRole(user?.role) ? "operation" : "admissions");
+        input.inbox ||
+        (isOperationRole(user?.role)
+          ? "operation"
+          : isFinanceRole(user?.role)
+          ? "finance"
+          : "admissions");
+      const isDedicatedWa = isDedicatedWhatsAppInboxMode(targetInbox);
+      const inboxLabel =
+        targetInbox === "operation" ? "Operation" : targetInbox === "finance" ? "Finance" : "Admissions";
       const { digits: rawDigits, e164: e164Phone } = normalized;
-      const senderId = targetInbox === "operation" ? `op_${rawDigits}` : rawDigits;
+      const senderId =
+        targetInbox === "operation"
+          ? `op_${rawDigits}`
+          : targetInbox === "finance"
+          ? `fin_${rawDigits}`
+          : rawDigits;
       deletedIdsRef.current.delete(senderId);
 
       const cleanName = (input.name || "").trim();
       const cleanReferralType =
         (input.referralType || "").trim() ||
-        (targetInbox === "operation" ? "Direct Chat" : "Student Referral");
+        (isDedicatedWa ? "Direct Chat" : "Student Referral");
       const cleanReferredBy = (input.referredBy || "").trim();
       const cleanBranch = (input.branch || "").trim();
       const cleanInstrument = (input.instrument || "").trim();
       const rawNotes = (input.notes || "").trim();
 
       const noteParts: string[] = [];
-      if (cleanReferredBy && targetInbox !== "operation") {
+      if (cleanReferredBy && !isDedicatedWa) {
         noteParts.push(`Referred by: ${cleanReferredBy} (${cleanReferralType})`);
       }
-      if (cleanInstrument && targetInbox !== "operation") {
+      if (cleanInstrument && !isDedicatedWa) {
         noteParts.push(`Instrument: ${cleanInstrument}`);
       }
       if (rawNotes) {
@@ -5549,12 +6430,11 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           type: "note_updated",
           actor: actorName,
           actorRole,
-          summary:
-            targetInbox === "operation"
-              ? "Started Operation WhatsApp conversation"
-              : `Added manual lead (${cleanReferralType})`,
+          summary: isDedicatedWa
+            ? `Started ${inboxLabel} WhatsApp conversation`
+            : `Added manual lead (${cleanReferralType})`,
           detail:
-            targetInbox !== "operation" && cleanReferredBy
+            !isDedicatedWa && cleanReferredBy
               ? `Referred by ${cleanReferredBy}`
               : e164Phone,
           fromValue: "",
@@ -5577,10 +6457,9 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
-      const sourceObj =
-        targetInbox === "operation"
-          ? "direct"
-          : {
+      const sourceObj = isDedicatedWa
+        ? "direct"
+        : {
               campaign: cleanReferralType,
               adset: cleanReferredBy ? `Referred by: ${cleanReferredBy}` : "Manual Lead",
               ad: "WhatsApp Manual Lead",
@@ -5605,7 +6484,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         source: sourceObj,
         notes: combinedNotes,
         branch: cleanBranch,
-        formAnswers: cleanInstrument && targetInbox !== "operation" ? { instrument: cleanInstrument } : {},
+        formAnswers: cleanInstrument && !isDedicatedWa ? { instrument: cleanInstrument } : {},
         activityLog: initialActivities,
         messages: [],
         createdAt: nowIso,
@@ -5739,8 +6618,12 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: "Invalid group participant" };
       }
 
-      // 1. Instant 0ms match if a 1-on-1 Operation inbox chat already exists in browser memory
-      const existing = findExistingDmForParticipant(conversationsRef.current, participant, "operation");
+      const groupConv = conversationsRef.current.find((c) => c.id === groupId);
+      const targetInbox: InboxScope =
+        resolveConvInboxMode(groupConv || groupId) === "finance" ? "finance" : "operation";
+
+      // 1. Instant 0ms match if a 1-on-1 chat already exists in the same inbox in browser memory
+      const existing = findExistingDmForParticipant(conversationsRef.current, participant, targetInbox);
       if (existing) {
         return { ok: true, conversationId: existing.id, existed: true };
       }
@@ -5753,12 +6636,12 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       const label = getParticipantLabel(participant);
       const cleanDisplayName = !/^\+?\d{7,}$/.test(label) ? label : undefined;
 
-      // 2. If phone is known, reuse instant 0ms manual lead creation inside Operation Inbox
+      // 2. If phone is known, reuse instant 0ms manual lead creation inside the matching inbox
       if (phoneDigits) {
         const res = await createManualLead({
           phone: phoneDigits,
           name: cleanDisplayName,
-          inbox: "operation",
+          inbox: targetInbox,
           referralType: groupName ? `Group: ${groupName}` : "Group Member",
           agent: "Unassigned",
         });
@@ -5837,7 +6720,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       senderIds?: string[];
       saved?: boolean;
       clearAll?: boolean;
-      inbox?: "admissions" | "operation";
+      inbox?: InboxScope;
     }): Promise<{ ok: boolean; modifiedCount?: number; error?: string }> => {
       if (isReadOnly) {
         return { ok: false, error: "View-only account: modifications are disabled." };
@@ -5964,7 +6847,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     async (params: {
       senderIds?: string[];
       savedOnly?: boolean;
-      inbox?: "admissions" | "operation";
+      inbox?: InboxScope;
     }): Promise<{ ok: boolean; conversations: ExportConversationInput[]; error?: string }> => {
       try {
         const cleanIds = Array.isArray(params.senderIds)
@@ -6036,6 +6919,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           return next;
         });
         messagesCacheRef.current.delete(senderId);
+        defaultMessageDraftStore.clearChatAcrossScopes(senderId);
         if (activeChatIdRef.current === senderId) {
           setActiveChatId(null);
         }
@@ -6052,7 +6936,8 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   const clearWhatsAppConversations = useCallback(
     async (inbox: InboxScope = "admissions") => {
       try {
-        const targetInbox: InboxScope = inbox === "operation" ? "operation" : "admissions";
+        const targetInbox: InboxScope =
+          inbox === "operation" ? "operation" : inbox === "finance" ? "finance" : "admissions";
         if (targetInbox === "admissions") {
           persistManualLeads({});
         }
@@ -6495,7 +7380,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
             }
           }
           const confirmedTs = newestConfirmed ? (newestConfirmed.timestamp || Date.now()) : 0;
-          const isOpConv = resolveConvInboxMode(c) === "operation";
+          const isOpConv = isDedicatedWhatsAppInboxMode(resolveConvInboxMode(c));
           const nextMarkedUnread = newestConfirmed ? false : isOpConv && Boolean(c.markedUnread);
           return {
             ...c,
@@ -6561,68 +7446,150 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
   const forceRefresh = useCallback(async () => {
     lastServerRevRef.current = 0;
+    lastDeltaSeqRef.current = 0;
     fetchAgents();
     fetchLabels();
+    void fetchWhatsAppStatuses();
     await fetchConversations();
-  }, [fetchAgents, fetchLabels, fetchConversations]);
+  }, [fetchAgents, fetchLabels, fetchWhatsAppStatuses, fetchConversations]);
+
+  const crmContextValue = useMemo<CRMContextType>(
+    () => ({
+      conversations: visibleConversations,
+      admissionsConversations,
+      operationConversations,
+      financeConversations,
+      loading,
+      badgeCounts,
+      assignableAgents,
+      operationAssignableAgents,
+      financeAssignableAgents,
+      teamMembers,
+      labels,
+      financeLabels,
+      allLabels,
+      labelsLoading,
+      createLabel,
+      updateLabel,
+      deleteLabel,
+      refreshLabels: fetchLabels,
+      activeChatId,
+      setActiveChatId,
+      openChat,
+      patchConversation,
+      addConversationCash,
+      voidConversationCash,
+      bulkUpdateSavedForAgent,
+      fetchConversationsForBatchExport,
+      updateConversationClaude,
+      createManualLead,
+      markConversationAsRead,
+      markConversationAsUnread,
+      refresh: forceRefresh,
+      setPollPaused,
+      searchQuery,
+      setSearchQuery,
+      deleteConversation,
+      clearWhatsAppConversations,
+      editMessage,
+      unsendMessage,
+      reactToMessage,
+      addOptimisticMessages,
+      finalizeOptimisticMessages,
+      fetchChatMessages: fetchActiveChat,
+      fetchFullChatMessages,
+      loadOlderChatMessages,
+      chatPaginationById,
+      loadingOlderChatId,
+      loadedChatIds,
+      prefetchChatMessages,
+      fetchGroupParticipants,
+      fetchGroupMemberProfile,
+      fetchGroupMemberAvatars,
+      fetchConversationAvatar,
+      queueConversationAvatars,
+      openGroupMemberChat,
+      pushSupported,
+      pushEnabled,
+      pushPermission,
+      pushBusy,
+      enableDevicePush,
+      disableDevicePush,
+      toggleDevicePush,
+      testDevicePush,
+      whatsappStatuses,
+      whatsappStatusLoaded,
+      refreshWhatsAppStatuses: fetchWhatsAppStatuses,
+    }),
+    [
+      visibleConversations,
+      admissionsConversations,
+      operationConversations,
+      financeConversations,
+      loading,
+      badgeCounts,
+      assignableAgents,
+      operationAssignableAgents,
+      financeAssignableAgents,
+      teamMembers,
+      labels,
+      financeLabels,
+      allLabels,
+      labelsLoading,
+      createLabel,
+      updateLabel,
+      deleteLabel,
+      fetchLabels,
+      activeChatId,
+      openChat,
+      patchConversation,
+      addConversationCash,
+      voidConversationCash,
+      bulkUpdateSavedForAgent,
+      fetchConversationsForBatchExport,
+      updateConversationClaude,
+      createManualLead,
+      markConversationAsRead,
+      markConversationAsUnread,
+      forceRefresh,
+      setPollPaused,
+      searchQuery,
+      deleteConversation,
+      clearWhatsAppConversations,
+      editMessage,
+      unsendMessage,
+      reactToMessage,
+      addOptimisticMessages,
+      finalizeOptimisticMessages,
+      fetchActiveChat,
+      fetchFullChatMessages,
+      loadOlderChatMessages,
+      chatPaginationById,
+      loadingOlderChatId,
+      loadedChatIds,
+      prefetchChatMessages,
+      fetchGroupParticipants,
+      fetchGroupMemberProfile,
+      fetchGroupMemberAvatars,
+      fetchConversationAvatar,
+      queueConversationAvatars,
+      openGroupMemberChat,
+      pushSupported,
+      pushEnabled,
+      pushPermission,
+      pushBusy,
+      enableDevicePush,
+      disableDevicePush,
+      toggleDevicePush,
+      testDevicePush,
+      whatsappStatuses,
+      whatsappStatusLoaded,
+      fetchWhatsAppStatuses,
+    ]
+  );
 
   return (
-    <CRMContext.Provider
-      value={{
-        conversations: visibleConversations,
-        admissionsConversations,
-        operationConversations,
-        loading,
-        badgeCounts,
-        assignableAgents,
-        operationAssignableAgents,
-        teamMembers,
-        labels,
-        labelsLoading,
-        createLabel,
-        updateLabel,
-        deleteLabel,
-        refreshLabels: fetchLabels,
-        activeChatId,
-        setActiveChatId,
-        openChat,
-        patchConversation,
-        addConversationCash,
-        voidConversationCash,
-        bulkUpdateSavedForAgent,
-        fetchConversationsForBatchExport,
-        updateConversationClaude,
-        createManualLead,
-        markConversationAsRead,
-        markConversationAsUnread,
-        refresh: forceRefresh,
-        setPollPaused,
-        searchQuery,
-        setSearchQuery,
-        deleteConversation,
-        clearWhatsAppConversations,
-        editMessage,
-        unsendMessage,
-        reactToMessage,
-        addOptimisticMessages,
-        finalizeOptimisticMessages,
-        fetchChatMessages: fetchActiveChat,
-        fetchGroupParticipants,
-        fetchGroupMemberProfile,
-        fetchGroupMemberAvatars,
-        fetchConversationAvatar,
-        queueConversationAvatars,
-        openGroupMemberChat,
-        pushSupported,
-        pushEnabled,
-        pushPermission,
-        pushBusy,
-        enableDevicePush,
-        disableDevicePush,
-        toggleDevicePush,
-        testDevicePush,
-      }}
-    >
+    <CRMContext.Provider value={crmContextValue}>
       {children}
     </CRMContext.Provider>
   );

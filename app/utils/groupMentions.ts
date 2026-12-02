@@ -249,7 +249,7 @@ export function findExistingDmForParticipant<
 >(
   conversations: T[] = [],
   participant: Partial<GroupParticipant> | null | undefined,
-  inbox: 'operation' | 'admissions' = 'operation'
+  inbox: 'operation' | 'finance' | 'admissions' = 'operation'
 ): T | null {
   if (!participant || !conversations.length) return null;
   const phoneDigits = getParticipantPhoneDigits(participant);
@@ -257,7 +257,7 @@ export function findExistingDmForParticipant<
     participant.lid || (participant.jid && participant.jid.endsWith('@lid') ? extractJidUser(participant.jid) : '')
   );
   const rawUser = normalizeDigits(participant.userId || extractJidUser(participant.jid));
-  const prefix = inbox === 'operation' ? 'op_' : '';
+  const prefix = inbox === 'operation' ? 'op_' : inbox === 'finance' ? 'fin_' : '';
 
   const candidateIds = new Set<string>();
   if (phoneDigits) candidateIds.add(`${prefix}${phoneDigits}`);
@@ -269,6 +269,7 @@ export function findExistingDmForParticipant<
     if (!c || c.isGroup || c.channel !== 'WA') continue;
     if (c.inbox && c.inbox !== inbox) continue;
     if (inbox === 'operation' && !c.id.startsWith('op_') && !c.inbox) continue;
+    if (inbox === 'finance' && !c.id.startsWith('fin_') && !c.inbox) continue;
 
     if (candidateIds.has(c.id)) return c;
     if (phoneDigits) {

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildLeadNamePatchUpdates,
   getEditableLeadDisplayName,
+  getInboxCardDisplayName,
   hasAgentEditedLeadName,
   isPlaceholderLeadName,
   resolveConversationLeadNames,
@@ -222,5 +223,27 @@ describe("buildLeadNamePatchUpdates", () => {
       leadName: "Karim Tarek",
       leadNameEdited: true,
     });
+  });
+});
+
+describe("getInboxCardDisplayName", () => {
+  it("strips redundant Tchaikovsky prefixes and spelling variants on group cards without altering non-groups", () => {
+    assert.equal(getInboxCardDisplayName("Tchaikovsky | Rayana Alajmi", true), "Rayana Alajmi");
+    assert.equal(getInboxCardDisplayName("Tchikovsky | Omar", true), "Omar");
+    assert.equal(getInboxCardDisplayName("Tchaikovsky School - Tim | Piano", true), "Tim | Piano");
+    assert.equal(getInboxCardDisplayName("Tchaikovsky Academy: Lina", true), "Lina");
+    assert.equal(getInboxCardDisplayName("تشايكوفسكي | ريانة العجمي", true), "ريانة العجمي");
+    assert.equal(getInboxCardDisplayName("مدرسة تشايكوفسكي - سارة", true), "سارة");
+
+    // Non-group contacts are never stripped
+    assert.equal(getInboxCardDisplayName("Tchaikovsky | Support", false), "Tchaikovsky | Support");
+    assert.equal(getInboxCardDisplayName("Vitalii | Instructor", false), "Vitalii | Instructor");
+  });
+
+  it("falls back safely when a group name has nothing after the prefix or no matching prefix", () => {
+    assert.equal(getInboxCardDisplayName("Tchaikovsky |   ", true), "Tchaikovsky |");
+    assert.equal(getInboxCardDisplayName("Tchaikovsky", true), "Tchaikovsky");
+    assert.equal(getInboxCardDisplayName("Piano Teachers Riyadh", true), "Piano Teachers Riyadh");
+    assert.equal(getInboxCardDisplayName("", true), "");
   });
 });

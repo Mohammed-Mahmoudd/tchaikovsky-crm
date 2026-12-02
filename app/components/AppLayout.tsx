@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "./Sidebar";
+import { SidebarLayoutProvider } from "./SidebarLayoutContext";
 import { useAuth, canAccessRoute, getDefaultRouteForRole } from "./AuthProvider";
 import { CRMProvider } from "../context/CRMContext";
 import { AvatarPromptAlert } from "./AvatarPromptAlert";
@@ -83,7 +84,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   // Authenticated CRM layout
   return (
     <CRMProvider>
-      <div className="flex flex-col h-[100dvh] flex-1 overflow-hidden">
+      <SidebarLayoutProvider>
+        <div className="flex flex-col h-[100dvh] flex-1 overflow-hidden">
         {/* Profile picture requirement prompt (top alert bar & login modal) */}
         <AvatarPromptAlert />
 
@@ -168,6 +170,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </main>
         </div>
       </div>
+      </SidebarLayoutProvider>
     </CRMProvider>
   );
 }

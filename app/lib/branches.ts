@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../components/AuthProvider";
+import { fetchWithApiFallback } from "../utils/apiBase";
 
 export interface BranchItem {
   id: string;
@@ -23,7 +24,6 @@ export interface LegacyBranchGroup {
 }
 
 const CACHE_KEY = "crm_branches_cache";
-const API_URL = "/crm-api/branches";
 
 // Fallback defaults used before the API responds (mirrors the old hardcoded list)
 export const DEFAULT_BRANCH_GROUPS: BranchGroup[] = [
@@ -96,8 +96,8 @@ export function useBranches() {
     if (!token) return;
     setIsFetching(true);
     try {
-      const res = await authFetch(API_URL, { cache: "no-store" });
-      if (!res.ok) return;
+      const res = await fetchWithApiFallback(authFetch, "/branches", { cache: "no-store" });
+      if (!res || !res.ok) return;
       const data = await res.json().catch(() => null);
       if (data?.success && Array.isArray(data.data)) {
         setBranchGroups(data.data);

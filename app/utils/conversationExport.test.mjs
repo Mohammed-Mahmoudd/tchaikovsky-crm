@@ -284,5 +284,37 @@ describe("conversationExport", () => {
     assert.match(transcript, /Deposit/);
     assert.match(transcript, /1,500 SAR · Added by Nourhan/);
   });
+
+  it("formats Finance inbox transcripts with Cash In while omitting Admissions pipeline/source metadata", () => {
+    const transcript = formatConversationTranscript(
+      {
+        id: "fin_966501112233",
+        inbox: "finance",
+        channel: "WA",
+        name: "Parent Billing",
+        pipeline: "Qualified",
+        source: { campaign: "FB Ads" },
+        cashIn: 1800,
+        cashEntries: [
+          {
+            id: "cf1",
+            amount: 1800,
+            recordedBy: "Mina",
+            recordedAt: Date.UTC(2026, 10, 22, 10, 0, 0),
+            note: "Term 2",
+            isVoided: false,
+          },
+        ],
+        messages: [],
+      },
+      { exportedAt: new Date("2026-11-24T12:00:00.000Z") }
+    );
+
+    assert.match(transcript, /Inbox: Finance/);
+    assert.match(transcript, /Cash In: 1800 SAR/);
+    assert.match(transcript, /1,800 SAR · Added by Mina/);
+    assert.doesNotMatch(transcript, /Pipeline:/);
+    assert.doesNotMatch(transcript, /Source:/);
+  });
 });
 
