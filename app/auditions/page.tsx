@@ -976,7 +976,7 @@ function AuditionsPageInner() {
   const canFilterByAgent = canFilterAuditionsByAgentRole(user?.role);
   const canEditAuditionBranch = canEditAuditionBranchRole(user?.role);
   const assignedDirectorBranch = isEnrollmentDirector ? (user?.branch || '').trim() : '';
-  const hasInboxAccess = canAccessInbox(user?.role, 'admissions');
+  const hasInboxAccess = canAccessInbox(user, 'admissions');
   const {
     chatId: drawerChatId,
     showDetails: drawerShowDetails,

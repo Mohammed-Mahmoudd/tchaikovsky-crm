@@ -477,6 +477,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     admissionsConversations,
     operationConversations,
     financeConversations,
+    loading: crmLoading,
     labels: defaultLabels,
     financeLabels,
     activeChatId,
@@ -1267,7 +1268,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   const canSendMessages = !isReadOnly;
   const canAssignToSelf = !isReadOnly && canHandleAssignment && (!isAssigned || isAssignedToMe);
   const canEditAgent = !isReadOnly && (isChairman || canAssignToSelf);
-  const canViewTeamActivity = isChairman || canAccessRoute(user?.role, "/team-performance");
+  const canViewTeamActivity = isChairman || canAccessRoute(user, "/team-performance");
 
   // New Operation WhatsApp chat modal state
   const [showNewOpChatModal, setShowNewOpChatModal] = useState(false);
@@ -2461,8 +2462,10 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 className="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0 tabular-nums"
                 style={{ background: "var(--bg-pill)", color: "var(--text-secondary)" }}
               >
-                {filteredConversations.length}
-                {(searchQuery.trim() || isDateFiltered || isLabelFiltered) && ` / ${activeBucketTotal}`}
+                {crmLoading && conversations.length === 0 ? "…" : filteredConversations.length}
+                {!(crmLoading && conversations.length === 0) &&
+                  (searchQuery.trim() || isDateFiltered || isLabelFiltered) &&
+                  ` / ${activeBucketTotal}`}
               </span>
             </h1>
 
@@ -3275,6 +3278,38 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           className="flex-1 min-h-0 overflow-y-auto relative"
         >
           {filteredConversations.length === 0 ? (
+            crmLoading && conversations.length === 0 ? (
+              <div className="p-3 space-y-2.5" aria-busy="true" aria-label="Loading conversations">
+                <p className="text-[11px] font-medium px-1" style={{ color: "var(--text-secondary)" }}>
+                  Loading conversations…
+                </p>
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-2.5 p-2.5 rounded-lg animate-pulse"
+                    style={{
+                      background: "var(--bg-panel)",
+                      border: "1px solid var(--border-main)",
+                    }}
+                  >
+                    <div
+                      className="w-9 h-9 rounded-full shrink-0"
+                      style={{ background: "var(--bg-pill)" }}
+                    />
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <div
+                        className="h-3 rounded w-2/3"
+                        style={{ background: "var(--bg-pill)" }}
+                      />
+                      <div
+                        className="h-2.5 rounded w-5/6"
+                        style={{ background: "var(--bg-pill)" }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
             <div className="p-6 text-center">
               <div className="w-10 h-10 mx-auto mb-2 rounded-full flex items-center justify-center" style={{ background: "var(--bg-pill)" }}>
                 {activeFilter === "DONE" ? (
@@ -3401,6 +3436,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 )}
               </div>
             </div>
+            )
           ) : (
             <>
               {virtualListWindow.topSpacer > 0 && (
@@ -4845,7 +4881,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                           Ended
                         </span>
                       )}
-                      {canAccessRoute(user?.role, "/follow-ups") && (
+                      {canAccessRoute(user, "/follow-ups") && (
                         <Link
                           href="/follow-ups"
                           className="text-[10px] font-semibold text-[#0066FF] hover:underline flex items-center gap-0.5"

@@ -9,9 +9,9 @@ import {
   isAssignableForInbox,
   isOperationRole,
   isFinanceRole,
-  canAccessInbox,
   canAccessConversationInboxData,
   canAccessRoute,
+  getDefaultRouteForUser,
   type InboxScope,
   type LogoutReason,
 } from "../components/AuthProvider";
@@ -31,6 +31,7 @@ import {
   hasAgentEditedLeadName,
   isPlaceholderLeadName,
   resolveConversationLeadNames,
+  stampEditedLeadNameOnSource,
 } from "../utils/leadName";
 import {
   computeInboxUnreadBadge,
@@ -308,6 +309,7 @@ export type CreateManualLeadInput = {
   notes?: string;
   instrument?: string;
   inbox?: InboxScope;
+  markNameAsEdited?: boolean;
 };
 
 export type CreateManualLeadResult = {
@@ -676,6 +678,9 @@ function slimConversationsForStorage(convs: Conversation[], limit?: number): Con
 function hydrateCachedConversationNames(c: Conversation): Conversation {
   const resolved = resolveConversationLeadNames({
     channel: c.channel,
+    inbox: c.inbox,
+    whatsappAccount: c.whatsappAccount,
+    isGroup: c.isGroup,
     name: c.profileName || c.name,
     leadName: c.leadName,
     phone: c.phone,
@@ -934,9 +939,11 @@ function convPartitionsReducer(
 export function CRMProvider({ children }: { children: React.ReactNode }) {
   const { isReadOnly, canManageTeam, token, user, authFetch, closeSession, verifySession } = useAuth();
   const userRef = useRef(user);
+  const tokenRef = useRef(token);
   useEffect(() => {
     userRef.current = user;
-  }, [user]);
+    tokenRef.current = token;
+  }, [user, token]);
   const isMetaReviewer = Boolean(
     user?.email && user.email.toLowerCase().trim() === "test@meta.com"
   );
@@ -952,7 +959,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         typeof window !== "undefined" && user?.role
           ? cached.filter(
               (c) =>
-                canAccessConversationInboxData(user.role, resolveConvInboxMode(c)) &&
+                canAccessConversationInboxData(user, resolveConvInboxMode(c)) &&
                 (normalizeRole(user.role) !== "enrollment_director" ||
                   canUserViewConversationInStore(c, user))
             )
@@ -971,7 +978,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     setConversations((prev) => {
       let next = prev;
       if (user?.role) {
-        next = next.filter((c) => canAccessConversationInboxData(user.role, resolveConvInboxMode(c)));
+        next = next.filter((c) => canAccessConversationInboxData(user, resolveConvInboxMode(c)));
         if (normalizeRole(user.role) === "enrollment_director") {
           next = next.filter((c) => canUserViewConversationInStore(c, user));
         }
@@ -1051,9 +1058,9 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
   const canUseInboxPush = Boolean(
     token &&
-      (canAccessRoute(user?.role, "/") ||
-        canAccessRoute(user?.role, "/operation-inbox") ||
-        canAccessRoute(user?.role, "/finance-inbox"))
+      (canAccessRoute(user, "/") ||
+        canAccessRoute(user, "/operation-inbox") ||
+        canAccessRoute(user, "/finance-inbox"))
   );
 
   // Sync existing Web Push subscription for signed-in Inbox-authorized staff
@@ -1164,7 +1171,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       const authorizedIdb = user?.role
         ? idbConvs.filter(
             (c) =>
-              canAccessConversationInboxData(user.role, resolveConvInboxMode(c)) &&
+              canAccessConversationInboxData(user, resolveConvInboxMode(c)) &&
               (normalizeRole(user.role) !== "enrollment_director" ||
                 canUserViewConversationInStore(c, user))
           )
@@ -1868,7 +1875,8 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   // ── Slim bulk / incremental delta fetch — metadata only, never touches messages ──
   const runFetchConversations = useCallback(async (options?: { forceFull?: boolean }) => {
     // Fix B: skip this poll cycle if a drag is in progress or we're in the post-drop quiet window
-    if (pollPausedRef.current) return;
+    if (pollPausedRef.current || !tokenRef.current) return;
+    let fullFetchFinished = false;
     try {
       const canUseDeltaRev =
         !options?.forceFull &&
@@ -1883,6 +1891,64 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         !hasFullActivityLogRef.current &&
         conversationsRef.current.length === 0 &&
         shouldUseLiteColdBoot(currentScreenRef.current);
+
+      // Fast-path: on cold boot into Finance or Operation inbox, fetch that single small inbox
+      // in parallel so it paints in ~200ms without waiting for all 3,000+ Admissions leads.
+      if (wantLiteColdBoot && userRef.current?.role) {
+        const screen = currentScreenRef.current || "/";
+        const priorityInbox: "finance" | "operation" | null = screen.startsWith("/finance-inbox")
+          ? "finance"
+          : screen.startsWith("/operation-inbox")
+          ? "operation"
+          : null;
+        if (priorityInbox && canAccessConversationInboxData(userRef.current, priorityInbox)) {
+          void authFetch(`${API}/messages?slim=1&lite=1&inbox=${priorityInbox}`, {
+            cache: "no-store",
+          })
+            .then((r) => (r && r.ok ? r.json().catch(() => null) : null))
+            .then((priorityJson) => {
+              if (
+                fullFetchFinished ||
+                !priorityJson?.success ||
+                !Array.isArray(priorityJson.data) ||
+                conversationsRef.current.length > 0
+              ) {
+                return;
+              }
+              const activeUser = userRef.current;
+              const fastParsed: Conversation[] = (priorityJson.data as Array<Record<string, unknown>>)
+                .filter((c) => !deletedIdsRef.current.has(String(c.senderId || c.id || "")))
+                .map((c) => {
+                  const meta = normalizeConversationMeta(c);
+                  if (meta.profilePic) {
+                    profilePicCacheRef.current.set(meta.id, meta.profilePic);
+                  }
+                  return {
+                    ...meta,
+                    profilePic: meta.profilePic ?? profilePicCacheRef.current.get(meta.id),
+                    messages: messagesCacheRef.current.get(meta.id) || [],
+                  } as Conversation;
+                })
+                .filter((c: Conversation) =>
+                  activeUser?.role
+                    ? canAccessConversationInboxData(activeUser, resolveConvInboxMode(c)) &&
+                      (normalizeRole(activeUser.role) !== "enrollment_director" ||
+                        canUserViewConversationInStore(c, activeUser))
+                    : true
+                );
+              if (fastParsed.length > 0) {
+                fastParsed.sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
+                setConversations((prev) => (prev.length === 0 ? fastParsed : prev));
+                if (!initialLoadDone.current) {
+                  initialLoadDone.current = true;
+                  setLoading(false);
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      }
+
       const revQuery = canUseDeltaRev ? `&rev=${lastServerRevRef.current}` : "";
       const deltaQuery =
         canUseDeltaRev && lastDeltaSeqRef.current > 0
@@ -1902,6 +1968,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       }
       if (!res || !res.ok) return;
       const json = await res.json().catch(() => null);
+      fullFetchFinished = true;
       if (json?.unchanged === true) {
         if (typeof json.rev === "number") lastServerRevRef.current = json.rev;
         if (typeof json.deltaSeq === "number") lastDeltaSeqRef.current = json.deltaSeq;
@@ -1934,7 +2001,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           const meta = normalizeConversationMeta(rawItem);
           if (
             currentUser?.role &&
-            (!canAccessConversationInboxData(currentUser.role, resolveConvInboxMode(meta)) ||
+            (!canAccessConversationInboxData(currentUser, resolveConvInboxMode(meta)) ||
               (normalizeRole(currentUser.role) === "enrollment_director" &&
                 !canUserViewConversationInStore(meta, currentUser)))
           ) {
@@ -2281,7 +2348,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         const scopedParsed = currentUser?.role
           ? parsed.filter(
               (c) =>
-                canAccessConversationInboxData(currentUser.role, resolveConvInboxMode(c)) &&
+                canAccessConversationInboxData(currentUser, resolveConvInboxMode(c)) &&
                 (normalizeRole(currentUser.role) !== "enrollment_director" ||
                   canUserViewConversationInStore(c, currentUser))
             )
@@ -2307,7 +2374,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
             if (parsedIds.has(oldC.id) || deletedIdsRef.current.has(oldC.id)) continue;
             if (
               currentUser?.role &&
-              (!canAccessConversationInboxData(currentUser.role, resolveConvInboxMode(oldC)) ||
+              (!canAccessConversationInboxData(currentUser, resolveConvInboxMode(oldC)) ||
                 (normalizeRole(currentUser.role) === "enrollment_director" &&
                   !canUserViewConversationInStore(oldC, currentUser)))
             ) {
@@ -3483,7 +3550,6 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         pendingPatchesRef.current.clear();
         recentlyCreatedRef.current.clear();
         deletedIdsRef.current.clear();
-        fetchConversations();
         fetchLabels();
       } else {
         // Logged out: clear data and cache
@@ -3526,8 +3592,11 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   }, [token, fetchConversations, fetchLabels, conversations.length]);
 
   const prevUserScopeKeyRef = useRef<string | null>(null);
+  const effectivePagesKey = Array.isArray(user?.effectivePages)
+    ? user.effectivePages.join(",")
+    : "";
   useEffect(() => {
-    const scopeKey = token ? `${user?.role || ""}|${user?.branch || ""}` : null;
+    const scopeKey = token ? `${user?.role || ""}|${user?.branch || ""}|${effectivePagesKey}` : null;
     if (prevUserScopeKeyRef.current !== null && scopeKey !== null && prevUserScopeKeyRef.current !== scopeKey) {
       lastServerRevRef.current = 0;
       lastDeltaSeqRef.current = 0;
@@ -3535,7 +3604,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       fetchLabels();
     }
     prevUserScopeKeyRef.current = scopeKey;
-  }, [token, user?.role, user?.branch, fetchConversations, fetchLabels]);
+  }, [token, user?.role, user?.branch, effectivePagesKey, fetchConversations, fetchLabels]);
 
   // ── Real-Time Server-Sent Events (SSE) Stream ──
   // Instant (< 30ms) reflection when messages arrive or someone replies in Meta Inbox
@@ -3632,7 +3701,12 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
                 if (!isCancelled && stillValid) {
                   lastServerRevRef.current = 0;
                   lastDeltaSeqRef.current = 0;
-                  fetchConversations();
+                  setTimeout(() => {
+                    if (!isCancelled) {
+                      fetchConversations();
+                      fetchLabels();
+                    }
+                  }, 0);
                 }
               });
               return;
@@ -4767,6 +4841,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
   // ── Adaptive non-overlapping background reconciliation (45s when SSE is healthy, 3s fallback) ──
   useEffect(() => {
+    if (!token) return;
     let timer: NodeJS.Timeout;
     let active = true;
 
@@ -4821,7 +4896,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [fetchConversations]);
+  }, [token, fetchConversations]);
 
   // ── Active chat sync: hydrate from IndexedDB in ~3ms, fetch immediately on open (unless freshly prefetched), then low-frequency safety net while SSE is live ──
   useEffect(() => {
@@ -5109,6 +5184,9 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
 
       const nowIso = new Date().toISOString();
       const patchPayload: Record<string, any> = { ...updates };
+      if (editedLeadName) {
+        patchPayload.leadNameEdited = true;
+      }
 
       // Keep Conversation state timestamps typed as `string | undefined` while sending `null` to MongoDB on clear
       const normalizedInboxOptimistic: Record<string, boolean | string | undefined> = {};
@@ -5209,15 +5287,18 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         isPaying ||
         Boolean(editedLeadName);
 
-      setConversations((prev) => {
-        const current = prev.find((conv) => conv.id === id);
-        const enrichedUpdates: Record<string, any> = { ...updates, ...optimisticExtras };
-        const nowTs = Date.now();
-        const actorName = (user?.name || current?.agent || "Staff").trim();
-        const actorRole = user?.role || "";
-        const generatedActivities: ActivityLogEntry[] = [];
+      // Compute derived updates, activities, and `patchPayload.source` synchronously BEFORE
+      // dispatching to `useReducer` — React never invokes reducer updaters synchronously during
+      // `dispatch`, so mutating `patchPayload` inside `setConversations` would drop `source`
+      // (including `leadNameEdited`) and timestamps from the outgoing PATCH request.
+      const current = currentForSync;
+      const enrichedUpdates: Record<string, any> = { ...updates, ...optimisticExtras };
+      const nowTs = Date.now();
+      const actorName = (user?.name || current?.agent || "Staff").trim();
+      const actorRole = user?.role || "";
+      const generatedActivities: ActivityLogEntry[] = [];
 
-        if (current) {
+      if (current) {
           if (updates.agent !== undefined && updates.agent !== current.agent) {
             const prevAg = current.agent || "Unassigned";
             const nextAg = String(updates.agent || "Unassigned");
@@ -5490,15 +5571,17 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
             patchPayload.enrolledBy = actorName;
           }
           if (editedLeadName) {
-            baseSource.leadNameEdited = true;
-            baseSource.editedLeadName = editedLeadName;
-            baseSource.leadNameEditedAt = nowIso;
+            Object.assign(
+              baseSource,
+              stampEditedLeadNameOnSource(baseSource, editedLeadName, nowIso)
+            );
           }
 
           patchPayload.source = baseSource;
           enrichedUpdates.source = baseSource;
         }
 
+      setConversations((prev) => {
         const next = prev.map((c) =>
           c.id === id ? { ...c, ...enrichedUpdates, ...normalizedInboxOptimistic } : c
         );
@@ -5507,8 +5590,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       });
 
       const optimisticUpdates: Record<string, unknown> = {
-        ...patchPayload,
-        ...optimisticExtras,
+        ...enrichedUpdates,
         ...normalizedInboxOptimistic,
       };
       const patchStartedAt = Date.now();
@@ -6253,17 +6335,13 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           : inboxMode === "finance"
           ? "/finance-inbox"
           : "/";
-      if (canAccessRoute(user?.role, targetPath)) {
+      if (canAccessRoute(user, targetPath)) {
         router.push(targetPath);
-      } else if (isOperationRole(user?.role)) {
-        router.push("/operation-inbox");
-      } else if (isFinanceRole(user?.role)) {
-        router.push("/finance-inbox");
       } else {
-        router.push("/");
+        router.push(getDefaultRouteForUser(user));
       }
     },
-    [router, user?.role, markConversationAsRead]
+    [router, user, markConversationAsRead]
   );
 
   // Open deep-linked conversation from notification click (?chat=<id> or Service Worker postMessage)
@@ -6365,6 +6443,11 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       const actorName = (user?.name || input.agent || "Staff").trim();
       const actorRole = user?.role || "";
       const resolvedAgent = (input.agent || "").trim() || "Unassigned";
+      const shouldMarkNameAsEdited = input.markNameAsEdited !== false;
+      const confirmedStaffName =
+        shouldMarkNameAsEdited && cleanName && !isPlaceholderLeadName(cleanName)
+          ? cleanName.replace(/\s+/g, " ")
+          : undefined;
 
       // Check if conversation already exists within the SAME inbox only
       const existingConv = conversations.find(
@@ -6382,7 +6465,19 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         const updates: Record<string, any> = {
           lastMessageAt: Math.max(existingConv.lastMessageAt || 0, now),
         };
-        if (cleanName && !existingConv.leadName) {
+        const shouldPromoteExistingName = Boolean(
+          confirmedStaffName && !hasAgentEditedLeadName(existingConv.source)
+        );
+        if (shouldPromoteExistingName && confirmedStaffName) {
+          updates.leadName = confirmedStaffName;
+          updates.name = confirmedStaffName;
+          updates.leadNameEdited = true;
+        } else if (
+          shouldMarkNameAsEdited &&
+          cleanName &&
+          !existingConv.leadName &&
+          !hasAgentEditedLeadName(existingConv.source)
+        ) {
           updates.leadName = cleanName;
           updates.name = cleanName;
         }
@@ -6403,9 +6498,23 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
             updates.notes = `${prevNotes}\n${combinedNotes}`;
           }
         }
+        const optimisticExistingUpdates: Partial<Conversation> = {
+          lastMessageAt: updates.lastMessageAt,
+          ...(updates.leadName !== undefined ? { leadName: updates.leadName } : {}),
+          ...(updates.name !== undefined ? { name: updates.name } : {}),
+          ...(updates.agent !== undefined ? { agent: updates.agent } : {}),
+          ...(updates.branch !== undefined ? { branch: updates.branch } : {}),
+          ...(updates.notes !== undefined ? { notes: updates.notes } : {}),
+        };
         const mergedExisting: Conversation = {
           ...existingConv,
-          ...updates,
+          ...optimisticExistingUpdates,
+          ...(shouldPromoteExistingName && confirmedStaffName
+            ? {
+                profileName: confirmedStaffName,
+                source: stampEditedLeadNameOnSource(existingConv.source, confirmedStaffName, nowIso),
+              }
+            : {}),
         };
         recentlyCreatedRef.current.set(targetId, {
           conv: mergedExisting,
@@ -6438,7 +6547,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
               ? `Referred by ${cleanReferredBy}`
               : e164Phone,
           fromValue: "",
-          toValue: cleanName || e164Phone,
+          toValue: confirmedStaffName || cleanName || e164Phone,
           timestamp: now,
         },
       ];
@@ -6457,7 +6566,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
-      const sourceObj = isDedicatedWa
+      const baseSourceObj = isDedicatedWa
         ? "direct"
         : {
               campaign: cleanReferralType,
@@ -6465,14 +6574,17 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
               ad: "WhatsApp Manual Lead",
               activityLog: initialActivities,
             };
+      const sourceObj = confirmedStaffName
+        ? stampEditedLeadNameOnSource(baseSourceObj, confirmedStaffName, nowIso)
+        : baseSourceObj;
 
       const optimisticConv: Conversation = {
         id: senderId,
         inbox: targetInbox,
         whatsappAccount: targetInbox,
-        name: e164Phone,
-        profileName: cleanName || undefined,
-        leadName: cleanName || undefined,
+        name: confirmedStaffName || e164Phone,
+        profileName: confirmedStaffName || cleanName || undefined,
+        leadName: shouldMarkNameAsEdited ? confirmedStaffName || cleanName || undefined : undefined,
         formPhone: rawDigits,
         phone: e164Phone,
         agent: resolvedAgent,
@@ -6529,6 +6641,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
             notes: rawNotes || undefined,
             instrument: cleanInstrument || undefined,
             inbox: targetInbox,
+            markNameAsEdited: shouldMarkNameAsEdited,
           }),
         });
 
@@ -6644,6 +6757,7 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           inbox: targetInbox,
           referralType: groupName ? `Group: ${groupName}` : "Group Member",
           agent: "Unassigned",
+          markNameAsEdited: false,
         });
         if (!res.ok) {
           return { ok: false, error: res.error || "Could not open conversation" };
@@ -7419,6 +7533,9 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           if (pendingManual.leadName) {
             syncUpdates.name = pendingManual.leadName;
             syncUpdates.leadName = pendingManual.leadName;
+            if (hasAgentEditedLeadName(pendingManual.source)) {
+              syncUpdates.leadNameEdited = true;
+            }
           }
           if (pendingManual.source && pendingManual.source !== "direct") {
             syncUpdates.source = pendingManual.source;

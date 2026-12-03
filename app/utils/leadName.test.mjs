@@ -7,6 +7,7 @@ import {
   hasAgentEditedLeadName,
   isPlaceholderLeadName,
   resolveConversationLeadNames,
+  stampEditedLeadNameOnSource,
   validateLeadNameInput,
 } from "./leadName.ts";
 
@@ -135,6 +136,32 @@ describe("resolveConversationLeadNames", () => {
     assert.equal(opUnedited.name, "+201001234567");
   });
 
+  it("promotes existing staff-entered leadName on Operation and Finance WA chats even without source.leadNameEdited", () => {
+    const opLegacyNamed = resolveConversationLeadNames({
+      channel: "WA",
+      inbox: "operation",
+      name: "Mohammed Almadani (V) | Student",
+      leadName: "Mohammed Almadani (V) | Student",
+      phone: "+966557610574",
+      senderId: "op_966557610574",
+      source: "direct",
+    });
+    assert.equal(opLegacyNamed.name, "Mohammed Almadani (V) | Student");
+    assert.equal(opLegacyNamed.leadName, "Mohammed Almadani (V) | Student");
+    assert.equal(opLegacyNamed.profileName, "Mohammed Almadani (V) | Student");
+
+    const finLegacyNamed = resolveConversationLeadNames({
+      channel: "WA",
+      name: "+201098907767",
+      leadName: "Bassam | Finance",
+      phone: "+201098907767",
+      senderId: "fin_201098907767",
+      source: "direct",
+    });
+    assert.equal(finLegacyNamed.name, "Bassam | Finance");
+    assert.equal(finLegacyNamed.leadName, "Bassam | Finance");
+  });
+
   it("preserves WhatsApp group subject names instead of showing group JID digits or phone numbers", () => {
     const groupConv = resolveConversationLeadNames({
       channel: "WA",
@@ -222,6 +249,50 @@ describe("buildLeadNamePatchUpdates", () => {
       name: "Karim Tarek",
       leadName: "Karim Tarek",
       leadNameEdited: true,
+    });
+  });
+});
+
+describe("stampEditedLeadNameOnSource", () => {
+  it("promotes string source to an edited source object and resolves edited name as primary over phone", () => {
+    const stamped = stampEditedLeadNameOnSource(
+      "direct",
+      "Name: Muhammad",
+      "2026-12-03T02:00:00.000Z"
+    );
+    assert.deepEqual(stamped, {
+      campaign: "Organic / Direct",
+      leadNameEdited: true,
+      editedLeadName: "Name: Muhammad",
+      leadNameEditedAt: "2026-12-03T02:00:00.000Z",
+    });
+
+    const resolved = resolveConversationLeadNames({
+      channel: "WA",
+      name: "Name: Muhammad",
+      leadName: "Name: Muhammad",
+      phone: "+201126633680",
+      senderId: "op_201126633680",
+      source: stamped,
+    });
+    assert.equal(resolved.name, "Name: Muhammad");
+    assert.equal(resolved.leadName, "Name: Muhammad");
+    assert.equal(resolved.profileName, "Name: Muhammad");
+  });
+
+  it("preserves existing campaign attribution fields while updating editedLeadName", () => {
+    const stamped = stampEditedLeadNameOnSource(
+      { campaign: "Facebook Lead Form", adset: "Riyadh", ad: "Piano Ad" },
+      "Bassam | Finance",
+      "2026-12-03T02:05:00.000Z"
+    );
+    assert.deepEqual(stamped, {
+      campaign: "Facebook Lead Form",
+      adset: "Riyadh",
+      ad: "Piano Ad",
+      leadNameEdited: true,
+      editedLeadName: "Bassam | Finance",
+      leadNameEditedAt: "2026-12-03T02:05:00.000Z",
     });
   });
 });

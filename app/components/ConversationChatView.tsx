@@ -181,7 +181,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
   const isAdmission = isAdmissionRole(user?.role);
   const isAssignedToOther = isAssigned && !isAssignedToMe;
   const canSendMessages = !isReadOnly && canSendChatMessagesRole(user?.role);
-  const canOpenFullInbox = activeConv ? canAccessInbox(user?.role, resolveConvInboxMode(activeConv)) : false;
+  const canOpenFullInbox = activeConv ? canAccessInbox(user, resolveConvInboxMode(activeConv)) : false;
   const chatViewOnlyReason = isReadOnly
     ? "View-only mode (Marketing role)"
     : !canSendMessages

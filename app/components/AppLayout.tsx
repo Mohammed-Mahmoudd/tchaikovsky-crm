@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "./Sidebar";
 import { SidebarLayoutProvider } from "./SidebarLayoutContext";
-import { useAuth, canAccessRoute, getDefaultRouteForRole } from "./AuthProvider";
+import { useAuth, canAccessRoute, getDefaultRouteForUser } from "./AuthProvider";
 import { CRMProvider } from "../context/CRMContext";
 import { AvatarPromptAlert } from "./AvatarPromptAlert";
 
@@ -26,9 +26,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     }
 
     if (!loading && user && !isLoginPage) {
-      if (!canAccessRoute(user.role, pathname)) {
-        const target = getDefaultRouteForRole(user.role);
-        router.replace(target);
+      if (!canAccessRoute(user, pathname)) {
+        const target = getDefaultRouteForUser(user);
+        if (target !== pathname) {
+          router.replace(target);
+        }
       }
     }
   }, [loading, user, isLoginPage, pathname, router]);

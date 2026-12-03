@@ -124,6 +124,22 @@ export interface AuthUserComparable {
   role?: string | null;
   branch?: string | null;
   avatar?: string | null;
+  allowedPages?: ReadonlyArray<string> | null;
+  effectivePages?: ReadonlyArray<string> | null;
+}
+
+function areOptionalPageArraysEqual(
+  a: ReadonlyArray<string> | null | undefined,
+  b: ReadonlyArray<string> | null | undefined
+): boolean {
+  const normA = Array.isArray(a) ? a : null;
+  const normB = Array.isArray(b) ? b : null;
+  if (normA === normB) return true;
+  if (!normA || !normB || normA.length !== normB.length) return false;
+  for (let i = 0; i < normA.length; i += 1) {
+    if (normA[i] !== normB[i]) return false;
+  }
+  return true;
 }
 
 /**
@@ -142,7 +158,9 @@ export function areAuthUsersEqual(
     (prev.email || "") === (next.email || "") &&
     (prev.role || "") === (next.role || "") &&
     (prev.branch || "") === (next.branch || "") &&
-    (prev.avatar || "") === (next.avatar || "")
+    (prev.avatar || "") === (next.avatar || "") &&
+    areOptionalPageArraysEqual(prev.allowedPages, next.allowedPages) &&
+    areOptionalPageArraysEqual(prev.effectivePages, next.effectivePages)
   );
 }
 

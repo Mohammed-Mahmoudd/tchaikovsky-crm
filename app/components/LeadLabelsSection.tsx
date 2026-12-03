@@ -115,7 +115,7 @@ function LeadLabelsSectionInner({
 
   const isFinanceScope = labelScope === "finance";
   const labels = isFinanceScope ? financeLabels : defaultLabels;
-  const canManageCatalog = !isReadOnly && canManageLabelScopeRole(user?.role, labelScope);
+  const canManageCatalog = !isReadOnly && canManageLabelScopeRole(user, labelScope);
 
   const createInputId = useId();
   const editInputId = useId();

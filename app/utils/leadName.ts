@@ -19,6 +19,8 @@ const GROUP_SCHOOL_PREFIX_REGEX =
 
 export interface RawConversationLeadFields {
   channel?: unknown;
+  inbox?: unknown;
+  whatsappAccount?: unknown;
   name?: unknown;
   leadName?: unknown;
   phone?: unknown;
@@ -89,13 +91,30 @@ export function getAgentEditedLeadName(raw: RawConversationLeadFields): string |
   return undefined;
 }
 
+function isDedicatedWhatsAppLead(raw: RawConversationLeadFields): boolean {
+  const inboxVal =
+    typeof raw.inbox === "string"
+      ? raw.inbox.trim().toLowerCase()
+      : typeof raw.whatsappAccount === "string"
+      ? raw.whatsappAccount.trim().toLowerCase()
+      : "";
+  if (inboxVal === "operation" || inboxVal === "finance") return true;
+
+  const rawSenderStr = String(raw.senderId || raw.id || "").trim().toLowerCase();
+  return rawSenderStr.startsWith("op_") || rawSenderStr.startsWith("fin_");
+}
+
 /**
  * Resolve normalized `name`, `leadName`, and `profileName` fields for a conversation.
  *
- * On WhatsApp, unedited leads always display their phone number across Inbox list,
- * Pipeline cards, and Audition slots—even when a Meta Lead Form or WhatsApp push-name
- * populated `leadName`/`name`. Only when an agent explicitly edits the lead name
- * does the edited name replace the phone number across all screens.
+ * On Admissions WhatsApp, unedited leads always display their phone number across Inbox list,
+ * Pipeline cards, and Audition slots—even when a Meta Lead Form, Adham AI, or WhatsApp push-name
+ * populated `leadName`/`name`. Only when an agent explicitly edits the lead name does the edited
+ * name replace the phone number across all screens.
+ *
+ * On dedicated WhatsApp inboxes (Operation & Finance), neither Meta Lead Forms nor Adham AI run,
+ * and WhatsApp push-names only populate `name` (never `leadName`). Therefore any real `leadName`
+ * on Operation/Finance came from staff and is promoted directly to the primary display name.
  */
 export function resolveConversationLeadNames(
   raw: RawConversationLeadFields
@@ -117,6 +136,7 @@ export function resolveConversationLeadNames(
     const isGroup =
       Boolean(raw.isGroup) ||
       rawSenderStr.startsWith("op_grp_") ||
+      rawSenderStr.startsWith("fin_grp_") ||
       rawSenderStr.startsWith("grp_") ||
       rawSenderStr.endsWith("@g.us");
 
@@ -131,6 +151,14 @@ export function resolveConversationLeadNames(
         name: groupName,
         profileName: undefined,
         leadName: realLeadName,
+      };
+    }
+
+    if (realLeadName && isDedicatedWhatsAppLead(raw)) {
+      return {
+        name: realLeadName,
+        leadName: realLeadName,
+        profileName: realLeadName,
       };
     }
 
@@ -260,6 +288,41 @@ export function getInboxCardDisplayName(
 
   const stripped = trimmed.replace(GROUP_SCHOOL_PREFIX_REGEX, "").trim();
   return stripped || trimmed;
+}
+
+export interface EditedLeadNameSource extends Record<string, unknown> {
+  campaign?: string;
+  leadNameEdited: true;
+  editedLeadName: string;
+  leadNameEditedAt: string;
+}
+
+/**
+ * Merge staff-edited lead name metadata onto a conversation `source` value safely,
+ * promoting string sources (e.g. `"direct"`) to an object while preserving existing fields.
+ */
+export function stampEditedLeadNameOnSource(
+  currentSource: unknown,
+  editedLeadName: string,
+  editedAtIso: string
+): EditedLeadNameSource {
+  const base: Record<string, unknown> =
+    typeof currentSource === "object" && currentSource !== null && !Array.isArray(currentSource)
+      ? { ...(currentSource as Record<string, unknown>) }
+      : {
+          campaign:
+            typeof currentSource === "string" &&
+            currentSource.trim() &&
+            currentSource.trim().toLowerCase() !== "direct"
+              ? currentSource.trim()
+              : "Organic / Direct",
+        };
+  return {
+    ...base,
+    leadNameEdited: true,
+    editedLeadName,
+    leadNameEditedAt: editedAtIso,
+  };
 }
 
 /**

@@ -143,7 +143,7 @@ function isLiveAuditionForDirector(
  */
 export function canUserViewConversationInStore(
   conv: BranchScopedConversationLike,
-  user: { role?: string; branch?: string } | null | undefined,
+  user: { role?: string; branch?: string; effectivePages?: ReadonlyArray<string> | null } | null | undefined,
   statusOverrides: Readonly<Record<string, unknown>> = {},
   auditionDates: Readonly<Record<string, string>> = {}
 ): boolean {
@@ -152,9 +152,22 @@ export function canUserViewConversationInStore(
     return true;
   }
 
+  // If Chairman explicitly granted Operation or Finance inbox to this director, allow those conversations
+  if (!isAdmissionsInboxConv(conv)) {
+    const inbox = String(conv.inbox || conv.whatsappAccount || "").toLowerCase().trim();
+    const isOp = inbox === "operation" || (typeof conv.id === "string" && conv.id.startsWith("op_"));
+    const isFin = inbox === "finance" || (typeof conv.id === "string" && conv.id.startsWith("fin_"));
+    if (isOp && Array.isArray(user.effectivePages) && user.effectivePages.includes("inbox_operation")) {
+      return true;
+    }
+    if (isFin && Array.isArray(user.effectivePages) && user.effectivePages.includes("inbox_finance")) {
+      return true;
+    }
+    return false;
+  }
+
   const assignedBranch = typeof user.branch === "string" ? user.branch.trim() : "";
   if (!assignedBranch) return false;
-  if (!isAdmissionsInboxConv(conv)) return false;
   if (!isLiveAuditionForDirector(conv, statusOverrides, auditionDates)) return false;
 
   return matchesAssignedBranch(conv.branch, assignedBranch);

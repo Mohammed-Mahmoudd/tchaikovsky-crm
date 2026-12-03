@@ -7,6 +7,8 @@ export type CanonicalRole =
   | "marketing"
   | "operation";
 
+export type ConfigurableRole = Exclude<CanonicalRole, "chairman">;
+
 export type Role =
   | CanonicalRole
   | "owner"
@@ -15,6 +17,44 @@ export type Role =
   | "analyst";
 
 export type InboxScope = "admissions" | "operation" | "finance";
+
+export type PageAccessKey =
+  | "inbox_admissions"
+  | "inbox_operation"
+  | "inbox_finance"
+  | "auditions"
+  | "pipeline"
+  | "leads"
+  | "follow_ups"
+  | "reports"
+  | "team_activities";
+
+export type PageAccessGroup = "Inbox" | "Leads Management" | "Reports";
+
+export interface PageAccessDefinition {
+  key: PageAccessKey;
+  label: string;
+  group: PageAccessGroup;
+  route: string;
+  description: string;
+}
+
+export interface RoleAccessPolicySummary {
+  role: ConfigurableRole;
+  pages: PageAccessKey[];
+  systemDefaultPages: PageAccessKey[];
+  isCustom: boolean;
+  inheritingUsersCount: number;
+  customUsersCount: number;
+}
+
+export interface UserAccessSubject {
+  role?: string | null;
+  allowedPages?: ReadonlyArray<string> | null;
+  effectivePages?: ReadonlyArray<string> | null;
+}
+
+export type RoleOrUserSubject = string | UserAccessSubject | null | undefined;
 
 export interface RoleOption {
   value: CanonicalRole;
@@ -32,6 +72,122 @@ export const ROLE_OPTIONS: ReadonlyArray<RoleOption> = [
   { value: "chairman", label: "Chairman", chairmanOnly: true },
 ];
 
+export const CONFIGURABLE_ROLES: ReadonlyArray<ConfigurableRole> = [
+  "admission_officer",
+  "admission_advanced",
+  "operation",
+  "enrollment_director",
+  "finance",
+  "marketing",
+];
+
+export const PAGE_ACCESS_CATALOG: ReadonlyArray<PageAccessDefinition> = [
+  {
+    key: "inbox_admissions",
+    label: "Admission Inbox",
+    group: "Inbox",
+    route: "/",
+    description: "Messenger, Instagram, and Admissions WhatsApp chats",
+  },
+  {
+    key: "inbox_operation",
+    label: "Operation Inbox",
+    group: "Inbox",
+    route: "/operation-inbox",
+    description: "Dedicated Operation WhatsApp chats and groups",
+  },
+  {
+    key: "inbox_finance",
+    label: "Finance Inbox",
+    group: "Inbox",
+    route: "/finance-inbox",
+    description: "Dedicated Finance WhatsApp chats and finance labels",
+  },
+  {
+    key: "auditions",
+    label: "Auditions",
+    group: "Leads Management",
+    route: "/auditions",
+    description: "Audition calendar, attendance, and outcomes",
+  },
+  {
+    key: "pipeline",
+    label: "Pipeline",
+    group: "Leads Management",
+    route: "/pipeline",
+    description: "Lead stages board and conversions",
+  },
+  {
+    key: "leads",
+    label: "Leads",
+    group: "Leads Management",
+    route: "/leads",
+    description: "Full leads table, filters, and manual lead entry",
+  },
+  {
+    key: "follow_ups",
+    label: "Follow-ups",
+    group: "Leads Management",
+    route: "/follow-ups",
+    description: "Scheduled callbacks, joining later, and pending follow-ups",
+  },
+  {
+    key: "reports",
+    label: "Reports",
+    group: "Reports",
+    route: "/reports",
+    description: "Revenue, funnel analytics, and campaign reports",
+  },
+  {
+    key: "team_activities",
+    label: "Team Activities",
+    group: "Reports",
+    route: "/team-performance",
+    description: "Team response times, SLA audit, and live presence",
+  },
+];
+
+export const CONFIGURABLE_PAGE_KEYS: ReadonlyArray<PageAccessKey> = PAGE_ACCESS_CATALOG.map(
+  (p) => p.key
+);
+const CONFIGURABLE_PAGE_KEY_SET = new Set<string>(CONFIGURABLE_PAGE_KEYS);
+
+const ADMISSIONS_DATA_PAGE_KEYS = new Set<PageAccessKey>([
+  "inbox_admissions",
+  "auditions",
+  "pipeline",
+  "leads",
+  "follow_ups",
+  "reports",
+  "team_activities",
+]);
+
+export const DEFAULT_ROLE_PAGES: Readonly<Record<CanonicalRole, ReadonlyArray<PageAccessKey>>> = {
+  chairman: [...CONFIGURABLE_PAGE_KEYS],
+  admission_officer: ["inbox_admissions", "auditions", "pipeline", "leads", "follow_ups"],
+  admission_advanced: [
+    "inbox_admissions",
+    "auditions",
+    "pipeline",
+    "leads",
+    "follow_ups",
+    "reports",
+    "team_activities",
+  ],
+  operation: ["inbox_operation"],
+  enrollment_director: ["auditions"],
+  finance: ["inbox_finance", "pipeline", "reports"],
+  marketing: [
+    "inbox_admissions",
+    "auditions",
+    "pipeline",
+    "leads",
+    "follow_ups",
+    "reports",
+    "team_activities",
+  ],
+};
+
 const ROLE_DISPLAY_NAMES: Record<CanonicalRole, string> = {
   chairman: "Chairman",
   enrollment_director: "Enrollment Director",
@@ -43,7 +199,7 @@ const ROLE_DISPLAY_NAMES: Record<CanonicalRole, string> = {
 };
 
 /** Maps legacy or display-formatted role strings to a canonical CRM role. */
-export function normalizeRole(role?: string): CanonicalRole {
+export function normalizeRole(role?: string | null): CanonicalRole {
   if (!role) return "admission_officer";
   const r = role.toLowerCase().trim();
   if (r === "chairman" || r === "owner" || r === "manager") return "chairman";
@@ -56,6 +212,107 @@ export function normalizeRole(role?: string): CanonicalRole {
   if (r === "finance" || r === "analyst") return "finance";
   if (r === "marketing") return "marketing";
   return "admission_officer";
+}
+
+function extractRole(subject: RoleOrUserSubject): CanonicalRole {
+  if (subject && typeof subject === "object") {
+    return normalizeRole(subject.role ?? undefined);
+  }
+  return normalizeRole(subject ?? undefined);
+}
+
+/** Deduplicates and canonically orders valid configurable page keys. */
+export function sanitizePageKeys(raw: ReadonlyArray<string> | null | undefined): PageAccessKey[] | null {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (CONFIGURABLE_PAGE_KEY_SET.has(trimmed)) {
+      seen.add(trimmed);
+    }
+  }
+  return CONFIGURABLE_PAGE_KEYS.filter((k) => seen.has(k));
+}
+
+/** Returns built-in system default pages for a role. */
+export function getSystemDefaultPagesForRole(role?: string | null): PageAccessKey[] {
+  const norm = normalizeRole(role);
+  return [...DEFAULT_ROLE_PAGES[norm]];
+}
+
+/** Resolves effective page keys from a role, optional per-user override, and optional role policy map. */
+export function resolveEffectivePages(
+  role?: string | null,
+  allowedPages?: ReadonlyArray<string> | null,
+  rolePolicies?: Readonly<Partial<Record<CanonicalRole, ReadonlyArray<string>>>> | null
+): PageAccessKey[] {
+  const norm = normalizeRole(role);
+  if (norm === "chairman") {
+    return [...CONFIGURABLE_PAGE_KEYS];
+  }
+  const cleanUser = sanitizePageKeys(allowedPages);
+  if (cleanUser && cleanUser.length > 0) {
+    return cleanUser;
+  }
+  const policyPages = rolePolicies ? sanitizePageKeys(rolePolicies[norm]) : null;
+  if (policyPages && policyPages.length > 0) {
+    return policyPages;
+  }
+  return getSystemDefaultPagesForRole(norm);
+}
+
+/** Extracts effective page keys from either a user object or a role string. */
+export function getEffectivePagesForUser(subject: RoleOrUserSubject): PageAccessKey[] {
+  if (subject && typeof subject === "object") {
+    const norm = normalizeRole(subject.role ?? undefined);
+    if (norm === "chairman") return [...CONFIGURABLE_PAGE_KEYS];
+    const fromEffective = sanitizePageKeys(subject.effectivePages);
+    if (fromEffective && fromEffective.length > 0) return fromEffective;
+    const fromAllowed = sanitizePageKeys(subject.allowedPages);
+    if (fromAllowed && fromAllowed.length > 0) return fromAllowed;
+    return getSystemDefaultPagesForRole(norm);
+  }
+  return getSystemDefaultPagesForRole(subject ?? undefined);
+}
+
+/** Returns true when a user (or role) has access to a canonical page key. */
+export function hasPageAccess(subject: RoleOrUserSubject, pageKey: PageAccessKey | "agent"): boolean {
+  const norm = extractRole(subject);
+  if (norm === "chairman") return true;
+  if (pageKey === "agent") return false;
+  return getEffectivePagesForUser(subject).includes(pageKey);
+}
+
+/** Maps a Next.js pathname to its canonical page key, or null for always-accessible system routes. */
+export function getPageKeyForPath(pathname: string): PageAccessKey | "agent" | null {
+  if (!pathname || pathname === "/login" || pathname === "/profile" || pathname === "/settings") {
+    return null;
+  }
+  if (pathname === "/") return "inbox_admissions";
+  if (pathname === "/operation-inbox" || pathname.startsWith("/operation-inbox/")) {
+    return "inbox_operation";
+  }
+  if (pathname === "/finance-inbox" || pathname.startsWith("/finance-inbox/")) {
+    return "inbox_finance";
+  }
+  if (pathname === "/auditions" || pathname.startsWith("/auditions/")) return "auditions";
+  if (pathname === "/pipeline" || pathname.startsWith("/pipeline/")) return "pipeline";
+  if (pathname === "/leads" || pathname.startsWith("/leads/")) return "leads";
+  if (pathname === "/follow-ups" || pathname.startsWith("/follow-ups/")) return "follow_ups";
+  if (pathname === "/reports" || pathname.startsWith("/reports/")) return "reports";
+  if (pathname === "/team-performance" || pathname.startsWith("/team-performance/")) {
+    return "team_activities";
+  }
+  if (
+    pathname === "/agent" ||
+    pathname.startsWith("/agent/") ||
+    pathname === "/claude-leads" ||
+    pathname.startsWith("/claude-leads/")
+  ) {
+    return "agent";
+  }
+  return null;
 }
 
 /** Returns the human-readable UI label for a CRM role, defaulting unknown inputs to Admission Officer. */
@@ -115,21 +372,14 @@ export function isFinanceRole(role?: string): boolean {
   return normalizeRole(role) === "finance";
 }
 
-/** Returns true if users with this role can view the specified inbox (`admissions`, `operation`, or `finance`). */
-export function canAccessInbox(role?: string, inbox: InboxScope = "admissions"): boolean {
-  const norm = normalizeRole(role);
-  if (inbox === "operation") {
-    return norm === "chairman" || norm === "operation";
-  }
-  if (inbox === "finance") {
-    return norm === "chairman" || norm === "finance";
-  }
-  return (
-    norm === "chairman" ||
-    norm === "admission_officer" ||
-    norm === "admission_advanced" ||
-    norm === "marketing"
-  );
+/** Returns true if the user/role can view the specified inbox (`admissions`, `operation`, or `finance`). */
+export function canAccessInbox(
+  subject: RoleOrUserSubject,
+  inbox: InboxScope = "admissions"
+): boolean {
+  if (inbox === "operation") return hasPageAccess(subject, "inbox_operation");
+  if (inbox === "finance") return hasPageAccess(subject, "inbox_finance");
+  return hasPageAccess(subject, "inbox_admissions");
 }
 
 /** Returns true if this role accesses the Inbox strictly in view-only mode (cannot message or mutate Inbox state). */
@@ -138,13 +388,17 @@ export function isInboxViewOnlyRole(role?: string): boolean {
   return norm === "marketing" || norm === "enrollment_director";
 }
 
-/** Returns true if users with this role can receive CRM conversation data for the given inbox. */
-export function canAccessConversationInboxData(role?: string, inbox: InboxScope = "admissions"): boolean {
-  const norm = normalizeRole(role);
+/** Returns true if the user/role can receive CRM conversation data for the given inbox. */
+export function canAccessConversationInboxData(
+  subject: RoleOrUserSubject,
+  inbox: InboxScope = "admissions"
+): boolean {
+  const norm = extractRole(subject);
   if (norm === "chairman") return true;
-  if (norm === "operation") return inbox === "operation";
-  if (norm === "finance") return inbox === "finance" || inbox === "admissions";
-  return inbox === "admissions";
+  const pages = getEffectivePagesForUser(subject);
+  if (inbox === "operation") return pages.includes("inbox_operation");
+  if (inbox === "finance") return pages.includes("inbox_finance");
+  return pages.some((p) => ADMISSIONS_DATA_PAGE_KEYS.has(p));
 }
 
 /** Returns true if this role may send, edit, unsend, react to, or sync chat messages. */
@@ -159,18 +413,24 @@ export function canDownloadChatRole(role?: string): boolean {
 }
 
 /**
- * Returns true if this role may create, rename, recolor, or delete labels in the given catalog scope.
- * Finance manages Finance labels only; Admissions/Operation manage default labels only; Chairman manages both.
+ * Returns true if this user/role may create, rename, recolor, or delete labels in the given catalog scope.
+ * Marketing is view-only; Chairman manages both; Finance label scope requires Finance Inbox access.
  */
 export function canManageLabelScopeRole(
-  role?: string,
+  subject: RoleOrUserSubject,
   scope: "default" | "finance" = "default"
 ): boolean {
-  const norm = normalizeRole(role);
+  const norm = extractRole(subject);
   if (norm === "marketing") return false;
   if (norm === "chairman") return true;
   if (scope === "finance") {
-    return norm === "finance";
+    return canAccessInbox(subject, "finance");
+  }
+  if (subject && typeof subject === "object" && Array.isArray(subject.effectivePages)) {
+    return (
+      canAccessConversationInboxData(subject, "admissions") ||
+      canAccessConversationInboxData(subject, "operation")
+    );
   }
   return norm !== "finance";
 }
@@ -223,63 +483,14 @@ export function isAssignableForInbox(role?: string, inbox: InboxScope = "admissi
   return isAssignableRole(role);
 }
 
-/** Enforces route-level RBAC for sidebar navigation and page guards. */
-export function canAccessRoute(role: string | undefined, pathname: string): boolean {
-  if (pathname === "/login") return true;
-  if (pathname === "/profile") return true;
-  const norm = normalizeRole(role);
-
-  if (pathname === "/operation-inbox" || pathname.startsWith("/operation-inbox/")) {
-    return norm === "chairman" || norm === "operation";
-  }
-
-  if (pathname === "/finance-inbox" || pathname.startsWith("/finance-inbox/")) {
-    return norm === "chairman" || norm === "finance";
-  }
-
-  if (norm === "operation") {
-    return pathname === "/settings";
-  }
-
-  if (
-    pathname === "/agent" ||
-    pathname.startsWith("/agent/") ||
-    pathname === "/claude-leads" ||
-    pathname.startsWith("/claude-leads/")
-  ) {
-    return norm === "chairman";
-  }
-
-  if (norm === "chairman" || norm === "marketing") {
-    return true;
-  }
-
-  if (norm === "admission_advanced") {
-    return true;
-  }
-
-  if (norm === "enrollment_director") {
-    return pathname === "/auditions" || pathname === "/settings";
-  }
-
-  if (norm === "finance") {
-    return (
-      pathname === "/finance-inbox" ||
-      pathname.startsWith("/finance-inbox/") ||
-      pathname === "/pipeline" ||
-      pathname === "/reports" ||
-      pathname === "/settings"
-    );
-  }
-
-  if (norm === "admission_officer") {
-    return pathname !== "/reports" && pathname !== "/team-performance";
-  }
-
-  return true;
+/** Enforces route-level RBAC for sidebar navigation and page guards (accepts role string or user object). */
+export function canAccessRoute(subject: RoleOrUserSubject, pathname: string): boolean {
+  const pageKey = getPageKeyForPath(pathname);
+  if (pageKey === null) return true;
+  return hasPageAccess(subject, pageKey);
 }
 
-/** Returns the landing route after login or unauthorized route redirect for a role. */
+/** Returns the default landing route for a role (without per-user overrides). */
 export function getDefaultRouteForRole(role?: string): string {
   const norm = normalizeRole(role);
   switch (norm) {
@@ -296,6 +507,23 @@ export function getDefaultRouteForRole(role?: string): string {
     default:
       return "/";
   }
+}
+
+/**
+ * Returns a guaranteed-accessible landing route for the given user or role,
+ * preventing redirect loops when a user's default role route was removed via custom page access.
+ */
+export function getDefaultRouteForUser(subject: RoleOrUserSubject): string {
+  const roleDefault = getDefaultRouteForRole(extractRole(subject));
+  if (canAccessRoute(subject, roleDefault)) {
+    return roleDefault;
+  }
+  for (const page of PAGE_ACCESS_CATALOG) {
+    if (canAccessRoute(subject, page.route)) {
+      return page.route;
+    }
+  }
+  return "/settings";
 }
 
 export type SettingsTeamGroupKey = "chairman" | "admissions" | "operation" | "other";
@@ -388,6 +616,8 @@ export interface PatchableTeamMember {
   role: Role;
   branch?: string;
   avatar?: string;
+  allowedPages?: PageAccessKey[] | null;
+  effectivePages?: PageAccessKey[];
   active: boolean;
 }
 
@@ -401,6 +631,8 @@ export interface MemberPatchResponsePayload {
     role?: string;
     branch?: string;
     avatar?: string;
+    allowedPages?: string[] | null;
+    effectivePages?: string[];
     active?: boolean;
   };
 }
@@ -441,6 +673,17 @@ export function reconcileMemberPatchResponse<T extends PatchableTeamMember>({
         ? payload.user.branch.trim()
         : previousMember.branch || ""
       : "";
+  const persistedAllowedPages =
+    persistedRole === "chairman"
+      ? null
+      : payload.user.allowedPages !== undefined
+      ? sanitizePageKeys(payload.user.allowedPages)
+      : previousMember.allowedPages ?? null;
+  const persistedEffectivePages =
+    payload.user.effectivePages !== undefined
+      ? sanitizePageKeys(payload.user.effectivePages) || resolveEffectivePages(persistedRole, persistedAllowedPages)
+      : resolveEffectivePages(persistedRole, persistedAllowedPages);
+
   const persistedMember: T = {
     ...previousMember,
     name: typeof payload.user.name === "string" ? payload.user.name : previousMember.name,
@@ -448,6 +691,8 @@ export function reconcileMemberPatchResponse<T extends PatchableTeamMember>({
     role: persistedRole,
     branch: persistedBranch,
     avatar: payload.user.avatar !== undefined ? payload.user.avatar : previousMember.avatar,
+    allowedPages: persistedAllowedPages,
+    effectivePages: persistedEffectivePages,
     active: payload.user.active !== undefined ? Boolean(payload.user.active) : previousMember.active,
   };
 
@@ -473,4 +718,3 @@ export function reconcileMemberPatchResponse<T extends PatchableTeamMember>({
 
   return { ok: true, member: persistedMember };
 }
-

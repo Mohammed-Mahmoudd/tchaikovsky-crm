@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  CONFIGURABLE_PAGE_KEYS,
   ROLE_OPTIONS,
   canAccessConversationInboxData,
   canAccessInbox,
@@ -10,7 +11,10 @@ import {
   canViewDirectorLeadInfoSidebarRole,
   formatRoleLabel,
   getDefaultRouteForRole,
+  getDefaultRouteForUser,
+  getEffectivePagesForUser,
   getRoleDisplayName,
+  hasPageAccess,
   isAdmissionRole,
   isAssignableForInbox,
   isAssignableRole,
@@ -21,6 +25,7 @@ import {
   normalizeRole,
   organizeTeamMembersByRole,
   reconcileMemberPatchResponse,
+  resolveEffectivePages,
 } from "./roles.ts";
 
 describe("CRM roles & permissions", () => {
@@ -278,6 +283,108 @@ describe("CRM roles & permissions", () => {
 
     assert.equal(canManageLabelScopeRole("marketing", "default"), false);
     assert.equal(canManageLabelScopeRole("marketing", "finance"), false);
+  });
+
+  it("applies custom per-user effectivePages while preserving Chairman full access and AI Agent isolation", () => {
+    // Chairman always keeps all pages + AI Agent regardless of overrides
+    const chairman = { role: "chairman", allowedPages: ["leads"], effectivePages: ["leads"] };
+    assert.deepEqual(getEffectivePagesForUser(chairman), CONFIGURABLE_PAGE_KEYS);
+    assert.equal(canAccessRoute(chairman, "/agent"), true);
+    assert.equal(canAccessRoute(chairman, "/finance-inbox"), true);
+    assert.equal(getDefaultRouteForUser(chairman), "/");
+
+    // Operation user granted custom access to Reports, Team Activities, and Finance Inbox
+    const customOp = {
+      role: "operation",
+      allowedPages: ["inbox_operation", "inbox_finance", "reports", "team_activities"],
+      effectivePages: ["inbox_operation", "inbox_finance", "reports", "team_activities"],
+    };
+    assert.equal(canAccessRoute(customOp, "/operation-inbox"), true);
+    assert.equal(canAccessRoute(customOp, "/finance-inbox"), true);
+    assert.equal(canAccessRoute(customOp, "/reports"), true);
+    assert.equal(canAccessRoute(customOp, "/team-performance"), true);
+    assert.equal(canAccessRoute(customOp, "/"), false);
+    assert.equal(canAccessRoute(customOp, "/agent"), false);
+    assert.equal(hasPageAccess(customOp, "agent"), false);
+    assert.equal(canAccessInbox(customOp, "finance"), true);
+    assert.equal(canAccessConversationInboxData(customOp, "admissions"), true);
+    assert.equal(canManageLabelScopeRole(customOp, "finance"), true);
+
+    // Admission Officer whose inbox_admissions was revoked falls back to first allowed page cleanly (no redirect loop)
+    const restrictedOfficer = {
+      role: "admission_officer",
+      allowedPages: ["leads", "follow_ups"],
+      effectivePages: ["leads", "follow_ups"],
+    };
+    assert.equal(canAccessRoute(restrictedOfficer, "/"), false);
+    assert.equal(canAccessRoute(restrictedOfficer, "/leads"), true);
+    assert.equal(canAccessRoute(restrictedOfficer, "/follow-ups"), true);
+    assert.equal(getDefaultRouteForUser(restrictedOfficer), "/leads");
+
+    // Precedence: user override > role policy > system default
+    assert.deepEqual(
+      resolveEffectivePages("operation", null, { operation: ["inbox_operation", "reports"] }),
+      ["inbox_operation", "reports"]
+    );
+    assert.deepEqual(
+      resolveEffectivePages("operation", ["inbox_operation", "auditions"], { operation: ["inbox_operation", "reports"] }),
+      ["inbox_operation", "auditions"]
+    );
+  });
+
+  it("reconciles allowedPages and effectivePages from PATCH responses", () => {
+    const prev = {
+      id: "u1",
+      name: "Sara",
+      email: "s@school.com",
+      role: "admission_officer",
+      allowedPages: null,
+      effectivePages: ["inbox_admissions"],
+      active: true,
+    };
+
+    const customRes = reconcileMemberPatchResponse({
+      previousMember: prev,
+      requestedRole: "admission_officer",
+      resOk: true,
+      payload: {
+        success: true,
+        user: {
+          id: "u1",
+          name: "Sara",
+          email: "s@school.com",
+          role: "admission_officer",
+          allowedPages: ["inbox_admissions", "reports"],
+          effectivePages: ["inbox_admissions", "reports"],
+          active: true,
+        },
+      },
+    });
+    assert.equal(customRes.ok, true);
+    assert.deepEqual(customRes.member.allowedPages, ["inbox_admissions", "reports"]);
+    assert.deepEqual(customRes.member.effectivePages, ["inbox_admissions", "reports"]);
+
+    // Promoting to chairman clears allowedPages and grants full effectivePages
+    const chairRes = reconcileMemberPatchResponse({
+      previousMember: customRes.member,
+      requestedRole: "chairman",
+      resOk: true,
+      payload: {
+        success: true,
+        user: {
+          id: "u1",
+          name: "Sara",
+          email: "s@school.com",
+          role: "chairman",
+          allowedPages: null,
+          effectivePages: [...CONFIGURABLE_PAGE_KEYS],
+          active: true,
+        },
+      },
+    });
+    assert.equal(chairRes.ok, true);
+    assert.equal(chairRes.member.allowedPages, null);
+    assert.deepEqual(chairRes.member.effectivePages, CONFIGURABLE_PAGE_KEYS);
   });
 });
 

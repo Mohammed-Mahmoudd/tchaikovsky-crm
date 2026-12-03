@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth } from "../components/AuthProvider";
+import { useAuth, getDefaultRouteForUser } from "../components/AuthProvider";
 import { getLogoutReasonMessage } from "../utils/authSessionNotice";
 
 export default function LoginPage() {
@@ -25,9 +25,9 @@ export default function LoginPage() {
     });
   }, []);
 
-  // Already logged in → go to inbox
+  // Already logged in → go to user's first accessible landing page
   useEffect(() => {
-    if (!loading && user) router.replace("/");
+    if (!loading && user) router.replace(getDefaultRouteForUser(user));
   }, [loading, user, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {

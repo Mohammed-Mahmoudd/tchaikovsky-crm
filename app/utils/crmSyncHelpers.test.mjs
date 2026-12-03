@@ -19,11 +19,22 @@ import {
 
 describe("crmSyncHelpers", () => {
   it("detects identical vs changed auth user objects", () => {
-    const a = { id: "u1", name: "Sara", email: "s@t.com", role: "admission_officer", branch: "Riyadh", avatar: "" };
-    const b = { ...a };
+    const a = {
+      id: "u1",
+      name: "Sara",
+      email: "s@t.com",
+      role: "admission_officer",
+      branch: "Riyadh",
+      avatar: "",
+      allowedPages: null,
+      effectivePages: ["inbox_admissions", "leads"],
+    };
+    const b = { ...a, effectivePages: ["inbox_admissions", "leads"] };
     assert.equal(areAuthUsersEqual(a, b), true);
     assert.equal(areAuthUsersEqual(a, { ...a, role: "chairman" }), false);
     assert.equal(areAuthUsersEqual(a, { ...a, avatar: "data:image/png;base64,abc" }), false);
+    assert.equal(areAuthUsersEqual(a, { ...a, allowedPages: ["inbox_admissions", "reports"] }), false);
+    assert.equal(areAuthUsersEqual(a, { ...a, effectivePages: ["inbox_admissions", "leads", "reports"] }), false);
     assert.equal(areAuthUsersEqual(null, a), false);
     assert.equal(areAuthUsersEqual(null, null), true);
   });

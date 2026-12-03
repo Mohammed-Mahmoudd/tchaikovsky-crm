@@ -69,7 +69,7 @@ export function ConversationDetailsSidebar({
     : isFinanceConv
     ? isFinance || isChairman
     : isAdmission || isChairman;
-  const canViewTeamActivity = isChairman || canAccessRoute(user?.role, "/team-performance");
+  const canViewTeamActivity = isChairman || canAccessRoute(user, "/team-performance");
   const { branchGroups } = useBranches();
 
   const isJoiningLater =

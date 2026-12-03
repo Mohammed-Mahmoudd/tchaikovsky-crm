@@ -109,11 +109,11 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
   const navEntries = useMemo(
     () =>
       buildSidebarNav({
-        canAccess: (href) => canAccessRoute(user?.role, href),
+        canAccess: (href) => canAccessRoute(user, href),
         isChairman: normalizeRole(user?.role) === 'chairman',
         badgeCounts,
       }),
-    [user?.role, badgeCounts]
+    [user, badgeCounts]
   );
 
   const warmAgentWorkspace = useCallback(() => {
@@ -191,13 +191,13 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     const results: typeof conversations = [];
     for (let i = 0; i < conversations.length; i += 1) {
       const c = conversations[i];
-      if (canAccessInbox(user?.role, resolveConvInboxMode(c)) && matchLeadSearch(c, q, labelNameMap)) {
+      if (canAccessInbox(user, resolveConvInboxMode(c)) && matchLeadSearch(c, q, labelNameMap)) {
         results.push(c);
         if (results.length >= 6) break;
       }
     }
     return results;
-  }, [conversations, deferredSearchQuery, labelNameMap, user?.role]);
+  }, [conversations, deferredSearchQuery, labelNameMap, user]);
 
   // Close dropdowns/flyouts on click outside
   useEffect(() => {
@@ -309,16 +309,21 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     [openChat, handleCloseNavigationOverlays]
   );
 
+  const resolveDefaultInboxPath = () => {
+    if (isOperationRole(user?.role) && canAccessRoute(user, '/operation-inbox')) return '/operation-inbox';
+    if (isFinanceRole(user?.role) && canAccessRoute(user, '/finance-inbox')) return '/finance-inbox';
+    if (canAccessRoute(user, '/')) return '/';
+    if (canAccessRoute(user, '/operation-inbox')) return '/operation-inbox';
+    if (canAccessRoute(user, '/finance-inbox')) return '/finance-inbox';
+    return '/';
+  };
+
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    const defaultInboxPath = isOperationRole(user?.role)
-      ? '/operation-inbox'
-      : isFinanceRole(user?.role)
-      ? '/finance-inbox'
-      : '/';
+    const defaultInboxPath = resolveDefaultInboxPath();
     if (e.key === 'Enter') {
       if (sidebarMatches.length > 0) {
         handleSelectLead(sidebarMatches[0].id);
-      } else if (pathname !== defaultInboxPath && canAccessRoute(user?.role, defaultInboxPath)) {
+      } else if (pathname !== defaultInboxPath && canAccessRoute(user, defaultInboxPath)) {
         markTeamSidebarNavigation();
         router.push(defaultInboxPath);
         setIsDropdownOpen(false);
@@ -354,11 +359,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     return match ?? null;
   }, [activeRailFlyout, navEntries]);
 
-  const fallbackInboxPath = isOperationRole(user?.role)
-    ? '/operation-inbox'
-    : isFinanceRole(user?.role)
-    ? '/finance-inbox'
-    : '/';
+  const fallbackInboxPath = resolveDefaultInboxPath();
+  const canOpenFallbackInbox = canAccessRoute(user, fallbackInboxPath);
 
   const renderSearchResults = () => (
     <>
@@ -386,7 +388,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                 />
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                {resolveConvInboxMode(lead) === 'operation' && canAccessRoute(user?.role, '/') && (
+                {resolveConvInboxMode(lead) === 'operation' && canAccessRoute(user, '/') && (
                   <span
                     className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
                     style={{
@@ -397,7 +399,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                     Ops
                   </span>
                 )}
-                {resolveConvInboxMode(lead) === 'finance' && canAccessRoute(user?.role, '/') && (
+                {resolveConvInboxMode(lead) === 'finance' && canAccessRoute(user, '/') && (
                   <span
                     className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
                     style={{
@@ -441,7 +443,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
               </div>
             </button>
           ))}
-          {pathname !== fallbackInboxPath && (
+          {pathname !== fallbackInboxPath && canOpenFallbackInbox && (
             <button
               type="button"
               onClick={() => {
@@ -780,7 +782,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                 {theme === 'dark' ? <Moon className="w-[17px] h-[17px]" /> : <Sun className="w-[17px] h-[17px]" />}
               </button>
 
-              {canAccessRoute(user?.role, '/settings') && (
+              {canAccessRoute(user, '/settings') && (
                 <Link
                   href="/settings"
                   onClick={() => {
@@ -907,7 +909,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                   </div>
                 </Link>
 
-                {canAccessRoute(user?.role, '/settings') && (
+                {canAccessRoute(user, '/settings') && (
                   <Link
                     href="/settings"
                     onClick={() => {

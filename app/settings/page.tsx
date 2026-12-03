@@ -1,9 +1,23 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth, Role, ROLE_OPTIONS, getRoleDisplayName, normalizeRole, canManageTeamRole, canAccessRoute, isOperationRole } from "../components/AuthProvider";
+import {
+  useAuth,
+  Role,
+  ROLE_OPTIONS,
+  PAGE_ACCESS_CATALOG,
+  getRoleDisplayName,
+  normalizeRole,
+  canManageTeamRole,
+  canAccessRoute,
+  isOperationRole,
+  getSystemDefaultPagesForRole,
+  type PageAccessKey,
+  type RoleAccessPolicySummary,
+} from "../components/AuthProvider";
 import { organizeTeamMembersByRole, reconcileMemberPatchResponse } from "../utils/roles";
+import { PageAccessSelector } from "../components/PageAccessSelector";
 import { resolveAgentRouteFromHash } from "../utils/agentWorkspaceCache";
 import { useCRM } from "../context/CRMContext";
 import { useBranches } from "../lib/branches";
@@ -25,6 +39,8 @@ interface TeamMember {
   role: Role;
   branch?: string;
   avatar?: string;
+  allowedPages?: PageAccessKey[] | null;
+  effectivePages?: PageAccessKey[];
   active: boolean;
 }
 
@@ -147,9 +163,15 @@ export default function SettingsPage() {
   const [editActive, setEditActive] = useState(true);
   const [editAvatar, setEditAvatar] = useState("");
   const [editPassword, setEditPassword] = useState("");
+  const [editPageMode, setEditPageMode] = useState<"role_default" | "custom">("role_default");
+  const [editCustomPages, setEditCustomPages] = useState<PageAccessKey[]>([]);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const editFileInputRef = useRef<HTMLInputElement>(null);
+  const editAccessSectionRef = useRef<HTMLDivElement>(null);
+
+  // Role default page access policies (Chairman only)
+  const [rolePolicies, setRolePolicies] = useState<RoleAccessPolicySummary[]>([]);
 
   // Deactivate confirmation state
   const [deactivatingMember, setDeactivatingMember] = useState<TeamMember | null>(null);
@@ -187,9 +209,9 @@ export default function SettingsPage() {
   } = useCRM();
   const isOperation = isOperationRole(user?.role);
   const canUseInboxNotifications =
-    canAccessRoute(user?.role, "/") ||
-    canAccessRoute(user?.role, "/operation-inbox") ||
-    canAccessRoute(user?.role, "/finance-inbox");
+    canAccessRoute(user, "/") ||
+    canAccessRoute(user, "/operation-inbox") ||
+    canAccessRoute(user, "/finance-inbox");
   const [pushStatus, setPushStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const pushStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -431,38 +453,84 @@ export default function SettingsPage() {
   ]);
 
   // Fetch team
-  useEffect(() => {
-    let ignore = false;
-    async function loadTeam() {
-      if (!canManageTeam) {
-        if (!ignore) setLoadingTeam(false);
-        return;
-      }
-      try {
-        const res = await authFetch("/crm-api/auth/users");
-        const data = res.ok ? await res.json().catch(() => null) : null;
-        if (!ignore) {
-          if (data?.success && Array.isArray(data.users)) {
-            setTeam(data.users);
-            if (typeof data.maxSeats === "number") {
-              setMaxSeats(data.maxSeats);
-            }
-          } else {
-            setTeam([]);
-          }
-        }
-      } catch {
-        if (!ignore) setTeam([]);
-      } finally {
-        if (!ignore) setLoadingTeam(false);
-      }
+  const loadTeam = useCallback(async () => {
+    if (!canManageTeam) {
+      setLoadingTeam(false);
+      return;
     }
-
-    loadTeam();
-    return () => {
-      ignore = true;
-    };
+    try {
+      const res = await authFetch("/crm-api/auth/users");
+      const data = res.ok ? await res.json().catch(() => null) : null;
+      if (data?.success && Array.isArray(data.users)) {
+        setTeam(data.users);
+        if (typeof data.maxSeats === "number") {
+          setMaxSeats(data.maxSeats);
+        }
+      } else {
+        setTeam([]);
+      }
+    } catch {
+      setTeam([]);
+    } finally {
+      setLoadingTeam(false);
+    }
   }, [canManageTeam, authFetch]);
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        void loadTeam();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadTeam]);
+
+  // Fetch role access policies (Chairman only)
+  const loadRolePolicies = useCallback(async () => {
+    if (!isChairman) {
+      setRolePolicies([]);
+      return;
+    }
+    try {
+      const res = await authFetch("/crm-api/auth/role-access");
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success && Array.isArray(data.roles)) {
+        setRolePolicies(data.roles);
+      }
+    } catch {
+      // Keep system defaults when role-access lookup fails
+    }
+  }, [isChairman, authFetch]);
+
+  useEffect(() => {
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        void loadRolePolicies();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadRolePolicies]);
+
+  const getRoleDefaultPages = useCallback(
+    (role: Role): PageAccessKey[] => {
+      const norm = normalizeRole(role);
+      if (norm === "chairman") {
+        return getSystemDefaultPagesForRole("chairman");
+      }
+      const policy = rolePolicies.find((p) => p.role === norm);
+      if (policy && policy.pages.length > 0) {
+        return [...policy.pages];
+      }
+      return getSystemDefaultPagesForRole(norm);
+    },
+    [rolePolicies]
+  );
 
   // Save profile name
   const handleSaveName = async () => {
@@ -652,7 +720,13 @@ export default function SettingsPage() {
           role: reconciled.member.role,
           branch: reconciled.member.branch,
           avatar: reconciled.member.avatar,
+          allowedPages: reconciled.member.allowedPages,
+          effectivePages: reconciled.member.effectivePages,
         });
+      }
+
+      if (isChairman) {
+        void loadRolePolicies();
       }
 
       const roleLabel = getRoleDisplayName(reconciled.member.role);
@@ -683,9 +757,16 @@ export default function SettingsPage() {
   const handleOpenEdit = (
     member: TeamMember,
     overrideRole?: Role,
-    requireBranchPrompt = false
+    requireBranchPrompt = false,
+    focusPageAccess = false
   ) => {
     const resolvedRole = overrideRole ?? normalizeRole(member.role);
+    const normResolved = normalizeRole(resolvedRole);
+    const hasCustomPages =
+      normResolved !== "chairman" &&
+      !overrideRole &&
+      Array.isArray(member.allowedPages) &&
+      member.allowedPages.length > 0;
     setEditingMember(member);
     setEditName(member.name);
     setEditEmail(member.email);
@@ -695,7 +776,18 @@ export default function SettingsPage() {
     setEditActive(member.active);
     setEditAvatar(member.avatar || "");
     setEditPassword("");
+    setEditPageMode(hasCustomPages ? "custom" : "role_default");
+    setEditCustomPages(
+      hasCustomPages && member.allowedPages
+        ? [...member.allowedPages]
+        : getRoleDefaultPages(normResolved)
+    );
     setEditError(null);
+    if (focusPageAccess) {
+      requestAnimationFrame(() => {
+        editAccessSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
   };
 
   // Save edit modal
@@ -706,7 +798,8 @@ export default function SettingsPage() {
 
     const trimmedName = editName.trim();
     const trimmedEmail = editEmail.trim().toLowerCase();
-    const trimmedBranch = editRole === "enrollment_director" ? editBranch.trim() : "";
+    const normEditRole = normalizeRole(editRole);
+    const trimmedBranch = normEditRole === "enrollment_director" ? editBranch.trim() : "";
 
     if (!trimmedName) {
       setEditError("Name is required.");
@@ -716,8 +809,12 @@ export default function SettingsPage() {
       setEditError("A valid email address is required.");
       return;
     }
-    if (editRole === "enrollment_director" && !trimmedBranch) {
+    if (normEditRole === "enrollment_director" && !trimmedBranch) {
       setEditError("Please select which branch this Enrollment Director handles.");
+      return;
+    }
+    if (isChairman && normEditRole !== "chairman" && editPageMode === "custom" && editCustomPages.length === 0) {
+      setEditError("Select at least one page for this user.");
       return;
     }
     if (editPassword && editPassword.length < 6) {
@@ -741,6 +838,7 @@ export default function SettingsPage() {
         active: boolean;
         password?: string;
         avatar?: string;
+        allowedPages?: PageAccessKey[] | null;
       } = {
         name: trimmedName,
         email: trimmedEmail,
@@ -749,6 +847,15 @@ export default function SettingsPage() {
         active: editActive,
         avatar: editAvatar,
       };
+
+      if (isChairman) {
+        payload.allowedPages =
+          normEditRole === "chairman"
+            ? null
+            : editPageMode === "custom"
+            ? editCustomPages
+            : null;
+      }
 
       if (editPassword.trim()) {
         payload.password = editPassword.trim();
@@ -763,7 +870,7 @@ export default function SettingsPage() {
       const reconciled = reconcileMemberPatchResponse({
         previousMember: editingMember,
         requestedRole: editRole,
-        requestedBranch: editRole === "enrollment_director" ? trimmedBranch : undefined,
+        requestedBranch: normEditRole === "enrollment_director" ? trimmedBranch : undefined,
         resOk: res.ok,
         payload: data,
       });
@@ -782,11 +889,16 @@ export default function SettingsPage() {
             role: persisted.role,
             branch: persisted.branch,
             avatar: persisted.avatar,
+            allowedPages: persisted.allowedPages,
+            effectivePages: persisted.effectivePages,
           });
         }
       }
 
       if (reconciled.ok) {
+        if (isChairman) {
+          void loadRolePolicies();
+        }
         setTeamStatus({ ok: true, msg: `User ${reconciled.member.name} updated successfully.` });
         setTimeout(() => {
           setTeamStatus((curr) => (curr?.ok ? null : curr));
@@ -827,6 +939,9 @@ export default function SettingsPage() {
         setTeam((prev) =>
           prev.map((m) => (m.id === deactivatingMember.id ? { ...m, active: false } : m))
         );
+        if (isChairman) {
+          void loadRolePolicies();
+        }
         setAddStatus({
           ok: true,
           msg:
@@ -867,6 +982,9 @@ export default function SettingsPage() {
         const deletedName = deletingMember.name;
         const unassignedCount = Number(data.unassignedCount || 0);
         setTeam((prev) => prev.filter((m) => m.id !== deletingMember.id));
+        if (isChairman) {
+          void loadRolePolicies();
+        }
         if (unassignedCount > 0) {
           refreshConversations();
         }
@@ -935,6 +1053,9 @@ export default function SettingsPage() {
       const data = await res.json();
       if (data.success && data.user) {
         setTeam((prev) => [...prev, { ...data.user, active: true }]);
+        if (isChairman) {
+          void loadRolePolicies();
+        }
         setAddStatus({
           ok: true,
           msg: `User ${newName} added as ${getRoleDisplayName(newRole)}${trimmedNewBranch ? ` (${trimmedNewBranch})` : ""}!`,
@@ -1026,7 +1147,7 @@ export default function SettingsPage() {
           <div
             role="tablist"
             aria-label="Settings sections"
-            className="flex items-center gap-1 p-0.5 rounded-[8px]"
+            className="flex items-center flex-wrap gap-1 p-0.5 rounded-[8px]"
             style={{ background: "var(--bg-pill)", border: "1px solid var(--border-input)" }}
           >
             <button
@@ -1504,6 +1625,18 @@ export default function SettingsPage() {
                           Deactivated
                         </span>
                       )}
+                      {!isChairmanMember && Array.isArray(member.allowedPages) && member.allowedPages.length > 0 && (
+                        <span
+                          className="text-[10px] px-1.5 py-0.5 rounded-[4px] font-medium"
+                          style={{
+                            background: "var(--bg-selected)",
+                            color: "var(--bg-banner)",
+                            border: "1px solid var(--border-main)",
+                          }}
+                        >
+                          Custom · {member.allowedPages.length} {member.allowedPages.length === 1 ? "page" : "pages"}
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] truncate mt-0.5" style={{ color: "var(--text-secondary)" }}>
                       {member.email} · <span>{getRoleDisplayName(member.role)}</span>
@@ -1626,6 +1759,18 @@ export default function SettingsPage() {
                           >
                             Edit
                           </button>
+
+                          {/* Page access (Chairman on non-Chairman users) */}
+                          {userIsChairman && !isChairmanMember && (
+                            <button
+                              type="button"
+                              onClick={() => { setOpenMenuId(null); handleOpenEdit(member, undefined, false, true); }}
+                              className="w-full text-left px-3 py-1.5 text-[12px] transition-colors cursor-pointer hover:bg-[var(--bg-hover)] whitespace-nowrap"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              Page access
+                            </button>
+                          )}
 
                           {/* Divider */}
                           <div className="my-1" style={{ borderTop: "1px solid var(--border-main)" }} />
@@ -2563,7 +2708,10 @@ export default function SettingsPage() {
           onClick={() => { if (!editSaving) setEditingMember(null); }}
         >
           <div
-            className="w-full max-w-[420px] rounded-xl shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-user-modal-title"
+            className="w-full max-w-[520px] max-h-[90dvh] flex flex-col overflow-hidden rounded-xl shadow-xl"
             style={{
               background: "var(--bg-card)",
               border: "1px solid var(--border-main)",
@@ -2572,11 +2720,11 @@ export default function SettingsPage() {
           >
             {/* Modal header */}
             <div
-              className="flex items-center justify-between px-5 py-4"
+              className="flex items-center justify-between px-5 py-4 shrink-0"
               style={{ borderBottom: "1px solid var(--border-main)" }}
             >
               <div>
-                <p className="text-[13px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                <p id="edit-user-modal-title" className="text-[13px] font-semibold" style={{ color: "var(--text-primary)" }}>
                   Edit user
                 </p>
                 <p className="text-[11px] mt-0.5" style={{ color: "var(--text-secondary)" }}>
@@ -2596,7 +2744,8 @@ export default function SettingsPage() {
             </div>
 
             {/* Modal form */}
-            <form onSubmit={handleSaveEdit} className="px-5 py-4 space-y-3.5">
+            <form onSubmit={handleSaveEdit} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5" style={{ WebkitOverflowScrolling: "touch" }}>
               {/* Profile picture (Chairman only) */}
               {isChairman && (
                 <div>
@@ -2719,10 +2868,17 @@ export default function SettingsPage() {
                   value={editRole}
                   onChange={(e) => {
                     const nextRole = e.target.value as Role;
+                    const normNext = normalizeRole(nextRole);
                     setEditRole(nextRole);
-                    if (nextRole !== "enrollment_director") {
+                    if (normNext !== "enrollment_director") {
                       setEditBranch("");
                       setEditNeedsBranchPrompt(false);
+                    }
+                    if (normNext === "chairman") {
+                      setEditPageMode("role_default");
+                      setEditCustomPages(getRoleDefaultPages("chairman"));
+                    } else if (editPageMode === "role_default") {
+                      setEditCustomPages(getRoleDefaultPages(normNext));
                     }
                   }}
                   disabled={editSaving}
@@ -2763,6 +2919,129 @@ export default function SettingsPage() {
                       ? "Choose which branch this Enrollment Director is in charge of before saving."
                       : "Only auditions booked in this branch will be visible to this user."}
                   </p>
+                </div>
+              )}
+
+              {/* Page access (Chairman only) */}
+              {isChairman && (
+                <div
+                  ref={editAccessSectionRef}
+                  className="rounded-[8px] p-3 space-y-2.5"
+                  style={{
+                    background: "var(--bg-panel)",
+                    border: "1px solid var(--border-main)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <p className="text-[11.5px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                        Page access
+                      </p>
+                      <p className="text-[10.5px] mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                        {normalizeRole(editRole) === "chairman"
+                          ? "Chairman accounts always keep full access to every page."
+                          : "Use the role default or choose custom pages for this user."}
+                      </p>
+                    </div>
+                  </div>
+
+                  {normalizeRole(editRole) === "chairman" ? (
+                    <p
+                      className="text-[11px] rounded-md px-2.5 py-2"
+                      style={{
+                        background: "var(--bg-input)",
+                        border: "1px solid var(--border-input)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      All CRM pages, AI Agent, Team management, and Access controls remain enabled for Chairman accounts.
+                    </p>
+                  ) : (
+                    <>
+                      <div
+                        role="radiogroup"
+                        aria-label="User page access mode"
+                        className="grid grid-cols-2 gap-1 p-0.5 rounded-[7px]"
+                        style={{
+                          background: "var(--bg-pill)",
+                          border: "1px solid var(--border-input)",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={editPageMode === "role_default"}
+                          disabled={editSaving}
+                          onClick={() => {
+                            setEditPageMode("role_default");
+                            setEditCustomPages(getRoleDefaultPages(editRole));
+                          }}
+                          className="min-h-[34px] px-2.5 rounded-[5px] text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                          style={
+                            editPageMode === "role_default"
+                              ? { background: "var(--bg-banner)", color: "#ffffff" }
+                              : { background: "transparent", color: "var(--text-secondary)" }
+                          }
+                        >
+                          Use role default
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={editPageMode === "custom"}
+                          disabled={editSaving}
+                          onClick={() => {
+                            setEditPageMode("custom");
+                            if (editCustomPages.length === 0) {
+                              setEditCustomPages(getRoleDefaultPages(editRole));
+                            }
+                          }}
+                          className="min-h-[34px] px-2.5 rounded-[5px] text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                          style={
+                            editPageMode === "custom"
+                              ? { background: "var(--bg-banner)", color: "#ffffff" }
+                              : { background: "transparent", color: "var(--text-secondary)" }
+                          }
+                        >
+                          Custom pages
+                        </button>
+                      </div>
+
+                      {editPageMode === "role_default" ? (
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap gap-1">
+                            {getRoleDefaultPages(editRole).map((pageKey) => {
+                              const def = PAGE_ACCESS_CATALOG.find((p) => p.key === pageKey);
+                              return (
+                                <span
+                                  key={pageKey}
+                                  className="inline-flex items-center px-2 py-0.5 rounded text-[10.5px] font-medium"
+                                  style={{
+                                    background: "var(--bg-input)",
+                                    border: "1px solid var(--border-input)",
+                                    color: "var(--text-primary)",
+                                  }}
+                                >
+                                  {def ? def.label : pageKey}
+                                </span>
+                              );
+                            })}
+                          </div>
+                          <p className="text-[10.5px]" style={{ color: "var(--text-muted)" }}>
+                            Inherits {getRoleDisplayName(editRole)} defaults. Changes to the role update this user automatically.
+                          </p>
+                        </div>
+                      ) : (
+                        <PageAccessSelector
+                          selectedPages={editCustomPages}
+                          onChange={setEditCustomPages}
+                          role={normalizeRole(editRole)}
+                          disabled={editSaving}
+                          compact
+                        />
+                      )}
+                    </>
+                  )}
                 </div>
               )}
 
@@ -2837,17 +3116,21 @@ export default function SettingsPage() {
               {editError && (
                 <p className="text-[11px] font-medium text-[#FF3B30]">{editError}</p>
               )}
+              </div>
 
               {/* Actions */}
               <div
-                className="flex items-center justify-end gap-2 pt-1"
-                style={{ borderTop: "1px solid var(--border-main)", paddingTop: "12px" }}
+                className="flex items-center justify-end gap-2 px-5 py-3 shrink-0"
+                style={{
+                  borderTop: "1px solid var(--border-main)",
+                  background: "var(--bg-card)",
+                }}
               >
                 <button
                   type="button"
                   onClick={() => { if (!editSaving) setEditingMember(null); }}
                   disabled={editSaving}
-                  className="h-[30px] px-4 text-[12px] font-medium rounded-[6px] transition-colors cursor-pointer disabled:opacity-40"
+                  className="h-[34px] px-4 text-[12px] font-medium rounded-[6px] transition-colors cursor-pointer disabled:opacity-40"
                   style={{
                     background: "var(--bg-card)",
                     border: "1px solid var(--border-main)",
@@ -2859,7 +3142,8 @@ export default function SettingsPage() {
                 <button
                   type="submit"
                   disabled={editSaving}
-                  className="h-[30px] px-4 text-[12px] font-medium text-white bg-[#0066FF] rounded-[6px] hover:bg-blue-700 transition-colors cursor-pointer disabled:opacity-60"
+                  className="h-[34px] px-4 text-[12px] font-medium text-white rounded-[6px] transition-opacity hover:opacity-90 cursor-pointer disabled:opacity-60"
+                  style={{ background: "var(--bg-banner)" }}
                 >
                   {editSaving ? "Saving…" : "Save changes"}
                 </button>

@@ -15,13 +15,27 @@ import {
 } from "../utils/authSessionNotice";
 import {
   type CanonicalRole,
+  type ConfigurableRole,
   type Role,
   type RoleOption,
   type InboxScope,
+  type PageAccessKey,
+  type PageAccessGroup,
+  type PageAccessDefinition,
+  type RoleAccessPolicySummary,
+  type UserAccessSubject,
   ROLE_OPTIONS,
+  CONFIGURABLE_ROLES,
+  PAGE_ACCESS_CATALOG,
+  CONFIGURABLE_PAGE_KEYS,
+  DEFAULT_ROLE_PAGES,
   normalizeRole,
   getRoleDisplayName,
   formatRoleLabel,
+  getSystemDefaultPagesForRole,
+  resolveEffectivePages,
+  getEffectivePagesForUser,
+  hasPageAccess,
   isReadOnlyRole,
   canManageTeamRole,
   isDirectorOrChairmanRole,
@@ -43,18 +57,33 @@ import {
   isAssignableForInbox,
   canAccessRoute,
   getDefaultRouteForRole,
+  getDefaultRouteForUser,
 } from "../utils/roles";
 
 export {
   type CanonicalRole,
+  type ConfigurableRole,
   type Role,
   type RoleOption,
   type InboxScope,
+  type PageAccessKey,
+  type PageAccessGroup,
+  type PageAccessDefinition,
+  type RoleAccessPolicySummary,
+  type UserAccessSubject,
   type LogoutReason,
   ROLE_OPTIONS,
+  CONFIGURABLE_ROLES,
+  PAGE_ACCESS_CATALOG,
+  CONFIGURABLE_PAGE_KEYS,
+  DEFAULT_ROLE_PAGES,
   normalizeRole,
   getRoleDisplayName,
   formatRoleLabel,
+  getSystemDefaultPagesForRole,
+  resolveEffectivePages,
+  getEffectivePagesForUser,
+  hasPageAccess,
   isReadOnlyRole,
   canManageTeamRole,
   isDirectorOrChairmanRole,
@@ -76,6 +105,7 @@ export {
   isAssignableForInbox,
   canAccessRoute,
   getDefaultRouteForRole,
+  getDefaultRouteForUser,
 };
 
 export interface AuthUser {
@@ -85,6 +115,8 @@ export interface AuthUser {
   role: Role;
   branch?: string;
   avatar?: string;
+  allowedPages?: PageAccessKey[] | null;
+  effectivePages?: PageAccessKey[];
 }
 
 interface AuthContextValue {
