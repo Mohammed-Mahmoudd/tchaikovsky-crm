@@ -105,6 +105,7 @@ import {
 } from "../utils/auditionSchedule";
 import {
   buildConfirmedReplyMessages,
+  getWhatsAppEditEligibility,
   getWhatsAppGhostDisplayMode,
 } from "../utils/conversationMessages";
 import {
@@ -1297,6 +1298,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   const [editingMessage, setEditingMessage] = useState<{
     id: string;
     text: string;
+    isMediaCaption?: boolean;
+    mediaLabel?: "Photo" | "Video" | "Document";
     mentions?: MessageMention[];
     mentionAll?: boolean;
   } | null>(null);
@@ -1921,7 +1924,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         if (activeChatIdRef.current === originChatId) {
           setSendError({
             title: "Could not edit message",
-            message: res.error || "WhatsApp only allows editing messages within 15 minutes of sending.",
+            message: res.error || "WhatsApp could not apply this edit.",
+            actionHint: res.actionHint,
           });
         }
         return false;
@@ -1931,7 +1935,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       }
       return true;
     },
-    [activeConv, isReadOnly, editMessage]
+    [activeConv, isReadOnly, editMessage, setEditingMessage, setSendError]
   );
 
   const handleConfirmUnsendMessage = useCallback(async () => {
@@ -1999,14 +2003,18 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       setActiveReactionMenu(null);
       setFullEmojiMenu(null);
       setReplyingTo(null);
+      setSendError(null);
+      const eligibility = getWhatsAppEditEligibility(msg, activeConvRef.current?.channel || "WA");
       setEditingMessage({
         id: msg.id,
-        text: msg.text,
+        text: eligibility.initialText,
+        isMediaCaption: eligibility.isMediaCaption,
+        mediaLabel: eligibility.mediaLabel,
         mentions: msg.mentions,
         mentionAll: msg.mentionAll,
       });
     },
-    [setEditingMessage, setReplyingTo]
+    [setEditingMessage, setReplyingTo, setSendError]
   );
 
   const handleStartUnsendMessage = useCallback(

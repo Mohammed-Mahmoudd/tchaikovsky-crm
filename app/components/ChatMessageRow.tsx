@@ -24,6 +24,7 @@ import { WHATSAPP_QUICK_REACTIONS } from "../utils/emojiQuick";
 import { formatChatMessageTooltip } from "../utils/time";
 import { renderWhatsAppText } from "../utils/messageFormatting";
 import {
+  getWhatsAppEditEligibility,
   getWhatsAppGhostDisplayMode,
   isMediaAttachmentLike,
   isPlaceholderMessageText,
@@ -43,7 +44,6 @@ const VoiceNotePlayer = dynamic(
   { ssr: false }
 );
 
-const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 
 interface MessageAttachmentRecord {
@@ -172,13 +172,13 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
 
   const isDeletedMsg = Boolean(msg.isDeleted);
   const now = Date.now();
-  const canEditThisMessage =
-    !isReadOnly &&
-    !isDeletedMsg &&
-    !msg.isIncoming &&
-    showPlainText &&
-    channel === "WA" &&
-    (!msg.timestamp || now - msg.timestamp <= FIFTEEN_MINUTES_MS);
+  const editEligibility = getWhatsAppEditEligibility(msg, channel, now);
+  const canEditThisMessage = !isReadOnly && editEligibility.canEdit;
+  const editButtonLabel = editEligibility.isMediaCaption
+    ? editEligibility.initialText
+      ? "Edit caption"
+      : "Add caption"
+    : "Edit message";
   const canUnsendThisMessage =
     !isReadOnly &&
     !isDeletedMsg &&
@@ -864,7 +864,8 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                   e.stopPropagation();
                   onStartEdit(msg);
                 }}
-                title="Edit message"
+                title={editButtonLabel}
+                aria-label={editButtonLabel}
                 className="p-1.5 rounded-full border border-transparent hover:border-[#0066FF] transition-colors cursor-pointer"
                 style={{ color: isEditingThis ? "#0066FF" : "var(--text-secondary)" }}
               >

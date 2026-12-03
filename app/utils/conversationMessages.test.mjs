@@ -4,16 +4,19 @@ import {
   buildConfirmedReplyMessages,
   computeUnreadFromMessages,
   getLastRealMessageDirection,
+  getWhatsAppEditEligibility,
   getWhatsAppGhostDisplayMode,
   isAutomatedTemplateMsg,
   isLastMessageFromLead,
   isPlaceholderMessageText,
+  isPlaceholderWhatsAppMessageId,
   isRealSenderName,
   isTemplateFallbackPlaceholder,
   mergeExistingMessageFromSse,
   resolveEffectiveUnreadCount,
   resolvePreferredSenderName,
   shouldRenderLegacyTemplateFallback,
+  WHATSAPP_EDIT_WINDOW_MS,
 } from "./conversationMessages.ts";
 
 describe("conversationMessages", () => {
@@ -265,6 +268,118 @@ describe("conversationMessages", () => {
     assert.equal(getWhatsAppGhostDisplayMode({ text: "", attachments: [], isDeleted: true }, "WA"), "normal");
     assert.equal(getWhatsAppGhostDisplayMode({ text: "Yess", attachments: [] }, "WA"), "normal");
     assert.equal(getWhatsAppGhostDisplayMode({ text: "", attachments: [] }, "FB"), "normal");
+  });
+
+  it("evaluates WhatsApp edit eligibility for text, media captions, captionless media, and non-editable types", () => {
+    const now = 1_800_000_000_000;
+    const base = {
+      id: "3EB0C0887D06069C093CA8",
+      timestamp: now - 60_000,
+      isIncoming: false,
+      isDeleted: false,
+    };
+
+    // Plain text
+    assert.deepEqual(
+      getWhatsAppEditEligibility({ ...base, text: "Hello Sarah", attachments: [] }, "WA", now),
+      { canEdit: true, isMediaCaption: false, initialText: "Hello Sarah" }
+    );
+
+    // Captioned image
+    assert.deepEqual(
+      getWhatsAppEditEligibility(
+        {
+          ...base,
+          text: "Chapter 1_Gate Opens at 6:30PM",
+          attachments: [{ type: "image", waMediaType: "image", fileName: "concert.jpg", mimeType: "image/jpeg" }],
+        },
+        "WA",
+        now
+      ),
+      { canEdit: true, isMediaCaption: true, mediaLabel: "Photo", initialText: "Chapter 1_Gate Opens at 6:30PM" }
+    );
+
+    // Captionless image (pre-fills empty string instead of "Photo")
+    assert.deepEqual(
+      getWhatsAppEditEligibility(
+        {
+          ...base,
+          text: "Photo",
+          attachments: [{ type: "image", waMediaType: "image", fileName: "concert.jpg", mimeType: "image/jpeg" }],
+        },
+        "WA",
+        now
+      ),
+      { canEdit: true, isMediaCaption: true, mediaLabel: "Photo", initialText: "" }
+    );
+
+    // Captionless PDF (pre-fills empty string instead of filename)
+    assert.deepEqual(
+      getWhatsAppEditEligibility(
+        {
+          ...base,
+          text: "schedule.pdf",
+          attachments: [{ type: "file", waMediaType: "document", fileName: "schedule.pdf", mimeType: "application/pdf" }],
+        },
+        "WA",
+        now
+      ),
+      { canEdit: true, isMediaCaption: true, mediaLabel: "Document", initialText: "" }
+    );
+
+    // Captioned video
+    assert.deepEqual(
+      getWhatsAppEditEligibility(
+        {
+          ...base,
+          text: "Recital rehearsal",
+          attachments: [{ type: "video", waMediaType: "video", fileName: "recital.mp4" }],
+        },
+        "WA",
+        now
+      ),
+      { canEdit: true, isMediaCaption: true, mediaLabel: "Video", initialText: "Recital rehearsal" }
+    );
+
+    // Non-editable types: audio, sticker, video note, template, non-WA, expired, placeholder IDs
+    assert.equal(
+      getWhatsAppEditEligibility({ ...base, text: "Voice message", attachments: [{ type: "audio" }] }, "WA", now).canEdit,
+      false
+    );
+    assert.equal(
+      getWhatsAppEditEligibility(
+        { ...base, text: "Photo", attachments: [{ type: "image", fileName: "Sticker.webp", mimeType: "image/webp" }] },
+        "WA",
+        now
+      ).canEdit,
+      false
+    );
+    assert.equal(
+      getWhatsAppEditEligibility(
+        { ...base, text: "Video note", attachments: [{ type: "video", fileName: "VideoNote.mp4" }] },
+        "WA",
+        now
+      ).canEdit,
+      false
+    );
+    assert.equal(
+      getWhatsAppEditEligibility({ ...base, text: "Hello", attachments: [] }, "FB", now).canEdit,
+      false
+    );
+    assert.equal(
+      getWhatsAppEditEligibility({ ...base, id: "temp_123", text: "Hello", attachments: [] }, "WA", now).canEdit,
+      false
+    );
+    assert.equal(
+      getWhatsAppEditEligibility(
+        { ...base, timestamp: now - WHATSAPP_EDIT_WINDOW_MS - 1000, text: "Hello", attachments: [] },
+        "WA",
+        now
+      ).canEdit,
+      false
+    );
+    assert.equal(isPlaceholderWhatsAppMessageId("local_12345_0"), true);
+    assert.equal(isPlaceholderWhatsAppMessageId("3EB0C0887D06069C093CA8"), false);
   });
 });
 

@@ -460,6 +460,8 @@ interface ChatInputBarProps {
   editingMessage?: {
     id: string;
     text: string;
+    isMediaCaption?: boolean;
+    mediaLabel?: "Photo" | "Video" | "Document";
     mentions?: MessageMention[];
     mentionAll?: boolean;
   } | null;
@@ -1110,7 +1112,6 @@ export const ChatInputBar = React.memo(function ChatInputBar({
       const originEditId = editingMessage.id;
       setIsSending(true);
       setShowEmojiPicker(false);
-      editorRef.current?.clear({ silent: true });
       let ok = false;
       try {
         ok = await onSaveEdit(originEditId, trimmed, mentionPayload);
@@ -1121,17 +1122,10 @@ export const ChatInputBar = React.memo(function ChatInputBar({
         return;
       }
       setIsSending(false);
-      if (!ok) {
-        if (editingMessageIdRef.current === originEditId) {
-          editorRef.current?.setContent(trimmed, {
-            mentions: payload.mentions,
-            mentionAll: payload.mentionAll,
-            participants: groupParticipantsRef.current,
-            parseFormatting: supportsFormatting,
-            silent: true,
-          });
-        }
-      } else {
+      if (ok) {
+        editorRef.current?.clear({ silent: true });
+        editorRef.current?.focus();
+      } else if (editingMessageIdRef.current === originEditId) {
         editorRef.current?.focus();
       }
       return;
@@ -1612,8 +1606,20 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     ]
   );
 
+  const editBannerTitle = editingMessage
+    ? editingMessage.isMediaCaption
+      ? editingMessage.text.trim()
+        ? `Edit ${(editingMessage.mediaLabel || "media").toLowerCase()} caption`
+        : `Add ${(editingMessage.mediaLabel || "media").toLowerCase()} caption`
+      : "Edit message"
+    : "";
+
   const placeholderText = editingMessage
-    ? "Edit message..."
+    ? editingMessage.isMediaCaption
+      ? editingMessage.text.trim()
+        ? "Edit caption..."
+        : "Add a caption..."
+      : "Edit message..."
     : isReadOnly || !canSendMessages
       ? readOnlyReason || (isReadOnly ? "View-only mode (Marketing role)" : "View-only chat mode")
       : hasQueuedAttachments
@@ -1851,13 +1857,13 @@ export const ChatInputBar = React.memo(function ChatInputBar({
             <Pencil className="w-3.5 h-3.5 text-[var(--text-secondary)] mt-0.5 shrink-0" />
             <div className="min-w-0">
               <p className="text-[11px] font-medium text-[var(--text-secondary)] leading-tight">
-                Edit message
+                {editBannerTitle}
               </p>
               <p
                 className="text-[12px] truncate mt-0.5"
                 style={{ color: "var(--text-primary)" }}
               >
-                {editingMessage.text}
+                {editingMessage.text || editingMessage.mediaLabel || "Media"}
               </p>
             </div>
           </div>

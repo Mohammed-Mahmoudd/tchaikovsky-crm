@@ -480,3 +480,172 @@ export function mergeExistingMessageFromSse<T extends MergeableChatMessage>(
   };
 }
 
+export const WHATSAPP_EDIT_WINDOW_MS = 15 * 60 * 1000;
+
+const PLACEHOLDER_WA_ID_PREFIXES = ["temp_", "local_", "wa_", "msg_", "sim_"];
+const NON_EDITABLE_WA_ATTACHMENT_TYPES = new Set([
+  "audio",
+  "sticker",
+  "template",
+  "fallback",
+  "ig_post",
+  "ig_reel",
+  "share",
+  "location",
+  "contact",
+  "poll",
+  "call",
+]);
+
+export interface WhatsAppEditableMessageInput {
+  id: string;
+  text?: string;
+  timestamp?: number;
+  isIncoming: boolean;
+  isDeleted?: boolean;
+  attachments?: ReadonlyArray<unknown>;
+}
+
+export interface WhatsAppEditEligibility {
+  canEdit: boolean;
+  isMediaCaption: boolean;
+  mediaLabel?: "Photo" | "Video" | "Document";
+  initialText: string;
+  reason?: string;
+}
+
+interface AttachmentInspectionShape {
+  type?: unknown;
+  waMediaType?: unknown;
+  mimeType?: unknown;
+  fileName?: unknown;
+}
+
+export function isPlaceholderWhatsAppMessageId(messageId?: string | null): boolean {
+  if (!messageId) return true;
+  const trimmed = messageId.trim();
+  if (!trimmed) return true;
+  return PLACEHOLDER_WA_ID_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+/**
+ * Determines whether a WhatsApp message can be edited in the CRM (plain text
+ * or image/video/document caption within 15 minutes) and computes the initial
+ * composer text (avoiding pre-filling fallback placeholders like "Photo" or a filename).
+ */
+export function getWhatsAppEditEligibility(
+  msg: WhatsAppEditableMessageInput,
+  channel?: string | null,
+  nowMs = Date.now()
+): WhatsAppEditEligibility {
+  if (channel !== "WA") {
+    return {
+      canEdit: false,
+      isMediaCaption: false,
+      initialText: "",
+      reason: "Editing messages is only supported on WhatsApp.",
+    };
+  }
+  if (msg.isDeleted) {
+    return { canEdit: false, isMediaCaption: false, initialText: "", reason: "Deleted messages cannot be edited." };
+  }
+  if (msg.isIncoming) {
+    return { canEdit: false, isMediaCaption: false, initialText: "", reason: "Only outgoing messages can be edited." };
+  }
+  if (isPlaceholderWhatsAppMessageId(msg.id)) {
+    return {
+      canEdit: false,
+      isMediaCaption: false,
+      initialText: "",
+      reason: "Message is still confirming on WhatsApp.",
+    };
+  }
+  if (msg.timestamp && nowMs - msg.timestamp > WHATSAPP_EDIT_WINDOW_MS) {
+    return {
+      canEdit: false,
+      isMediaCaption: false,
+      initialText: "",
+      reason: "Messages can only be edited within 15 minutes of sending on WhatsApp.",
+    };
+  }
+
+  const attachments = Array.isArray(msg.attachments)
+    ? msg.attachments.filter((a): a is AttachmentInspectionShape => Boolean(a && typeof a === "object"))
+    : [];
+  const rawText = typeof msg.text === "string" ? msg.text : "";
+
+  if (attachments.length === 0) {
+    const hasEditableText = Boolean(rawText.trim() && !isPlaceholderMessageText(rawText));
+    return hasEditableText
+      ? { canEdit: true, isMediaCaption: false, initialText: rawText }
+      : { canEdit: false, isMediaCaption: false, initialText: "", reason: "Empty messages cannot be edited." };
+  }
+
+  const primary = attachments[0];
+  if (isTemplateAttachmentLike(primary)) {
+    return { canEdit: false, isMediaCaption: false, initialText: "", reason: "Template messages cannot be edited." };
+  }
+
+  const waMediaType = typeof primary.waMediaType === "string" ? primary.waMediaType.trim() : "";
+  const attType = typeof primary.type === "string" ? primary.type.toLowerCase().trim() : "";
+  const fileName = typeof primary.fileName === "string" ? primary.fileName.toLowerCase().trim() : "";
+  const mimeType = typeof primary.mimeType === "string" ? primary.mimeType.toLowerCase().trim() : "";
+
+  if (
+    waMediaType === "audio" ||
+    waMediaType === "sticker" ||
+    waMediaType === "ptv" ||
+    NON_EDITABLE_WA_ATTACHMENT_TYPES.has(attType) ||
+    (attType === "image" && fileName === "sticker.webp" && mimeType === "image/webp") ||
+    (attType === "video" && fileName === "videonote.mp4")
+  ) {
+    return {
+      canEdit: false,
+      isMediaCaption: false,
+      initialText: "",
+      reason: "This media type cannot be edited on WhatsApp.",
+    };
+  }
+
+  let mediaLabel: "Photo" | "Video" | "Document" | undefined;
+  if (waMediaType === "image" || (!waMediaType && attType === "image")) {
+    mediaLabel = "Photo";
+  } else if (waMediaType === "video" || (!waMediaType && attType === "video")) {
+    mediaLabel = "Video";
+  } else if (
+    waMediaType === "document" ||
+    waMediaType === "documentWithCaption" ||
+    attType === "file" ||
+    attType === "document"
+  ) {
+    mediaLabel = "Document";
+  }
+
+  if (!mediaLabel) {
+    return {
+      canEdit: false,
+      isMediaCaption: false,
+      initialText: "",
+      reason: "This message type cannot be edited on WhatsApp.",
+    };
+  }
+
+  const trimmed = rawText.trim();
+  const matchesAttachmentFileName =
+    Boolean(trimmed) &&
+    attachments.some(
+      (a) => typeof a.fileName === "string" && a.fileName.trim() === trimmed
+    );
+  const hasRealCaption = Boolean(
+    trimmed && !isPlaceholderMessageText(trimmed) && !matchesAttachmentFileName
+  );
+
+  return {
+    canEdit: true,
+    isMediaCaption: true,
+    mediaLabel,
+    initialText: hasRealCaption ? rawText : "",
+  };
+}
+
+

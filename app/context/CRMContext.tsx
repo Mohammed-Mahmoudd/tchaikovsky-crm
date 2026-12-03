@@ -437,7 +437,7 @@ type CRMContextType = {
     messageId: string,
     newText: string,
     options?: { mentions?: MessageMention[]; mentionAll?: boolean }
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; error?: string; actionHint?: string }>;
   unsendMessage: (chatId: string, messageId: string) => Promise<{ ok: boolean; error?: string }>;
   reactToMessage: (chatId: string, messageId: string, emoji: string) => Promise<boolean>;
   addOptimisticMessages: (chatId: string, msgs: Message[]) => void;
@@ -7080,113 +7080,102 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
     [authFetch]
   );
 
-  // 0ms optimistic message edit + server sync
+  // WhatsApp-confirmed message edit: wait for server & WhatsApp <ack> before showing "Edited"
   const editMessage = useCallback(
     async (
       chatId: string,
       messageId: string,
       newText: string,
       options?: { mentions?: MessageMention[]; mentionAll?: boolean }
-    ): Promise<{ ok: boolean; error?: string }> => {
+    ): Promise<{ ok: boolean; error?: string; actionHint?: string }> => {
       if (isReadOnly) return { ok: false, error: "View-only mode" };
       const trimmed = newText.trim();
       if (!trimmed) return { ok: false, error: "Message cannot be empty" };
 
-      const prevCached = messagesCacheRef.current.get(chatId);
-      const editedAt = Date.now();
       const nextMentions = options?.mentions;
       const nextMentionAll = options?.mentionAll;
 
-      // 1. Instant 0ms optimistic update
-      if (prevCached) {
-        const nextCached = prevCached.map((m) =>
+      try {
+        const res = await authFetch(
+          `${API}/messages/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: trimmed,
+              mentions: nextMentions,
+              mentionAll: nextMentionAll,
+            }),
+          }
+        );
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success) {
+          return {
+            ok: false,
+            error:
+              typeof json?.error === "string" && json.error.trim()
+                ? json.error.trim()
+                : "Could not edit message on WhatsApp.",
+            actionHint:
+              typeof json?.actionHint === "string" && json.actionHint.trim()
+                ? json.actionHint.trim()
+                : undefined,
+          };
+        }
+
+        const confirmedText =
+          typeof json.data?.text === "string" && json.data.text ? json.data.text : trimmed;
+        const confirmedEditedAt =
+          typeof json.data?.editedAt === "number" ? json.data.editedAt : Date.now();
+        const confirmedMentions = Array.isArray(json.data?.mentions)
+          ? json.data.mentions
+          : nextMentions;
+        const confirmedMentionAll =
+          json.data?.mentionAll !== undefined ? Boolean(json.data.mentionAll) : nextMentionAll;
+
+        const patchFromServer = (m: Message): Message =>
           m.id === messageId
             ? {
                 ...m,
-                text: trimmed,
-                mentions: nextMentions !== undefined ? nextMentions : m.mentions,
-                mentionAll: nextMentionAll !== undefined ? nextMentionAll : m.mentionAll,
+                text: confirmedText,
+                mentions: confirmedMentions !== undefined ? confirmedMentions : m.mentions,
+                mentionAll:
+                  confirmedMentionAll !== undefined ? confirmedMentionAll : m.mentionAll,
                 isEdited: true,
-                editedAt,
+                editedAt: confirmedEditedAt,
               }
-            : m
+            : m;
+
+        const curCached = messagesCacheRef.current.get(chatId);
+        if (curCached) {
+          messagesCacheRef.current.set(chatId, curCached.map(patchFromServer));
+        }
+
+        setConversations((prev) =>
+          prev.map((c) => {
+            if (c.id !== chatId) return c;
+            const nextMessages = (c.messages || []).map(patchFromServer);
+            const lastMsg = nextMessages[nextMessages.length - 1];
+            return {
+              ...c,
+              messages: nextMessages,
+              lastMessageText:
+                lastMsg && lastMsg.id === messageId ? confirmedText : c.lastMessageText,
+            };
+          })
         );
-        messagesCacheRef.current.set(chatId, nextCached);
-      }
 
-      setConversations((prev) =>
-        prev.map((c) => {
-          if (c.id !== chatId) return c;
-          return {
-            ...c,
-            messages: (c.messages || []).map((m) =>
-              m.id === messageId
-                ? {
-                    ...m,
-                    text: trimmed,
-                    mentions: nextMentions !== undefined ? nextMentions : m.mentions,
-                    mentionAll: nextMentionAll !== undefined ? nextMentionAll : m.mentionAll,
-                    isEdited: true,
-                    editedAt,
-                  }
-                : m
-            ),
-          };
-        })
-      );
-
-      // 2. Persist to backend & WhatsApp
-      try {
-        const res = await authFetch(`${API}/messages/${chatId}/messages/${messageId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: trimmed,
-            mentions: nextMentions,
-            mentionAll: nextMentionAll,
-          }),
-        });
-        const json = await res.json().catch(() => null);
-        if (!res.ok || !json?.success) {
-          // Rollback on failure
-          if (prevCached) {
-            messagesCacheRef.current.set(chatId, prevCached);
-            setConversations((prev) =>
-              prev.map((c) => (c.id === chatId ? { ...c, messages: prevCached } : c))
-            );
-          }
-          return { ok: false, error: json?.error || "Failed to edit message" };
-        }
-        if (json.data) {
-          const patchFromServer = (m: Message): Message =>
-            m.id === messageId
-              ? {
-                  ...m,
-                  text: json.data.text || trimmed,
-                  mentions: Array.isArray(json.data.mentions) ? json.data.mentions : m.mentions,
-                  mentionAll:
-                    json.data.mentionAll !== undefined ? Boolean(json.data.mentionAll) : m.mentionAll,
-                }
-              : m;
-          const curCached = messagesCacheRef.current.get(chatId);
-          if (curCached) {
-            messagesCacheRef.current.set(chatId, curCached.map(patchFromServer));
-          }
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === chatId ? { ...c, messages: (c.messages || []).map(patchFromServer) } : c
-            )
-          );
-        }
         return { ok: true };
-      } catch (err: any) {
-        if (prevCached) {
-          messagesCacheRef.current.set(chatId, prevCached);
-          setConversations((prev) =>
-            prev.map((c) => (c.id === chatId ? { ...c, messages: prevCached } : c))
-          );
-        }
-        return { ok: false, error: err?.message || "Network error while editing message" };
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : "Network error while editing message on WhatsApp.";
+        return {
+          ok: false,
+          error: message,
+          actionHint: "The original message was not changed. Check your connection and try again.",
+        };
       }
     },
     [isReadOnly, authFetch]

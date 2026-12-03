@@ -51,6 +51,7 @@ import { buildChatDateDividerLabels, formatChatMessageTooltip } from "../utils/t
 import type { LeadAgentScope } from "../utils/followupAgent";
 import {
   buildConfirmedReplyMessages,
+  getWhatsAppEditEligibility,
   getWhatsAppGhostDisplayMode,
   isMediaAttachmentLike,
   isPlaceholderMessageText,
@@ -197,6 +198,8 @@ export const ConversationChatView = React.memo(function ConversationChatView({
   const [editingMessage, setEditingMessage] = useState<{
     id: string;
     text: string;
+    isMediaCaption?: boolean;
+    mediaLabel?: "Photo" | "Video" | "Document";
     mentions?: MessageMention[];
     mentionAll?: boolean;
   } | null>(null);
@@ -702,7 +705,8 @@ export const ConversationChatView = React.memo(function ConversationChatView({
         if (activeChatIdRef.current === originChatId) {
           setSendError({
             title: "Could not edit message",
-            message: res.error || "WhatsApp only allows editing messages within 15 minutes of sending.",
+            message: res.error || "WhatsApp could not apply this edit.",
+            actionHint: res.actionHint,
           });
         }
         return false;
@@ -1086,16 +1090,15 @@ export const ConversationChatView = React.memo(function ConversationChatView({
             }
           }
 
-          const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
           const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
           const isDeletedMsg = Boolean(msg.isDeleted);
-          const canEditThisMessage =
-            canSendMessages &&
-            !isDeletedMsg &&
-            !msg.isIncoming &&
-            showPlainText &&
-            activeConv.channel === "WA" &&
-            (!msg.timestamp || Date.now() - msg.timestamp <= FIFTEEN_MINUTES_MS);
+          const editEligibility = getWhatsAppEditEligibility(msg, activeConv.channel);
+          const canEditThisMessage = canSendMessages && editEligibility.canEdit;
+          const editButtonLabel = editEligibility.isMediaCaption
+            ? editEligibility.initialText
+              ? "Edit caption (within 15m)"
+              : "Add caption (within 15m)"
+            : "Edit message (within 15m)";
           const canUnsendThisMessage =
             canSendMessages &&
             !isDeletedMsg &&
@@ -1735,14 +1738,18 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                       onClick={(e) => {
                         e.stopPropagation();
                         setReplyingTo(null);
+                        setSendError(null);
                         setEditingMessage({
                           id: msg.id,
-                          text: msg.text,
+                          text: editEligibility.initialText,
+                          isMediaCaption: editEligibility.isMediaCaption,
+                          mediaLabel: editEligibility.mediaLabel,
                           mentions: msg.mentions,
                           mentionAll: msg.mentionAll,
                         });
                       }}
-                      title="Edit message (within 15m)"
+                      title={editButtonLabel}
+                      aria-label={editButtonLabel}
                       className="p-1.5 rounded-full border border-transparent hover:border-[#0066FF] transition-colors cursor-pointer"
                       style={{ color: isEditingThis ? "#0066FF" : "var(--text-secondary)" }}
                     >
