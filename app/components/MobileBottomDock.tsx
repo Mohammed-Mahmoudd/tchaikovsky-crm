@@ -377,13 +377,13 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
         paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 10px)",
       }}
     >
-      <div ref={dockContainerRef} className="flex flex-col items-center max-w-full">
-        {/* Upper Multi-Inbox Switcher Menu (opened via long press on Inbox) */}
+      <div ref={dockContainerRef} className="relative flex flex-col items-center max-w-full">
+        {/* Compact Multi-Inbox Menu Container anchored directly above the Inbox button */}
         {isInboxMenuOpen && hasMultipleInboxes && (
           <div
             role="menu"
             aria-label="Choose inbox"
-            className="mobile-glass-dock pointer-events-auto mb-2 inline-flex items-center gap-1 p-1 rounded-full max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar animate-in fade-in slide-in-from-bottom-2 duration-150"
+            className="mobile-glass-dock pointer-events-auto absolute left-0 bottom-[calc(100%+8px)] min-w-[168px] max-w-[220px] p-1.5 rounded-2xl flex flex-col gap-0.5 animate-in fade-in slide-in-from-bottom-1 duration-150"
             style={{
               touchAction: "manipulation",
               WebkitTapHighlightColor: "transparent",
@@ -399,17 +399,19 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
                   markTeamSidebarNavigation();
                   setInboxMenuOpenPath(null);
                 }}
-                className={`inline-flex items-center gap-1.5 h-[34px] px-3 rounded-full text-[11.5px] whitespace-nowrap transition-all duration-150 active:scale-95 shrink-0 select-none ${
+                className={`flex items-center justify-between gap-2.5 h-[36px] px-2.5 rounded-xl text-[12px] transition-colors active:scale-[0.98] select-none ${
                   inbox.active
                     ? "mobile-dock-item-active font-semibold"
                     : "mobile-dock-item font-medium"
                 }`}
               >
-                {renderDockIcon(inbox.icon, inbox.active, "sm")}
-                <span>{inbox.label}</span>
+                <span className="flex items-center gap-2 min-w-0">
+                  {renderDockIcon(inbox.icon, inbox.active, "sm")}
+                  <span className="truncate">{inbox.label}</span>
+                </span>
                 {inbox.unreadCount > 0 && (
                   <span
-                    className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 text-[9.5px] font-bold leading-none tabular-nums rounded-full text-white shrink-0"
+                    className="inline-flex items-center justify-center min-w-[18px] h-[17px] px-1 text-[9.5px] font-bold leading-none tabular-nums rounded-full text-white shrink-0"
                     style={{ background: "#0066FF" }}
                   >
                     {inbox.unreadCount > 99 ? "99+" : inbox.unreadCount}
