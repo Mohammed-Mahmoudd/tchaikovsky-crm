@@ -2561,8 +2561,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         style={{ background: "var(--bg-card)", borderRight: "1px solid var(--border-main)" }}
       >
         <div className="px-3 md:px-3.5 py-2 md:py-3 space-y-1.5 md:space-y-2 shrink-0" style={{ borderBottom: "1px solid var(--border-main)" }}>
-          {/* Row 1 (Desktop): Title, Count, and Primary Action */}
-          <div className="hidden md:flex items-center justify-between gap-2">
+          {/* Row 1: Title, Count, and Primary Action (visible on both mobile & desktop) */}
+          <div className="flex items-center justify-between gap-2">
             <h1 className="text-[15px] font-bold flex items-center gap-1.5 min-w-0" style={{ color: "var(--text-primary)" }}>
               <span className="truncate">{inboxTitle}</span>
               <span
@@ -2574,6 +2574,11 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   (searchQuery.trim() || isDateFiltered || isLabelFiltered) &&
                   ` / ${activeBucketTotal}`}
               </span>
+              {isReadOnly && (
+                <span className="md:hidden text-[9.5px] font-bold px-1.5 py-0.5 rounded-full text-[#FF9500] bg-[rgba(255,149,0,0.12)] border border-[rgba(255,149,0,0.25)] shrink-0">
+                  View Only
+                </span>
+              )}
             </h1>
 
             {isDedicatedWaInbox && !isReadOnly && (
@@ -2593,7 +2598,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   setShowNewOpChatModal(true);
                 }}
                 title={`Start new ${inboxAccountLabel} WhatsApp chat`}
-                className="min-h-[36px] sm:min-h-[26px] sm:h-[26px] px-2.5 rounded-md text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90 cursor-pointer shrink-0"
+                className="h-[26px] px-2.5 rounded-md text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90 cursor-pointer shrink-0"
                 style={{ background: "var(--bg-banner)" }}
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -2602,10 +2607,11 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             )}
           </div>
 
-          {/* Row 1 (Mobile-only): Ultra-compact Search + Count + New Chat (AppLayout bar already shows title) */}
-          <div className="md:hidden flex items-center gap-1.5">
+          {/* Row 2: Mobile inline Search + Labels + Dates on one compact line; Desktop keeps full 2-column Labels + Dates */}
+          <div className="relative flex items-center gap-1.5">
+            {/* Mobile-only compact Search input (Desktop uses persistent Sidebar search box) */}
             <div
-              className="relative flex items-center flex-1 min-w-0 h-[30px] px-2 rounded-md"
+              className="md:hidden relative flex items-center flex-1 min-w-0 h-[30px] px-2 rounded-md"
               style={{ background: "var(--bg-input)", border: "1px solid var(--border-input)" }}
             >
               <Search className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
@@ -2613,7 +2619,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Search ${inboxTitle.toLowerCase()}…`}
+                placeholder="Search…"
                 aria-label={`Search ${inboxTitle}`}
                 className="flex-1 min-w-0 w-full h-full px-1.5 text-[13px] leading-none bg-transparent outline-none placeholder:text-[var(--text-muted)]"
                 style={{ color: "var(--text-primary)" }}
@@ -2623,54 +2629,18 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   type="button"
                   onClick={() => setSearchQuery("")}
                   aria-label="Clear search"
-                  className="flex items-center justify-center w-6 h-6 -mr-1 rounded cursor-pointer hover:opacity-75"
+                  className="flex items-center justify-center w-5 h-5 -mr-0.5 rounded cursor-pointer hover:opacity-75"
                   style={{ color: "var(--text-secondary)" }}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
-            <span
-              className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 tabular-nums"
-              style={{ background: "var(--bg-pill)", color: "var(--text-secondary)" }}
-            >
-              {crmLoading && conversations.length === 0 ? "…" : filteredConversations.length}
-              {!(crmLoading && conversations.length === 0) &&
-                (searchQuery.trim() || isDateFiltered || isLabelFiltered) &&
-                ` / ${activeBucketTotal}`}
-            </span>
-            {isDedicatedWaInbox && !isReadOnly && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOpChatPhone("");
-                  setOpChatName("");
-                  setOpChatBranch("");
-                  setOpChatAgent(
-                    ((isOperationInbox && isOperation) || (isFinanceInbox && isFinance)) && user?.name
-                      ? user.name
-                      : "Unassigned"
-                  );
-                  setOpChatNotes("");
-                  setOpChatError(null);
-                  setShowNewOpChatModal(true);
-                }}
-                title={`Start new ${inboxAccountLabel} WhatsApp chat`}
-                className="h-[30px] px-2 rounded-md text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90 cursor-pointer shrink-0"
-                style={{ background: "var(--bg-banner)" }}
-              >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>New</span>
-              </button>
-            )}
-          </div>
 
-          {/* Row 2: Compact Label & Date Filter Strip */}
-          <div className="relative flex items-center gap-1.5">
             {/* Label Filter Popover */}
-            <div className="min-w-0 flex-1" ref={labelPopoverRef}>
+            <div className="shrink-0 md:min-w-0 md:flex-1" ref={labelPopoverRef}>
               <div
-                className="flex items-center w-full rounded-md overflow-hidden"
+                className="flex items-center md:w-full rounded-md overflow-hidden"
                 style={{
                   background: isLabelFiltered ? "var(--bg-selected)" : "var(--bg-pill)",
                   border: isLabelFiltered ? "1px solid var(--bg-banner)" : "1px solid var(--border-input)",
@@ -2687,11 +2657,14 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   aria-expanded={showLabelPopover}
                   aria-haspopup="dialog"
                   title="Filter conversations by label"
-                  className="flex-1 min-w-0 h-[28px] sm:h-[26px] px-2 text-[11px] font-medium flex items-center justify-between gap-1 transition-opacity cursor-pointer select-none hover:opacity-90"
+                  className="md:flex-1 min-w-0 h-[30px] md:h-[26px] px-2 text-[11px] font-medium flex items-center justify-between gap-1 transition-opacity cursor-pointer select-none hover:opacity-90"
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
+                  <span className="flex items-center gap-1 md:gap-1.5 min-w-0">
                     <Tag className="w-3 h-3 shrink-0" />
-                    <span className="truncate font-semibold leading-none">
+                    <span className="md:hidden truncate max-w-[64px] font-semibold leading-none">
+                      {isLabelFiltered ? labelFilterDisplayText : "Labels"}
+                    </span>
+                    <span className="hidden md:inline truncate font-semibold leading-none">
                       {labelFilterDisplayText}
                     </span>
                   </span>
@@ -2707,7 +2680,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     onClick={resetLabelFilter}
                     aria-label="Clear label filter"
                     title="Clear label filter"
-                    className="h-[28px] sm:h-[26px] px-1.5 flex items-center justify-center transition-opacity hover:opacity-75 cursor-pointer shrink-0"
+                    className="h-[30px] md:h-[26px] px-1.5 flex items-center justify-center transition-opacity hover:opacity-75 cursor-pointer shrink-0"
                     style={{ borderInlineStart: "1px solid var(--border-input)" }}
                   >
                     <X className="w-3 h-3" />
@@ -2719,7 +2692,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 <div
                   role="dialog"
                   aria-label="Filter inbox by labels"
-                  className="absolute left-0 top-[calc(100%+4px)] z-50 w-[245px] max-w-full rounded-xl shadow-2xl p-2 flex flex-col gap-1.5"
+                  className="absolute right-0 md:right-auto md:left-0 top-[calc(100%+4px)] z-50 w-[245px] max-w-full rounded-xl shadow-2xl p-2 flex flex-col gap-1.5"
                     style={{
                       background: "var(--bg-card)",
                       border: "1px solid var(--border-main)",
@@ -2842,9 +2815,9 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </div>
 
             {/* Date Filter Popover */}
-            <div className="min-w-0 flex-1" ref={datePopoverRef}>
+            <div className="shrink-0 md:min-w-0 md:flex-1" ref={datePopoverRef}>
               <div
-                className="flex items-center w-full rounded-md overflow-hidden"
+                className="flex items-center md:w-full rounded-md overflow-hidden"
                 style={{
                   background: isDateFiltered ? "var(--bg-selected)" : "var(--bg-pill)",
                   border: isDateFiltered ? "1px solid var(--bg-banner)" : "1px solid var(--border-input)",
@@ -2860,12 +2833,15 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   }}
                   aria-expanded={showDatePopover}
                   aria-haspopup="dialog"
-                  className="flex-1 min-w-0 h-[28px] sm:h-[26px] px-2 text-[11px] font-medium flex items-center justify-between gap-1 transition-opacity cursor-pointer select-none hover:opacity-90"
+                  className="md:flex-1 min-w-0 h-[30px] md:h-[26px] px-2 text-[11px] font-medium flex items-center justify-between gap-1 transition-opacity cursor-pointer select-none hover:opacity-90"
                   title="Filter conversations by date"
                 >
-                  <span className="flex items-center gap-1.5 min-w-0">
+                  <span className="flex items-center gap-1 md:gap-1.5 min-w-0">
                     <Calendar className="w-3 h-3 shrink-0" />
-                    <span className="truncate font-semibold leading-none">
+                    <span className="md:hidden truncate max-w-[64px] font-semibold leading-none">
+                      {isDateFiltered ? dateFilterDisplayLabel : "Dates"}
+                    </span>
+                    <span className="hidden md:inline truncate font-semibold leading-none">
                       {dateFilterDisplayLabel}
                     </span>
                   </span>
@@ -2881,7 +2857,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     onClick={resetDateFilter}
                     aria-label="Reset date filter"
                     title="Reset date filter"
-                    className="h-[28px] sm:h-[26px] px-1.5 flex items-center justify-center transition-opacity hover:opacity-75 cursor-pointer shrink-0"
+                    className="h-[30px] md:h-[26px] px-1.5 flex items-center justify-center transition-opacity hover:opacity-75 cursor-pointer shrink-0"
                     style={{ borderInlineStart: "1px solid var(--border-input)" }}
                   >
                     <X className="w-3 h-3" />

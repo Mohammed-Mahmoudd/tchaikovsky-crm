@@ -341,18 +341,18 @@ export default function FollowUpsPage() {
         style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-main)' }}
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3">
-          <div className="hidden md:block">
+          <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-[16px] font-bold" style={{ color: 'var(--text-primary)' }}>
+              <h1 className="text-[15px] md:text-[16px] font-bold" style={{ color: 'var(--text-primary)' }}>
                 Follow-ups
               </h1>
               {pendingCount > 0 && (
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 border border-blue-500/20">
+                <span className="text-[10.5px] md:text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 border border-blue-500/20">
                   {pendingCount} active
                 </span>
               )}
             </div>
-            <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+            <p className="hidden md:block text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
               {loading
                 ? 'Loading follow-ups...'
                 : `${pendingCount} active follow-up${pendingCount !== 1 ? 's' : ''}${

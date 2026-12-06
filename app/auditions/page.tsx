@@ -2216,7 +2216,10 @@ function AuditionsPageInner() {
             </button>
           )}
           <div>
-            <h1 className="hidden md:block text-[15px] font-bold leading-none mb-0.5" style={{ color: 'var(--text-primary)' }}>Auditions Calendar</h1>
+            <h1 className="text-[14px] md:text-[15px] font-bold leading-none mb-0.5" style={{ color: 'var(--text-primary)' }}>
+              <span className="md:hidden">Auditions</span>
+              <span className="hidden md:inline">Auditions Calendar</span>
+            </h1>
             <p className="text-[11px] font-medium md:font-normal" style={{ color: 'var(--text-secondary)' }}>
               {periodSubtitle}
             </p>

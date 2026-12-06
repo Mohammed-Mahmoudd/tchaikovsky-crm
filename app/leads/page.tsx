@@ -1117,15 +1117,15 @@ export default function LeadsPage() {
         style={{ background: "var(--bg-card)", borderBottom: "1px solid var(--border-main)" }}
       >
         <div className="flex flex-wrap items-center justify-between gap-2 md:gap-3 mb-2 md:mb-3">
-          <div className="hidden md:block">
-            <h1 className="text-[15px] font-bold mb-0.5" style={{ color: "var(--text-primary)" }}>
+          <div className="min-w-0">
+            <h1 className="text-[15px] font-bold md:mb-0.5 leading-tight" style={{ color: "var(--text-primary)" }}>
               Leads
             </h1>
-            <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+            <p className="hidden md:block text-[11px]" style={{ color: "var(--text-secondary)" }}>
               Every live lead from Meta and manual WhatsApp referrals — newest first.
             </p>
           </div>
-          <div className="flex flex-wrap items-center justify-between md:justify-end gap-1.5 md:gap-2 w-full md:w-auto">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 md:gap-2">
             {pageToast && (
               <span
                 role="status"
