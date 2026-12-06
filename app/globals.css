@@ -527,56 +527,56 @@ select option:disabled {
 .mobile-glass-dock {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.86) 0%,
-    rgba(255, 255, 255, 0.74) 100%
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(255, 255, 255, 0.58) 100%
   );
   backdrop-filter: blur(22px) saturate(190%);
   -webkit-backdrop-filter: blur(22px) saturate(190%);
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.82);
   box-shadow:
-    0 10px 30px -6px rgba(15, 23, 42, 0.16),
-    0 2px 8px -1px rgba(15, 23, 42, 0.08),
-    0 0 0 0.5px rgba(15, 23, 42, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+    0 8px 26px -6px rgba(15, 23, 42, 0.14),
+    0 2px 6px -1px rgba(15, 23, 42, 0.06),
+    0 0 0 0.5px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 .dark .mobile-glass-dock {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(24, 24, 28, 0.78) 100%
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(24, 24, 28, 0.66) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow:
-    0 12px 32px -6px rgba(0, 0, 0, 0.65),
-    0 2px 8px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    0 10px 28px -6px rgba(0, 0, 0, 0.6),
+    0 2px 8px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 .mobile-dock-item {
-  color: #4b5563;
+  color: #374151;
 }
 
 .dark .mobile-dock-item {
-  color: rgba(255, 255, 255, 0.74);
+  color: rgba(255, 255, 255, 0.76);
 }
 
 .mobile-dock-item-active {
-  background: rgba(0, 102, 255, 0.11);
+  background: rgba(0, 102, 255, 0.12);
   color: #0066ff;
 }
 
 .dark .mobile-dock-item-active {
-  background: rgba(59, 130, 246, 0.22);
+  background: rgba(59, 130, 246, 0.24);
   color: #60a5fa;
 }
 
 .mobile-dock-badge-ring {
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.88);
 }
 
 .dark .mobile-dock-badge-ring {
-  box-shadow: 0 0 0 1.5px rgba(24, 24, 28, 0.92);
+  box-shadow: 0 0 0 1.5px rgba(24, 24, 28, 0.88);
 }
 
 @media (max-width: 767px) {
@@ -585,6 +585,6 @@ select option:disabled {
   }
 
   .mobile-dock-pad {
-    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 5rem) !important;
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 4.25rem) !important;
   }
 }
