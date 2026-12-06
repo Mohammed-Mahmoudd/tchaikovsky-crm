@@ -1751,7 +1751,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
 
   return (
     <div
-      className="px-4 md:px-6 py-3.5 shrink-0 relative"
+      className="chat-composer-shell px-4 md:px-6 py-3.5 shrink-0 relative"
       style={{
         background: "var(--bg-card)",
         borderTop: "1px solid var(--border-main)",

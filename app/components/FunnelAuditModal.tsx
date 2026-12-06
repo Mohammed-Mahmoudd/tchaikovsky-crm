@@ -29,6 +29,7 @@ import { useCRM } from "../context/CRMContext";
 import { ConversationChatView } from "./ConversationChatView";
 import { ConversationDetailsSidebar } from "./ConversationDetailsSidebar";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { useMobileKeyboardViewport } from "../hooks/useMobileKeyboardViewport";
 import { markMobileBackNavigating } from "../utils/mobileBackStack";
 import {
   AuditConversationInput,
@@ -523,6 +524,10 @@ export function FunnelAuditModal({
     active: Boolean(drawerChatId && !isDrawerClosing && showChatDetails),
     onBack: () => setShowChatDetails(false),
     scope: "overlay",
+  });
+
+  const mobileChatDrawerViewport = useMobileKeyboardViewport({
+    enabled: Boolean(drawerChatId && !isDrawerClosing),
   });
 
   const handleDrawerAnimationEnd = useCallback(
@@ -2365,9 +2370,10 @@ export function FunnelAuditModal({
       {drawerChatId && (
         <div
           ref={drawerPanelRef}
+          data-keyboard-open={mobileChatDrawerViewport.isKeyboardOpen ? "true" : undefined}
           onAnimationEnd={handleDrawerAnimationEnd}
           onClickCapture={() => onSyncDraft?.(buildModalSnapshot())}
-          className={`absolute right-0 top-0 h-full z-50 flex flex-col transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width,transform] shadow-2xl ${
+          className={`fixed md:absolute right-0 top-0 h-[100dvh] md:h-full z-50 flex flex-col transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width,transform] shadow-2xl ${
             isDrawerClosing ? "animate-drawer-out pointer-events-none" : "animate-drawer-in"
           } ${
             showChatDetails
@@ -2379,6 +2385,7 @@ export function FunnelAuditModal({
             borderLeft: "1px solid var(--border-main)",
             boxShadow: "-10px 0 25px rgba(0,0,0,0.12)",
             paddingTop: "env(safe-area-inset-top, 0px)",
+            ...(mobileChatDrawerViewport.containerStyle || {}),
           }}
         >
           <div className="flex h-full w-full overflow-hidden relative animate-panel-fade">

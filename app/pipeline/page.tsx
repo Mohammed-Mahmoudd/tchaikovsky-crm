@@ -35,6 +35,7 @@ import {
 import { Conversation } from "../context/CRMContext";
 import { getTeamReturnBannerInfo, navigateBackToTeamActivities } from "../utils/teamAuditNav";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { useMobileKeyboardViewport } from "../hooks/useMobileKeyboardViewport";
 import {
   buildAuditionBookingPatch,
   buildBookingModalDefaults,
@@ -1130,6 +1131,10 @@ function PipelinePageInner() {
     scope: "overlay",
   });
 
+  const mobilePanelViewport = useMobileKeyboardViewport({
+    enabled: Boolean(panelLeadId && !isClosing && panelTab === "chat"),
+  });
+
   const handleOpenBookingModal = useCallback(() => {
     if (!panelLead) return;
     const defaults = buildBookingModalDefaults(
@@ -1490,8 +1495,9 @@ function PipelinePageInner() {
       {panelLead && (
         <div
           ref={panelRef}
+          data-keyboard-open={mobilePanelViewport.isKeyboardOpen ? "true" : undefined}
           onAnimationEnd={handlePanelAnimationEnd}
-          className={`fixed sm:absolute right-0 top-0 h-[100dvh] sm:h-full z-50 flex flex-col transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width,transform] shadow-2xl ${
+          className={`fixed md:absolute right-0 top-0 h-[100dvh] md:h-full z-50 flex flex-col transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width,transform] shadow-2xl ${
             isClosing ? "animate-drawer-out pointer-events-none" : "animate-drawer-in"
           } ${
             panelTab === "chat"
@@ -1505,6 +1511,7 @@ function PipelinePageInner() {
             borderLeft: '1px solid var(--border-main)',
             boxShadow: '-10px 0 25px rgba(0,0,0,0.12)',
             paddingTop: 'env(safe-area-inset-top, 0px)',
+            ...(mobilePanelViewport.containerStyle || {}),
           }}
         >
           {panelTab === "chat" ? (

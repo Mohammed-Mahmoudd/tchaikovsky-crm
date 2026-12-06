@@ -6,6 +6,7 @@ import { ConversationChatView } from "./ConversationChatView";
 import { ConversationDetailsSidebar } from "./ConversationDetailsSidebar";
 import type { LeadAgentScope } from "../utils/followupAgent";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { useMobileKeyboardViewport } from "../hooks/useMobileKeyboardViewport";
 
 export interface UseSlideOverChatDrawerOptions {
   initialChatId?: string | null;
@@ -171,6 +172,10 @@ export function SlideOverChatDrawer({
     scope: "overlay",
   });
 
+  const mobileViewport = useMobileKeyboardViewport({
+    enabled: Boolean(chatId && !isClosing),
+  });
+
   if (!chatId) return null;
 
   return (
@@ -190,6 +195,7 @@ export function SlideOverChatDrawer({
         role="dialog"
         aria-modal="true"
         aria-label={activeConv ? `Conversation with ${activeConv.name}` : "Conversation"}
+        data-keyboard-open={mobileViewport.isKeyboardOpen ? "true" : undefined}
         onAnimationEnd={onAnimationEnd}
         onClickCapture={onInteraction}
         className={`fixed md:absolute right-0 top-0 h-[100dvh] md:h-full z-50 flex flex-col transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width,transform] shadow-2xl max-w-full ${
@@ -204,6 +210,7 @@ export function SlideOverChatDrawer({
           borderLeft: "1px solid var(--border-main)",
           boxShadow: "-10px 0 25px rgba(0,0,0,0.12)",
           paddingTop: "env(safe-area-inset-top, 0px)",
+          ...(mobileViewport.containerStyle || {}),
         }}
       >
         <div className="flex h-full w-full overflow-hidden relative animate-panel-fade">

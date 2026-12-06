@@ -418,7 +418,9 @@ export const ConversationChatView = React.memo(function ConversationChatView({
   }, [activeReactionMenu]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
-    messagesEndRef.current?.scrollIntoView({ behavior });
+    const container = chatScrollContainerRef.current;
+    if (!container) return;
+    container.scrollTo({ top: container.scrollHeight, behavior });
   }, []);
 
   const prevMsgCountRef = useRef(0);
@@ -442,6 +444,32 @@ export const ConversationChatView = React.memo(function ConversationChatView({
     const c = chatScrollContainerRef.current;
     isNearBottomRef.current = c.scrollHeight - c.scrollTop - c.clientHeight <= 140;
   }, [activeReactionMenu, fullEmojiMenu]);
+
+  // On narrow/mobile screens, keep the latest messages visible whenever the chat container shrinks
+  // (soft keyboard opening, multiline composer growth, or reply preview opening).
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof ResizeObserver === "undefined") return;
+    const container = chatScrollContainerRef.current;
+    if (!container) return;
+
+    let prevHeight = container.clientHeight;
+    const observer = new ResizeObserver(() => {
+      if (window.innerWidth >= 768) {
+        prevHeight = container.clientHeight;
+        return;
+      }
+      const nextHeight = container.clientHeight;
+      if (nextHeight !== prevHeight) {
+        const shrunk = nextHeight < prevHeight;
+        prevHeight = nextHeight;
+        if (shrunk && isNearBottomRef.current) {
+          container.scrollTop = container.scrollHeight;
+        }
+      }
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [conversationId]);
 
   useEffect(() => {
     if (!chatScrollContainerRef.current) return;
@@ -1070,7 +1098,12 @@ export const ConversationChatView = React.memo(function ConversationChatView({
             (m) => getWhatsAppGhostDisplayMode(m, activeConv.channel) !== "hide"
           );
           const dateDividerLabels = buildChatDateDividerLabels(visibleMessages);
-          return visibleMessages.map((msg, msgIdx) => {
+          return (
+            <>
+              {visibleMessages.length > 0 && (
+                <div className="flex-1 min-h-0 md:hidden" aria-hidden="true" />
+              )}
+              {visibleMessages.map((msg, msgIdx) => {
             const dateDividerLabel = dateDividerLabels[msgIdx];
             const timeTooltip = formatChatMessageTooltip(msg.timestamp, msg.time);
           const ghostMode = getWhatsAppGhostDisplayMode(msg, activeConv.channel);
@@ -1825,7 +1858,9 @@ export const ConversationChatView = React.memo(function ConversationChatView({
             </div>
             </React.Fragment>
           );
-        });
+        })}
+            </>
+          );
         })()}
         {activeTimelineDraft && (
           <DraftMessageBubble

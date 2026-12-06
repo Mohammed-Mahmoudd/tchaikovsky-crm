@@ -63,6 +63,7 @@ import { recordRecentEmoji } from "../utils/emojiQuick";
 import { ChatMessageRow } from "./ChatMessageRow";
 import { fetchWithApiFallback } from "../utils/apiBase";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { useMobileKeyboardViewport } from "../hooks/useMobileKeyboardViewport";
 
 const ChatInputBar = dynamic(
   () => import("./ChatInputBar").then((mod) => mod.ChatInputBar),
@@ -1612,6 +1613,46 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     const c = chatScrollContainerRef.current;
     isNearBottomRef.current = c.scrollHeight - c.scrollTop - c.clientHeight <= 140;
   }, [activeReactionMenu, fullEmojiMenu]);
+
+  const pinChatToBottomIfNear = useCallback(() => {
+    const container = chatScrollContainerRef.current;
+    if (!container || !isNearBottomRef.current) return;
+    container.scrollTop = container.scrollHeight;
+  }, []);
+
+  const mobileChatViewport = useMobileKeyboardViewport({
+    enabled: !isMdUp && mobileView === "chat" && Boolean(activeConv),
+    onViewportChange: ({ isKeyboardOpen }) => {
+      if (!isNearBottomRef.current && !isKeyboardOpen) return;
+      pinChatToBottomIfNear();
+      if (isKeyboardOpen) {
+        requestAnimationFrame(pinChatToBottomIfNear);
+        setTimeout(pinChatToBottomIfNear, 120);
+      }
+    },
+  });
+
+  // On mobile, keep the latest messages pinned when the message list height shrinks
+  // (keyboard opening, composer growing to multiline, or reply/attachment bar appearing).
+  useEffect(() => {
+    if (isMdUp || mobileView !== "chat" || !activeConv) return;
+    const container = chatScrollContainerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+
+    let prevHeight = container.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const nextHeight = container.clientHeight;
+      if (nextHeight !== prevHeight) {
+        const shrunk = nextHeight < prevHeight;
+        prevHeight = nextHeight;
+        if (shrunk && isNearBottomRef.current) {
+          container.scrollTop = container.scrollHeight;
+        }
+      }
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [isMdUp, mobileView, activeConv]);
 
   useEffect(() => {
     if (!chatScrollContainerRef.current) return;
@@ -3626,11 +3667,19 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             setDroppedFilesForInput({ chatId: activeConv.id, files: dropped, timestamp: Date.now() });
           }
         }}
+        data-keyboard-open={mobileChatViewport.isKeyboardOpen ? "true" : undefined}
         className={`
-          relative flex-1 flex flex-col min-w-0 h-full min-h-0 overflow-hidden
-          ${mobileView === "list" ? "hidden md:flex" : "flex"}
+          flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden
+          ${
+            mobileView === "list"
+              ? "hidden md:flex md:relative md:h-full"
+              : "fixed inset-x-0 top-0 h-[100dvh] z-40 flex md:static md:inset-auto md:relative md:h-full md:z-auto"
+          }
         `}
-        style={{ background: "var(--bg-page)" }}
+        style={{
+          background: "var(--bg-page)",
+          ...(mobileChatViewport.containerStyle || {}),
+        }}
       >
         {/* Drag & Drop File Overlay */}
         {isDraggingOverChat && activeConv && (
@@ -3650,8 +3699,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           <>
             {/* Chat Header */}
             <div
-              className="flex flex-wrap items-center justify-between px-3 sm:px-4 md:px-6 py-2.5 sm:py-3 gap-2 shrink-0"
-              style={{ background: "var(--bg-card)", borderBottom: "1px solid var(--border-main)" }}
+              className="flex flex-wrap items-center justify-between px-3 sm:px-4 md:px-6 pb-2.5 sm:pb-3 md:py-3 gap-2 shrink-0"
+              style={{
+                background: "var(--bg-card)",
+                borderBottom: "1px solid var(--border-main)",
+                paddingTop: !isMdUp ? "calc(env(safe-area-inset-top, 0px) + 0.625rem)" : undefined,
+              }}
             >
               {/* Mobile back button */}
               <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -4020,6 +4073,9 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   </div>
                 )
               ) : null}
+              {renderedActiveMessages.length > 0 && (
+                <div className="flex-1 min-h-0 md:hidden" aria-hidden="true" />
+              )}
               {canLoadEarlierMessages && (
                 <div className="flex justify-center pb-1">
                   <button
@@ -5380,7 +5436,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       {/* ── Delete Message Confirmation Modal (WhatsApp) ── */}
       {unsendingMessage && activeConv && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
           onClick={() => setUnsendingMessage(null)}
         >
           <div
@@ -5451,7 +5507,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       {/* ── New Dedicated WhatsApp Chat Modal (Operation / Finance) ── */}
       {isDedicatedWaInbox && showNewOpChatModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
           onClick={() => !opChatCreating && setShowNewOpChatModal(false)}
         >
           <div
