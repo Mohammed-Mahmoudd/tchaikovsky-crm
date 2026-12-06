@@ -547,7 +547,7 @@ const Column = React.memo(function Column({
 
         {/* Independent vertical card scroll inside each column */}
         <div
-          className="flex flex-col gap-2 flex-1 min-h-0 px-2 pb-3 overflow-y-auto overflow-x-hidden"
+          className="flex flex-col gap-2 flex-1 min-h-0 px-2 pb-3 overflow-y-auto overflow-x-hidden mobile-dock-pad"
           style={{ WebkitOverflowScrolling: "touch", overscrollBehaviorY: "contain" }}
         >
           {leads.map((lead) => (

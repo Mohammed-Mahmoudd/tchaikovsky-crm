@@ -657,6 +657,16 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
 
           <button
             type="button"
+            onClick={handleCloseClick}
+            aria-label="Close navigation menu"
+            className="md:hidden flex items-center justify-center w-9 h-9 -mr-1.5 rounded-lg transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <X className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
             onClick={handleToggleCollapse}
             aria-label={isRailMode ? 'Expand navigation' : 'Collapse navigation'}
             aria-expanded={!isRailMode}

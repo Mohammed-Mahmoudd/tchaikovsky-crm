@@ -181,7 +181,7 @@ function AgentLayoutInner({
       </Suspense>
 
       <div
-        className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 pb-12 w-full"
+        className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 pb-12 w-full mobile-dock-pad"
         style={{ background: "var(--bg-page)", color: "var(--text-primary)", WebkitOverflowScrolling: "touch" }}
       >
         <div className="max-w-6xl mx-auto space-y-5">

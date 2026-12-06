@@ -3445,7 +3445,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         <div
           ref={convListScrollRef}
           onScroll={handleConvListScroll}
-          className="flex-1 min-h-0 overflow-y-auto relative"
+          className="flex-1 min-h-0 overflow-y-auto relative mobile-dock-pad"
         >
           {filteredConversations.length === 0 ? (
             crmLoading && conversations.length === 0 ? (

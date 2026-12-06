@@ -2380,7 +2380,7 @@ function AuditionsPageInner() {
 
       {/* Calendar Views: Month (Weeks × Days) | Week | Day */}
       <div
-        className="flex-1 min-h-0 overflow-auto"
+        className="flex-1 min-h-0 overflow-auto mobile-dock-pad"
         style={{
           WebkitOverflowScrolling: 'touch',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
@@ -3407,9 +3407,8 @@ function AuditionsPageInner() {
       {toast && (
         <div
           role={toast.type === 'error' ? 'alert' : 'status'}
-          className="fixed left-4 right-4 sm:left-auto sm:right-6 sm:max-w-sm z-[110] rounded-xl px-3.5 py-2.5 shadow-xl flex items-center gap-2.5 border"
+          className="fixed left-4 right-4 sm:left-auto sm:right-6 sm:max-w-sm z-[110] rounded-xl px-3.5 py-2.5 shadow-xl flex items-center gap-2.5 border bottom-[calc(env(safe-area-inset-bottom,0px)+4.75rem)] md:bottom-6"
           style={{
-            bottom: 'calc(env(safe-area-inset-bottom, 0px) + 1rem)',
             background: 'var(--bg-card)',
             borderColor: toast.type === 'error' ? 'rgba(239, 68, 68, 0.45)' : 'var(--border-main)',
             color: 'var(--text-primary)',

@@ -4,35 +4,19 @@ import React, { useState, useEffect, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "./Sidebar";
 import { SidebarLayoutProvider } from "./SidebarLayoutContext";
+import { MobileBottomDock } from "./MobileBottomDock";
 import { useAuth, canAccessRoute, getDefaultRouteForUser } from "./AuthProvider";
 import { CRMProvider } from "../context/CRMContext";
 import { AvatarPromptAlert } from "./AvatarPromptAlert";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
-function getMobileHeaderTitle(pathname: string): string {
-  if (pathname === "/") return "Inbox";
-  if (pathname.startsWith("/operation-inbox")) return "Operation Inbox";
-  if (pathname.startsWith("/finance-inbox")) return "Finance Inbox";
-  if (pathname.startsWith("/pipeline")) return "Pipeline";
-  if (pathname.startsWith("/auditions")) return "Auditions";
-  if (pathname.startsWith("/leads")) return "Leads";
-  if (pathname.startsWith("/follow-ups")) return "Follow-ups";
-  if (pathname.startsWith("/reports")) return "Reports";
-  if (pathname.startsWith("/team-performance")) return "Team Activities";
-  if (pathname.startsWith("/settings")) return "Settings";
-  if (pathname.startsWith("/profile")) return "Profile";
-  if (pathname.startsWith("/agent")) return "AI Agent";
-  return "CRM";
-}
-
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
-  const { user, loading, isReadOnly } = useAuth();
+  const { user, loading } = useAuth();
 
   const isLoginPage = pathname === "/login";
-  const mobileTitle = getMobileHeaderTitle(pathname);
 
   const closeMenu = useCallback(() => {
     setIsMobileMenuOpen(false);
@@ -100,91 +84,26 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <CRMProvider>
       <SidebarLayoutProvider>
-        <div className="flex flex-col h-[100dvh] flex-1 overflow-hidden">
-        {/* Profile picture requirement prompt (top alert bar & login modal) */}
-        <AvatarPromptAlert />
+        <div className="flex flex-col h-[100dvh] flex-1 overflow-hidden mobile-safe-top" style={{ background: "var(--bg-page)" }}>
+          {/* Profile picture requirement prompt (top alert bar & login modal) */}
+          <AvatarPromptAlert />
 
-        <div className="flex flex-1 overflow-hidden relative flex-col md:flex-row min-h-0">
-          {/* Mobile Header — compact so pages retain maximum vertical room */}
-          <div
-            className="md:hidden flex items-center shrink-0"
-            style={{
-              position: "relative",
-              zIndex: 30,
-              background: "var(--bg-sidebar)",
-              borderBottom: "1px solid var(--border-sidebar)",
-              paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.25rem)",
-              paddingBottom: "0.25rem",
-              paddingLeft: "0.75rem",
-              paddingRight: "0.75rem",
-            }}
-          >
-            {/* Burger button */}
-            <button
-              type="button"
-              onClick={openMenu}
-              aria-label="Open navigation menu"
-              aria-expanded={isMobileMenuOpen}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                minWidth: "40px",
-                minHeight: "36px",
-                marginLeft: "-6px",
-                marginRight: "6px",
-                padding: "0",
-                border: "none",
-                borderRadius: "8px",
-                background: "transparent",
-                color: "var(--text-primary)",
-                cursor: "pointer",
-                touchAction: "manipulation",
-                WebkitTapHighlightColor: "transparent",
-                WebkitTouchCallout: "none",
-                userSelect: "none",
-                WebkitUserSelect: "none",
-                position: "relative",
-                zIndex: 31,
-                outline: "none",
-              }}
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                style={{ pointerEvents: "none" }}
-              >
-                <line x1="3" y1="6" x2="21" y2="6" />
-                <line x1="3" y1="12" x2="21" y2="12" />
-                <line x1="3" y1="18" x2="21" y2="18" />
-              </svg>
-            </button>
-            <span className="text-[15px] font-bold tracking-tight truncate" style={{ color: "var(--text-primary)" }}>
-              {mobileTitle}
-            </span>
-            {isReadOnly && (
-              <span className="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full text-[#FF9500] bg-[rgba(255,149,0,0.12)] border border-[rgba(255,149,0,0.25)] shrink-0">
-                View Only
-              </span>
-            )}
+          <div className="flex flex-1 overflow-hidden relative flex-col md:flex-row min-h-0">
+            <Sidebar
+              isMobileOpen={isMobileMenuOpen}
+              onCloseMobile={closeMenu}
+            />
+
+            <main className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden relative" style={{ background: "var(--bg-page)" }}>
+              {children}
+            </main>
+
+            <MobileBottomDock
+              isMenuOpen={isMobileMenuOpen}
+              onOpenMenu={openMenu}
+            />
           </div>
-
-          <Sidebar
-            isMobileOpen={isMobileMenuOpen}
-            onCloseMobile={closeMenu}
-          />
-
-          <main className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden relative" style={{ background: "var(--bg-page)" }}>
-            {children}
-          </main>
         </div>
-      </div>
       </SidebarLayoutProvider>
     </CRMProvider>
   );
