@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -34,6 +34,9 @@ interface MobileBottomDockProps {
   isMenuOpen: boolean;
   onOpenMenu: () => void;
 }
+
+const LONG_PRESS_MS = 380;
+const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 
 const NON_KEYBOARD_INPUT_TYPES = new Set([
   "checkbox",
@@ -91,9 +94,9 @@ const DOCK_BADGE_STYLES: Record<SidebarBadgeTone, React.CSSProperties> = {
   },
 };
 
-function renderDockIcon(icon: SidebarIconKey, active: boolean) {
+function renderDockIcon(icon: SidebarIconKey, active: boolean, size: "sm" | "md" = "md") {
   const strokeWidth = active ? 2.15 : 1.8;
-  const cls = "w-[16px] h-[16px] shrink-0";
+  const cls = size === "sm" ? "w-[15px] h-[15px] shrink-0" : "w-[16px] h-[16px] shrink-0";
   switch (icon) {
     case "inbox":
       return <Inbox className={cls} strokeWidth={strokeWidth} />;
@@ -106,8 +109,8 @@ function renderDockIcon(icon: SidebarIconKey, active: boolean) {
     case "pipeline":
       return (
         <svg
-          width="16"
-          height="16"
+          width={size === "sm" ? 15 : 16}
+          height={size === "sm" ? 15 : 16}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -151,9 +154,9 @@ function CornerDotBadge({ badge }: { badge: SidebarBadge }) {
 
 /**
  * Compact floating white frosted bottom navigation capsule for mobile (< 768px).
- * - Shows crisp icons with compact page title labels inside the pill.
- * - Links directly to primary routes (with Admission Inbox as the default Inbox tab) and opens
- *   the Sidebar navigation drawer via Menu for secondary inboxes, settings, and account tools.
+ * - Short tap on Inbox navigates directly to the primary inbox (Admission `/` when accessible).
+ * - Long press (~380ms) on Inbox opens an upper floating menu to switch between all accessible
+ *   inboxes (Admission, Operation, Finance) without interfering with browser back history.
  * - Auto-hides smoothly while scrolling downward or when the mobile keyboard is open.
  */
 export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockProps) {
@@ -162,15 +165,35 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
   const { badgeCounts } = useCRM();
   const { isMdUp } = useSidebarLayout();
 
+  const dockContainerRef = useRef<HTMLDivElement>(null);
   const baselineRef = useRef<MobileViewportBaseline | null>(null);
   const scrollTrackersRef = useRef<WeakMap<HTMLElement, DockScrollTrackerState>>(new WeakMap());
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextInboxClickRef = useRef(false);
 
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [isTextInputFocused, setIsTextInputFocused] = useState(false);
   const [scrollHiddenPath, setScrollHiddenPath] = useState<string | null>(null);
+  const [inboxMenuOpenPath, setInboxMenuOpenPath] = useState<string | null>(null);
 
   const isScrollHidden = scrollHiddenPath === pathname;
   const isHidden = isMenuOpen || isKeyboardOpen || isTextInputFocused || isScrollHidden;
+  const isInboxMenuOpen = inboxMenuOpenPath === pathname && !isHidden;
+
+  const cancelLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelLongPressTimer();
+    };
+  }, [cancelLongPressTimer]);
 
   useEffect(() => {
     scrollTrackersRef.current = new WeakMap();
@@ -188,6 +211,7 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
       }
       if (isEditableKeyboardTarget(event.target as Element | null)) {
         setIsTextInputFocused(true);
+        setInboxMenuOpenPath(null);
       }
     };
 
@@ -261,6 +285,9 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
 
       if (next.hidden !== prev.hidden) {
         setScrollHiddenPath(next.hidden ? pathname : null);
+        if (next.hidden) {
+          setInboxMenuOpenPath(null);
+        }
       }
     };
 
@@ -269,6 +296,30 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
       document.removeEventListener("scroll", handleCaptureScroll, true);
     };
   }, [isMdUp, pathname]);
+
+  // Dismiss upper inbox menu on outside tap or Escape
+  useEffect(() => {
+    if (!isInboxMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (dockContainerRef.current && target && !dockContainerRef.current.contains(target)) {
+        setInboxMenuOpenPath(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setInboxMenuOpenPath(null);
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isInboxMenuOpen]);
 
   const dockModel = useMemo(
     () =>
@@ -282,86 +333,199 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
 
   if (isMdUp) return null;
 
+  const hasMultipleInboxes = dockModel.inboxes.length > 1;
   const isMenuHighlighted = isMenuOpen || dockModel.isOverflowRouteActive;
   const menuLabel = dockModel.isOverflowRouteActive ? getOverflowPageTitle(pathname) : "Menu";
+
+  const handleInboxPointerDown = (e: React.PointerEvent<HTMLAnchorElement>) => {
+    if (!hasMultipleInboxes) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+
+    suppressNextInboxClickRef.current = false;
+    cancelLongPressTimer();
+    longPressStartRef.current = { x: e.clientX, y: e.clientY };
+
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressStartRef.current = null;
+      suppressNextInboxClickRef.current = true;
+      setInboxMenuOpenPath(pathname);
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        try {
+          navigator.vibrate(12);
+        } catch {}
+      }
+    }, LONG_PRESS_MS);
+  };
+
+  const handleInboxPointerMove = (e: React.PointerEvent<HTMLAnchorElement>) => {
+    const start = longPressStartRef.current;
+    if (!start) return;
+    const distance = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    if (distance > LONG_PRESS_MOVE_TOLERANCE_PX) {
+      cancelLongPressTimer();
+    }
+  };
 
   return (
     <div
       aria-hidden={isHidden ? true : undefined}
-      className={`md:hidden fixed inset-x-0 bottom-0 z-30 pointer-events-none flex justify-center px-3 transition-all duration-200 ease-out ${
+      className={`md:hidden fixed inset-x-0 bottom-0 z-30 pointer-events-none flex flex-col items-center px-3 transition-all duration-200 ease-out ${
         isHidden ? "opacity-0 translate-y-14" : "opacity-100 translate-y-0"
       }`}
       style={{
         paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 10px)",
       }}
     >
-      <nav
-        aria-label="Mobile navigation"
-        className={`mobile-glass-dock inline-flex items-center gap-0.5 p-[3px] rounded-full max-w-full ${
-          isHidden ? "pointer-events-none" : "pointer-events-auto"
-        }`}
-        style={{
-          touchAction: "manipulation",
-          WebkitTapHighlightColor: "transparent",
-        }}
-      >
-        {dockModel.items.map((item) => {
-          const accessibleLabel = item.badge
-            ? `${item.label} (${item.badge.count})`
-            : item.label;
-          return (
-            <Link
-              key={item.id}
-              href={item.href}
-              aria-label={accessibleLabel}
-              title={accessibleLabel}
-              aria-current={item.active ? "page" : undefined}
-              onClick={() => {
-                markTeamSidebarNavigation();
-              }}
-              className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-                item.active
-                  ? "mobile-dock-item-active font-semibold"
-                  : "mobile-dock-item font-medium"
-              }`}
-            >
-              {renderDockIcon(item.icon, item.active)}
-              <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
-                {item.label}
-              </span>
-              {item.badge && <CornerDotBadge badge={item.badge} />}
-            </Link>
-          );
-        })}
-
-        {dockModel.items.length > 0 && (
-          <span
-            aria-hidden="true"
-            className="w-px h-5 mx-0.5 shrink-0 bg-black/10 dark:bg-white/15"
-          />
+      <div ref={dockContainerRef} className="flex flex-col items-center max-w-full">
+        {/* Upper Multi-Inbox Switcher Menu (opened via long press on Inbox) */}
+        {isInboxMenuOpen && hasMultipleInboxes && (
+          <div
+            role="menu"
+            aria-label="Choose inbox"
+            className="mobile-glass-dock pointer-events-auto mb-2 inline-flex items-center gap-1 p-1 rounded-full max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar animate-in fade-in slide-in-from-bottom-2 duration-150"
+            style={{
+              touchAction: "manipulation",
+              WebkitTapHighlightColor: "transparent",
+            }}
+          >
+            {dockModel.inboxes.map((inbox) => (
+              <Link
+                key={inbox.id}
+                href={inbox.href}
+                role="menuitem"
+                aria-current={inbox.active ? "page" : undefined}
+                onClick={() => {
+                  markTeamSidebarNavigation();
+                  setInboxMenuOpenPath(null);
+                }}
+                className={`inline-flex items-center gap-1.5 h-[34px] px-3 rounded-full text-[11.5px] whitespace-nowrap transition-all duration-150 active:scale-95 shrink-0 select-none ${
+                  inbox.active
+                    ? "mobile-dock-item-active font-semibold"
+                    : "mobile-dock-item font-medium"
+                }`}
+              >
+                {renderDockIcon(inbox.icon, inbox.active, "sm")}
+                <span>{inbox.label}</span>
+                {inbox.unreadCount > 0 && (
+                  <span
+                    className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 text-[9.5px] font-bold leading-none tabular-nums rounded-full text-white shrink-0"
+                    style={{ background: "#0066FF" }}
+                  >
+                    {inbox.unreadCount > 99 ? "99+" : inbox.unreadCount}
+                  </span>
+                )}
+              </Link>
+            ))}
+          </div>
         )}
 
-        <button
-          type="button"
-          onClick={onOpenMenu}
-          aria-label="Open full navigation menu"
-          title={menuLabel}
-          aria-expanded={isMenuOpen}
-          className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-            isMenuHighlighted
-              ? "mobile-dock-item-active font-semibold"
-              : "mobile-dock-item font-medium"
+        <nav
+          aria-label="Mobile navigation"
+          className={`mobile-glass-dock inline-flex items-center gap-0.5 p-[3px] rounded-full max-w-full ${
+            isHidden ? "pointer-events-none" : "pointer-events-auto"
           }`}
+          style={{
+            touchAction: "manipulation",
+            WebkitTapHighlightColor: "transparent",
+          }}
         >
-          <LayoutGrid
-            className="w-[16px] h-[16px] shrink-0"
-            strokeWidth={isMenuHighlighted ? 2.15 : 1.8}
-          />
-          <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
-            {menuLabel}
-          </span>
-        </button>
-      </nav>
+          {dockModel.items.map((item) => {
+            const isInboxItem = item.id === "dock-inbox";
+            const accessibleLabel = item.badge
+              ? `${item.label} (${item.badge.count})${isInboxItem && hasMultipleInboxes ? " — Hold to switch inbox" : ""}`
+              : `${item.label}${isInboxItem && hasMultipleInboxes ? " — Hold to switch inbox" : ""}`;
+            return (
+              <Link
+                key={item.id}
+                href={item.href}
+                draggable={false}
+                aria-label={accessibleLabel}
+                title={accessibleLabel}
+                aria-current={item.active ? "page" : undefined}
+                onPointerDown={isInboxItem ? handleInboxPointerDown : undefined}
+                onPointerMove={isInboxItem ? handleInboxPointerMove : undefined}
+                onPointerUp={isInboxItem ? cancelLongPressTimer : undefined}
+                onPointerCancel={isInboxItem ? cancelLongPressTimer : undefined}
+                onPointerLeave={isInboxItem ? cancelLongPressTimer : undefined}
+                onContextMenu={
+                  isInboxItem && hasMultipleInboxes
+                    ? (e) => {
+                        e.preventDefault();
+                      }
+                    : undefined
+                }
+                onClick={(e) => {
+                  if (isInboxItem && suppressNextInboxClickRef.current) {
+                    suppressNextInboxClickRef.current = false;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                  }
+                  if (isInboxItem && isInboxMenuOpen) {
+                    e.preventDefault();
+                    setInboxMenuOpenPath(null);
+                    return;
+                  }
+                  markTeamSidebarNavigation();
+                  setInboxMenuOpenPath(null);
+                }}
+                style={
+                  isInboxItem && hasMultipleInboxes
+                    ? {
+                        WebkitTouchCallout: "none",
+                        WebkitUserSelect: "none",
+                        userSelect: "none",
+                      }
+                    : undefined
+                }
+                className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
+                  item.active || (isInboxItem && isInboxMenuOpen)
+                    ? "mobile-dock-item-active font-semibold"
+                    : "mobile-dock-item font-medium"
+                }`}
+              >
+                {renderDockIcon(item.icon, item.active || (isInboxItem && isInboxMenuOpen))}
+                <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
+                  {item.label}
+                </span>
+                {item.badge && <CornerDotBadge badge={item.badge} />}
+              </Link>
+            );
+          })}
+
+          {dockModel.items.length > 0 && (
+            <span
+              aria-hidden="true"
+              className="w-px h-5 mx-0.5 shrink-0 bg-black/10 dark:bg-white/15"
+            />
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setInboxMenuOpenPath(null);
+              onOpenMenu();
+            }}
+            aria-label="Open full navigation menu"
+            title={menuLabel}
+            aria-expanded={isMenuOpen}
+            className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
+              isMenuHighlighted
+                ? "mobile-dock-item-active font-semibold"
+                : "mobile-dock-item font-medium"
+            }`}
+          >
+            <LayoutGrid
+              className="w-[16px] h-[16px] shrink-0"
+              strokeWidth={isMenuHighlighted ? 2.15 : 1.8}
+            />
+            <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
+              {menuLabel}
+            </span>
+          </button>
+        </nav>
+      </div>
     </div>
   );
 }

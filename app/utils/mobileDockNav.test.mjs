@@ -32,6 +32,14 @@ test("mobileDockNav: chairman gets direct Admission Inbox + 3 primary tabs and m
   assert.equal(onInbox.items[0].badge?.count, 4);
   assert.equal(onInbox.items[1].badge?.count, 3);
   assert.equal(onInbox.items[3].badge?.count, 5);
+  assert.deepEqual(
+    onInbox.inboxes.map((b) => ({ href: b.href, label: b.label, active: b.active, unread: b.unreadCount })),
+    [
+      { href: "/", label: "Admission", active: true, unread: 4 },
+      { href: "/operation-inbox", label: "Operation", active: false, unread: 2 },
+      { href: "/finance-inbox", label: "Finance", active: false, unread: 0 },
+    ]
+  );
   assert.equal(onInbox.isOverflowRouteActive, false);
 
   const onOperationInbox = buildMobileDockNav({

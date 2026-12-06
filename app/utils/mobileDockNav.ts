@@ -5,6 +5,15 @@ import type {
   SidebarIconKey,
 } from "./sidebarNav";
 
+export interface MobileInboxOption {
+  id: string;
+  href: string;
+  label: string;
+  icon: SidebarIconKey;
+  active: boolean;
+  unreadCount: number;
+}
+
 export interface MobileDockItem {
   id: string;
   href: string;
@@ -16,6 +25,8 @@ export interface MobileDockItem {
 
 export interface MobileDockModel {
   items: MobileDockItem[];
+  /** Accessible inboxes for long-press quick switching (Admission, Operation, Finance). */
+  inboxes: MobileInboxOption[];
   /** True when the active route lives inside the Menu drawer rather than the primary dock pills. */
   isOverflowRouteActive: boolean;
 }
@@ -51,7 +62,46 @@ export function buildMobileDockNav({
   const canAdmissions = canAccess("/");
   const canOperation = canAccess("/operation-inbox");
   const canFinance = canAccess("/finance-inbox");
-  const hasAnyInbox = canAdmissions || canOperation || canFinance;
+
+  const inboxes: MobileInboxOption[] = (
+    [
+      {
+        id: "inbox-admission",
+        href: "/",
+        label: "Admission",
+        icon: "inbox" as SidebarIconKey,
+        unreadCount: Math.max(0, badgeCounts.inbox),
+        allowed: canAdmissions,
+      },
+      {
+        id: "inbox-operation",
+        href: "/operation-inbox",
+        label: "Operation",
+        icon: "operation-inbox" as SidebarIconKey,
+        unreadCount: Math.max(0, badgeCounts.operationInbox),
+        allowed: canOperation,
+      },
+      {
+        id: "inbox-finance",
+        href: "/finance-inbox",
+        label: "Finance",
+        icon: "finance-inbox" as SidebarIconKey,
+        unreadCount: Math.max(0, badgeCounts.financeInbox ?? 0),
+        allowed: canFinance,
+      },
+    ] as const
+  )
+    .filter((entry) => entry.allowed)
+    .map((entry) => ({
+      id: entry.id,
+      href: entry.href,
+      label: entry.label,
+      icon: entry.icon,
+      unreadCount: entry.unreadCount,
+      active: isDockRouteActive(pathname, entry.href),
+    }));
+
+  const hasAnyInbox = inboxes.length > 0;
 
   if (hasAnyInbox) {
     const primaryInboxHref = canAdmissions
@@ -170,6 +220,7 @@ export function buildMobileDockNav({
 
   return {
     items,
+    inboxes,
     isOverflowRouteActive,
   };
 }
