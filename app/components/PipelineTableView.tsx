@@ -312,11 +312,70 @@ export const PipelineTableView = memo(function PipelineTableView({
       style={{ background: "var(--bg-card)" }}
     >
       <div className="flex-1 min-h-0 min-w-0 overflow-auto">
-        {/* Mobile Stacked Cards (< md) */}
+        {/* Mobile Stacked Cards (< md) with Mobile Sort Bar */}
         <div
           className="md:hidden p-3 flex flex-col gap-2.5"
-          style={{ background: "var(--bg-page)" }}
+          style={{
+            background: "var(--bg-page)",
+            paddingBottom: totalPages > 1 ? undefined : "max(0.75rem, env(safe-area-inset-bottom, 0px))",
+          }}
         >
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="pipeline-mobile-sort"
+              className="text-[11px] font-semibold uppercase tracking-wider shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              Sort by
+            </label>
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 max-w-[240px]">
+              <select
+                id="pipeline-mobile-sort"
+                value={sort.field === "default" ? "received" : sort.field}
+                onChange={(e) => {
+                  const nextField = e.target.value as Exclude<PipelineTableSortField, "default">;
+                  onToggleSort(nextField);
+                }}
+                className="flex-1 min-w-0 min-h-[38px] px-2.5 rounded-lg text-base outline-none cursor-pointer"
+                style={{
+                  background: "var(--bg-card)",
+                  border: "1px solid var(--border-input)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <option value="received">Received</option>
+                <option value="name">Name</option>
+                <option value="stage">Stage</option>
+                <option value="agent">Agent</option>
+                <option value="campaign">Campaign</option>
+              </select>
+              <button
+                type="button"
+                onClick={() =>
+                  onToggleSort(
+                    (sort.field === "default" ? "received" : sort.field) as Exclude<
+                      PipelineTableSortField,
+                      "default"
+                    >
+                  )
+                }
+                aria-label={`Toggle sort direction (currently ${sort.dir === "asc" ? "ascending" : "descending"})`}
+                className="min-w-[38px] min-h-[38px] rounded-lg flex items-center justify-center shrink-0 cursor-pointer"
+                style={{
+                  background: "var(--bg-card)",
+                  border: "1px solid var(--border-input)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {sort.dir === "asc" ? (
+                  <ArrowUp className="w-4 h-4" />
+                ) : (
+                  <ArrowDown className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
           {paginatedLeads.map((lead) => (
             <PipelineMobileCard
               key={lead.id}
@@ -399,6 +458,7 @@ export const PipelineTableView = memo(function PipelineTableView({
             background: "var(--bg-card)",
             borderTop: "1px solid var(--border-main)",
             color: "var(--text-secondary)",
+            paddingBottom: "max(0.625rem, env(safe-area-inset-bottom, 0px))",
           }}
         >
           <span className="tabular-nums">

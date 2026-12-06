@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   /* Surface / Background */
@@ -308,7 +309,7 @@ select optgroup {
 
 select option {
   font-weight: 600;
-  color: #000000;
+  color: var(--text-primary);
   background-color: var(--bg-card);
 }
 
@@ -506,4 +507,12 @@ select option:disabled {
 .chat-deleted-text {
   font-size: var(--chat-deleted-font-size);
   line-height: var(--chat-line-height);
+}
+
+/* Reveal hover-only action buttons on touch devices without changing desktop hover */
+@media (hover: none), (pointer: coarse) {
+  .touch-visible {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
 }

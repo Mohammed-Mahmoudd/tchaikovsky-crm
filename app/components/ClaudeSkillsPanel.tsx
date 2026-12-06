@@ -223,6 +223,14 @@ export function ClaudeSkillsPanel({
     };
   }, [fetchSkills, sseEventName]);
 
+  const editorSectionRef = useRef<HTMLElement | null>(null);
+
+  const scrollEditorIntoView = () => {
+    requestAnimationFrame(() => {
+      editorSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
+
   const openCreate = (template?: (typeof SKILL_TEMPLATES)[number]) => {
     setFormError(null);
     setFeedback(null);
@@ -238,6 +246,7 @@ export function ClaudeSkillsPanel({
         : EMPTY_DRAFT
     );
     setEditorOpen(true);
+    scrollEditorIntoView();
   };
 
   const openEdit = (skill: ClaudeSkillItem) => {
@@ -252,6 +261,7 @@ export function ClaudeSkillsPanel({
       enabled: skill.enabled,
     });
     setEditorOpen(true);
+    scrollEditorIntoView();
   };
 
   const handleSaveSkill = async (e: React.FormEvent) => {
@@ -531,6 +541,7 @@ export function ClaudeSkillsPanel({
       {/* Create / Edit Skill Form */}
       {editorOpen && (
         <section
+          ref={editorSectionRef}
           className="rounded-xl p-4 sm:p-5 space-y-4"
           style={{
             background: "var(--bg-card)",

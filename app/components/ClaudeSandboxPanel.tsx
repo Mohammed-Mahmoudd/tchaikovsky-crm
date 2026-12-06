@@ -239,7 +239,7 @@ export function ClaudeSandboxPanel({
             <button
               type="button"
               onClick={onEditStudio}
-              className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-[11px] font-medium cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-[11px] font-medium cursor-pointer"
               style={{
                 background: "var(--bg-card)",
                 border: "1px solid var(--border-input)",

@@ -590,7 +590,7 @@ function PipelineStageSectionInner({
             <button
               type="button"
               onClick={() => void onSavePatch({ pipeline: "New" })}
-              className="text-[11px] font-semibold hover:underline cursor-pointer flex items-center gap-1"
+              className="min-h-[36px] sm:min-h-0 py-1 sm:py-0 text-[12px] sm:text-[11px] font-semibold hover:underline cursor-pointer flex items-center gap-1"
               style={{ color: "var(--bg-banner)" }}
             >
               + Add to pipeline

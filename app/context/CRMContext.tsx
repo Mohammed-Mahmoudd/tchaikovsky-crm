@@ -428,8 +428,6 @@ type CRMContextType = {
   refresh: () => Promise<void>;
   // Fix B: lets Pipeline pause the 3s poll during drag so it never races the PATCH
   setPollPaused: (paused: boolean) => void;
-  searchQuery: string;
-  setSearchQuery: (query: string) => void;
   deleteConversation: (id: string) => Promise<void>;
   clearWhatsAppConversations: (inbox?: InboxScope) => Promise<void>;
   editMessage: (
@@ -488,6 +486,19 @@ type CRMContextType = {
 };
 
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
+const CRMSearchValueContext = createContext<string>("");
+const CRMSearchSetterContext = createContext<(query: string) => void>(() => {});
+
+function CRMSearchStateProvider({ children }: { children: React.ReactNode }) {
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  return (
+    <CRMSearchSetterContext.Provider value={setSearchQuery}>
+      <CRMSearchValueContext.Provider value={searchQuery}>
+        {children}
+      </CRMSearchValueContext.Provider>
+    </CRMSearchSetterContext.Provider>
+  );
+}
 
 // Prefer direct backend origin to avoid Next.js rewrite proxy double-hops;
 // fall back transparently to same-origin `/api` when direct origin is unreachable.
@@ -936,7 +947,8 @@ function convPartitionsReducer(
   return buildPartitionedConversations(nextAll, prev);
 }
 
-export function CRMProvider({ children }: { children: React.ReactNode }) {
+function CRMProviderInner({ children }: { children: React.ReactNode }) {
+  const setSearchQuery = useContext(CRMSearchSetterContext);
   const { isReadOnly, canManageTeam, token, user, authFetch, closeSession, verifySession } = useAuth();
   const userRef = useRef(user);
   const tokenRef = useRef(token);
@@ -1004,7 +1016,6 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   const [whatsappStatuses, setWhatsappStatuses] = useState<WhatsAppAccountsStatusMap | null>(null);
   const [whatsappStatusLoaded, setWhatsappStatusLoaded] = useState<boolean>(false);
   const lastWaStatusFetchAtRef = useRef<number>(0);
-  const [searchQuery, setSearchQuery] = useState<string>("");
   const [pushSupported, setPushSupported] = useState<boolean>(false);
   const [pushEnabled, setPushEnabled] = useState<boolean>(false);
   const [pushPermission, setPushPermission] = useState<BrowserNotificationPermission>("default");
@@ -6335,13 +6346,14 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
           : inboxMode === "finance"
           ? "/finance-inbox"
           : "/";
-      if (canAccessRoute(user, targetPath)) {
-        router.push(targetPath);
-      } else {
-        router.push(getDefaultRouteForUser(user));
+      const resolvedTarget = canAccessRoute(user, targetPath)
+        ? targetPath
+        : getDefaultRouteForUser(user);
+      if (typeof window === "undefined" || window.location.pathname !== resolvedTarget) {
+        router.push(resolvedTarget);
       }
     },
-    [router, user, markConversationAsRead]
+    [router, user, markConversationAsRead, setSearchQuery]
   );
 
   // Open deep-linked conversation from notification click (?chat=<id> or Service Worker postMessage)
@@ -7593,8 +7605,6 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       markConversationAsUnread,
       refresh: forceRefresh,
       setPollPaused,
-      searchQuery,
-      setSearchQuery,
       deleteConversation,
       clearWhatsAppConversations,
       editMessage,
@@ -7659,7 +7669,6 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
       markConversationAsUnread,
       forceRefresh,
       setPollPaused,
-      searchQuery,
       deleteConversation,
       clearWhatsAppConversations,
       editMessage,
@@ -7701,10 +7710,28 @@ export function CRMProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+export function CRMProvider({ children }: { children: React.ReactNode }) {
+  return (
+    <CRMSearchStateProvider>
+      <CRMProviderInner>{children}</CRMProviderInner>
+    </CRMSearchStateProvider>
+  );
+}
+
 export function useCRM() {
   const context = useContext(CRMContext);
   if (!context) {
     throw new Error("useCRM must be used within a CRMProvider");
   }
   return context;
+}
+
+/**
+ * Isolated search query context so typing in the search bar never re-renders
+ * `CRMProviderInner` or unrelated `useCRM()` consumers (like the open chat view).
+ */
+export function useCRMSearch() {
+  const searchQuery = useContext(CRMSearchValueContext);
+  const setSearchQuery = useContext(CRMSearchSetterContext);
+  return { searchQuery, setSearchQuery };
 }

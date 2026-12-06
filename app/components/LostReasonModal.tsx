@@ -118,7 +118,7 @@ export default function LostReasonModal({ leadName, onConfirm, onClose }: LostRe
             </p>
             <h3
               id={titleId}
-              className="text-[16px] font-bold mt-0.5 truncate"
+              className="text-[16px] font-bold mt-0.5 line-clamp-2 break-words"
               style={{ color: "var(--text-primary)" }}
             >
               Why was {leadName} lost?

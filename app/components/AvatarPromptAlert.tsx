@@ -3,6 +3,8 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "./AuthProvider";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { markMobileBackNavigating } from "../utils/mobileBackStack";
 import {
   Camera,
   X,
@@ -162,9 +164,17 @@ export function AvatarPromptAlert() {
   };
 
   const handleNavigateToProfile = () => {
+    markMobileBackNavigating();
     handleDismiss();
     router.push("/profile");
   };
+
+  useMobileBackLayer({
+    id: "avatar-prompt-modal",
+    active: isOpen && !saving,
+    onBack: handleDismiss,
+    scope: "overlay",
+  });
 
   // If user has an avatar or is on login, render nothing
   if (loading || !user || hasAvatar || isLoginPage) {
@@ -181,6 +191,7 @@ export function AvatarPromptAlert() {
             background: "rgba(0, 102, 255, 0.08)",
             borderColor: "rgba(0, 102, 255, 0.2)",
             color: "var(--text-primary)",
+            paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.625rem)",
           }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -225,11 +236,12 @@ export function AvatarPromptAlert() {
           }}
         >
           <div
-            className="w-full max-w-[420px] rounded-2xl p-6 shadow-2xl relative border animate-in zoom-in-95 duration-200 flex flex-col items-center text-center"
+            className="w-full max-w-[420px] max-h-[90dvh] overflow-y-auto rounded-2xl p-6 shadow-2xl relative border animate-in zoom-in-95 duration-200 flex flex-col items-center text-center"
             style={{
               background: "var(--bg-card)",
               borderColor: "var(--border-main)",
               color: "var(--text-primary)",
+              paddingBottom: "max(1.5rem, env(safe-area-inset-bottom, 0px))",
             }}
             onClick={(e) => e.stopPropagation()}
           >

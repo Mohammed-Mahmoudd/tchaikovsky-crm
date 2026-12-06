@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   Check,
@@ -255,11 +255,51 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
       })()
     : null;
 
+  const [touchActionsOpen, setTouchActionsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!touchActionsOpen) return;
+    const handleOtherOpen = (event: Event) => {
+      const detailId = (event as CustomEvent<string>).detail;
+      if (detailId !== msg.id) {
+        setTouchActionsOpen(false);
+      }
+    };
+    const handleOutsideTap = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(`#msg-${CSS.escape(msg.id)}`)) return;
+      setTouchActionsOpen(false);
+    };
+    window.addEventListener("crm:msg-actions-open", handleOtherOpen);
+    document.addEventListener("pointerdown", handleOutsideTap, true);
+    return () => {
+      window.removeEventListener("crm:msg-actions-open", handleOtherOpen);
+      document.removeEventListener("pointerdown", handleOutsideTap, true);
+    };
+  }, [touchActionsOpen, msg.id]);
+
+  const handleRowTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (typeof window === "undefined") return;
+    if (!window.matchMedia("(hover: none), (pointer: coarse)").matches) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest("button, a, audio, video, input, textarea, select, [data-no-row-reply]")) {
+      return;
+    }
+    setTouchActionsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        window.dispatchEvent(new CustomEvent("crm:msg-actions-open", { detail: msg.id }));
+      }
+      return next;
+    });
+  };
+
   return (
     <>
       {dateDividerLabel && <ChatDateDivider label={dateDividerLabel} />}
       <div
         id={`msg-${msg.id}`}
+        onClick={handleRowTap}
         onDoubleClick={(e) => {
           if (!canReplyToThisMessage) return;
           const targetEl = e.target as HTMLElement | null;
@@ -811,12 +851,12 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
             )}
           </div>
 
-          {/* Unified Hover Action Bar */}
+          {/* Unified Hover Action Bar (desktop hover; tap-to-reveal on touch so mobile bubbles keep full width) */}
           <div
-            className={`flex items-center gap-0.5 px-1 py-0.5 rounded-full border shadow-xs transition-opacity shrink-0 ${
-              isReactionOpen || isFullPickerOpen || isEditingThis || isReplyingToThis
-                ? "opacity-100"
-                : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+            className={`items-center gap-0.5 px-1 py-0.5 rounded-full border shadow-xs transition-opacity shrink-0 ${
+              touchActionsOpen || isReactionOpen || isFullPickerOpen || isEditingThis || isReplyingToThis
+                ? "flex opacity-100"
+                : "hidden md:flex md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100"
             }`}
             style={{
               background: "var(--bg-card)",

@@ -62,6 +62,7 @@ import type { GroupParticipant, MessageMention } from "../utils/groupMentions";
 import { recordRecentEmoji } from "../utils/emojiQuick";
 import { ChatMessageRow } from "./ChatMessageRow";
 import { fetchWithApiFallback } from "../utils/apiBase";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
 const ChatInputBar = dynamic(
   () => import("./ChatInputBar").then((mod) => mod.ChatInputBar),
@@ -182,6 +183,7 @@ type Conversation = {
 
 import {
   useCRM,
+  useCRMSearch,
   isLastMessageFromLead,
   type Conversation as CRMConversation,
   type Message as CRMMessage,
@@ -495,8 +497,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     markConversationAsUnread,
     createManualLead,
     refresh,
-    searchQuery,
-    setSearchQuery,
     deleteConversation,
     editMessage,
     unsendMessage,
@@ -520,6 +520,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     whatsappStatusLoaded,
     refreshWhatsAppStatuses,
   } = useCRM();
+  const { searchQuery, setSearchQuery } = useCRMSearch();
 
   const activeLabelScope = getLabelScopeForInbox(inboxMode);
   const labels = activeLabelScope === "finance" ? financeLabels : defaultLabels;
@@ -629,10 +630,10 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setShowDatePopover(false);
     };
-    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("pointerdown", handleMouseDown);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("pointerdown", handleMouseDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [showDatePopover]);
@@ -648,10 +649,10 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setShowLabelPopover(false);
     };
-    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("pointerdown", handleMouseDown);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("pointerdown", handleMouseDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [showLabelPopover]);
@@ -667,10 +668,10 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setShowMoreFiltersPopover(false);
     };
-    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("pointerdown", handleMouseDown);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("pointerdown", handleMouseDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [showMoreFiltersPopover]);
@@ -2098,9 +2099,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     [setActiveChatId, isDedicatedWaInbox, markConversationAsRead]
   );
 
-  const handleBackToList = () => {
+  const handleBackToList = useCallback(() => {
     setMobileView("list");
-  };
+    setShowDetailsPanel(false);
+    setGroupInfoModalState({ open: false, initialMember: null });
+    setActiveChatId(null);
+  }, [setActiveChatId]);
 
   const bucketCtxRef = useRef({ conversations, activeChatId, activeFilter });
   useEffect(() => {
@@ -2447,6 +2451,53 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [detailsPresentation.mode, showGroupInfoSide]);
 
+  // Mobile hardware / gesture Back stack (strictly inactive on desktop mouse split-view)
+  useMobileBackLayer({
+    id: `inbox-chat-${inboxMode}`,
+    active: mobileView === "chat" && Boolean(activeConv),
+    onBack: handleBackToList,
+    scope: "mobile",
+  });
+  useMobileBackLayer({
+    id: `inbox-details-${inboxMode}`,
+    active: detailsPresentation.mode === "overlay" && !showGroupInfoSide,
+    onBack: () => setShowDetailsPanel(false),
+    scope: "mobile",
+  });
+  useMobileBackLayer({
+    id: `inbox-group-info-${inboxMode}`,
+    active: Boolean(showGroupInfoSide && detailsPresentation.mode === "overlay"),
+    onBack: () => {
+      setGroupInfoModalState({ open: false, initialMember: null });
+      setShowDetailsPanel(false);
+    },
+    scope: "mobile",
+  });
+  useMobileBackLayer({
+    id: `inbox-lightbox-${inboxMode}`,
+    active: Boolean(lightboxImage),
+    onBack: () => setLightboxImage(null),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: `inbox-audition-modal-${inboxMode}`,
+    active: Boolean(showAuditionModal && !isBookingAudition),
+    onBack: () => setShowAuditionModal(false),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: `inbox-unsend-modal-${inboxMode}`,
+    active: Boolean(unsendingMessage && !isUnsending),
+    onBack: () => setUnsendingMessage(null),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: `inbox-new-op-chat-${inboxMode}`,
+    active: Boolean(isDedicatedWaInbox && showNewOpChatModal && !opChatCreating),
+    onBack: () => setShowNewOpChatModal(false),
+    scope: "overlay",
+  });
+
   return (
     <div
       className="flex h-full overflow-hidden"
@@ -2499,6 +2550,34 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" />
                 <span>New chat</span>
+              </button>
+            )}
+          </div>
+
+          {/* Mobile-only Search Bar (Desktop uses the persistent Sidebar search box) */}
+          <div
+            className="md:hidden relative flex items-center w-full h-[38px] px-2.5 rounded-lg"
+            style={{ background: "var(--bg-input)", border: "1px solid var(--border-input)" }}
+          >
+            <Search className="w-4 h-4 shrink-0" style={{ color: "var(--text-secondary)" }} />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={`Search ${inboxTitle.toLowerCase()}…`}
+              aria-label={`Search ${inboxTitle}`}
+              className="flex-1 min-w-0 w-full h-full px-2 text-base bg-transparent outline-none placeholder:text-[var(--text-muted)]"
+              style={{ color: "var(--text-primary)" }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
+                className="flex items-center justify-center min-w-[32px] min-h-[32px] -mr-1 rounded-md cursor-pointer hover:opacity-75"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -4253,6 +4332,16 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               style={{
                 background: "var(--bg-panel)",
                 borderInlineStart: "1px solid var(--border-main)",
+                ...(detailsPresentation.mode === "overlay"
+                  ? {
+                      paddingTop: showGroupInfoSide
+                        ? "env(safe-area-inset-top, 0px)"
+                        : "calc(env(safe-area-inset-top, 0px) + 1.25rem)",
+                      paddingBottom: showGroupInfoSide
+                        ? "env(safe-area-inset-bottom, 0px)"
+                        : "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
+                    }
+                  : {}),
               }}
             >
               {showGroupInfoSide ? (
@@ -4329,25 +4418,32 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 )}
               </div>
               <div className="rounded-[6px] p-2.5 flex items-center justify-between gap-2" style={{ background: "var(--bg-input)", border: "1px solid var(--border-input)" }}>
-                {isDedicatedWaInbox && isChairman && !isReadOnly ? (
-                  <select
-                    value={activeConv.agent || "Unassigned"}
-                    onChange={(e) => patchConversation(activeConv.id, { agent: e.target.value })}
-                    className="flex-1 min-w-0 bg-transparent text-[12px] font-medium outline-none cursor-pointer"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    <option value="Unassigned">Unassigned</option>
-                    {activeConv.agent &&
-                      activeConv.agent !== "Unassigned" &&
-                      !effectiveAssignableAgents.some((a) => a.name === activeConv.agent) && (
-                        <option value={activeConv.agent}>{activeConv.agent}</option>
-                      )}
-                    {effectiveAssignableAgents.map((a) => (
-                      <option key={a.name} value={a.name}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
+                {isChairman && !isReadOnly ? (
+                  <>
+                    <select
+                      value={activeConv.agent || "Unassigned"}
+                      onChange={(e) => patchConversation(activeConv.id, { agent: e.target.value })}
+                      className={`${isDedicatedWaInbox ? "flex-1" : "flex-1 sm:hidden"} min-w-0 bg-transparent text-base sm:text-[12px] font-medium outline-none cursor-pointer`}
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <option value="Unassigned">Unassigned</option>
+                      {activeConv.agent &&
+                        activeConv.agent !== "Unassigned" &&
+                        !effectiveAssignableAgents.some((a) => a.name === activeConv.agent) && (
+                          <option value={activeConv.agent}>{activeConv.agent}</option>
+                        )}
+                      {effectiveAssignableAgents.map((a) => (
+                        <option key={a.name} value={a.name}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                    {!isDedicatedWaInbox && (
+                      <span className="hidden sm:inline text-[12px] font-medium truncate" style={{ color: "var(--text-primary)" }}>
+                        {activeConv.agent || "Unassigned"}
+                      </span>
+                    )}
+                  </>
                 ) : (
                   <span className="text-[12px] font-medium truncate" style={{ color: "var(--text-primary)" }}>
                     {activeConv.agent || "Unassigned"}
@@ -4555,7 +4651,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     disabled={isReadOnly}
                     value={activeConv.status}
                     onChange={(e) => patchConversation(activeConv.id, { status: e.target.value })}
-                    className="w-full rounded-[6px] text-[12px] py-1.5 px-2 outline-none disabled:opacity-60 cursor-pointer font-medium transition-colors"
+                    className="w-full rounded-[6px] text-base sm:text-[12px] min-h-[40px] sm:min-h-0 py-1.5 px-2 outline-none disabled:opacity-60 cursor-pointer font-medium transition-colors"
                     style={{
                       border: "1px solid var(--border-input)",
                       background: "var(--bg-input)",
@@ -4568,6 +4664,30 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   </select>
                 </div>
               </>
+            )}
+
+            {/* Mobile-only Status selector for Admissions Inbox (header dropdown is hidden on < sm) */}
+            {!isDedicatedWaInbox && (
+              <div className="sm:hidden mb-5">
+                <h3 className="text-[9px] font-bold tracking-widest text-[#0066FF] uppercase mb-2">
+                  Status
+                </h3>
+                <select
+                  disabled={isReadOnly}
+                  value={activeConv.status}
+                  onChange={(e) => patchConversation(activeConv.id, { status: e.target.value })}
+                  className="w-full rounded-[6px] text-base min-h-[40px] py-1.5 px-2 outline-none disabled:opacity-60 cursor-pointer font-medium transition-colors"
+                  style={{
+                    border: "1px solid var(--border-input)",
+                    background: "var(--bg-input)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <option value="Open">Open</option>
+                  <option value="Pending">Pending</option>
+                  <option value="Resolved">Resolved</option>
+                </select>
+              </div>
             )}
 
             {!isOperationInbox && (
@@ -5070,6 +5190,10 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       {lightboxImage && (
         <div
           className="fixed inset-0 z-[110] bg-black/85 backdrop-blur-xs flex flex-col items-center justify-center p-4 animate-in fade-in duration-150"
+          style={{
+            paddingTop: "max(1rem, env(safe-area-inset-top, 0px))",
+            paddingBottom: "max(1rem, env(safe-area-inset-bottom, 0px))",
+          }}
           onClick={() => setLightboxImage(null)}
         >
           <div
@@ -5108,7 +5232,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             src={lightboxImage.url}
             alt={lightboxImage.fileName || "Photo preview"}
             onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[82vh] object-contain rounded-xl shadow-2xl"
+            className="max-w-full max-h-[82dvh] object-contain rounded-xl shadow-2xl"
           />
         </div>
       )}
@@ -5126,11 +5250,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             onClick={() => !isBookingAudition && setShowAuditionModal(false)}
           >
             <div
-              className="w-full max-w-[420px] rounded-2xl p-6 shadow-2xl relative border animate-in fade-in zoom-in-95 duration-150 flex flex-col gap-4 max-h-[90vh] overflow-y-auto"
+              className="w-full max-w-[420px] rounded-2xl p-6 shadow-2xl relative border animate-in fade-in zoom-in-95 duration-150 flex flex-col gap-4 max-h-[90dvh] overflow-y-auto"
               style={{
                 background: 'var(--bg-card)',
                 borderColor: 'var(--border-main)',
                 color: 'var(--text-primary)',
+                paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom, 0px))',
               }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -5175,7 +5300,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     type="date"
                     value={auditionDate}
                     onChange={(e) => setAuditionDate(e.target.value)}
-                    className="w-full h-[38px] px-3 text-[13px] rounded-xl outline-none cursor-pointer"
+                    className="w-full min-h-[42px] sm:h-[38px] px-3 text-base sm:text-[13px] rounded-xl outline-none cursor-pointer"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   />
                 </div>
@@ -5187,7 +5312,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   <select
                     value={auditionTime}
                     onChange={(e) => setAuditionTime(e.target.value)}
-                    className="w-full h-[38px] px-3 text-[13px] rounded-xl outline-none cursor-pointer"
+                    className="w-full min-h-[42px] sm:h-[38px] px-3 text-base sm:text-[13px] rounded-xl outline-none cursor-pointer"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   >
                     {timeOptions.map((t) => (
@@ -5205,7 +5330,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     placeholder="e.g. Piano, Violin, Vocal"
                     value={auditionNotes}
                     onChange={(e) => setAuditionNotes(e.target.value)}
-                    className="w-full h-[38px] px-3 text-[13px] rounded-xl outline-none"
+                    className="w-full min-h-[42px] sm:h-[38px] px-3 text-base sm:text-[13px] rounded-xl outline-none"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   />
                 </div>
@@ -5333,8 +5458,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             role="dialog"
             aria-modal="true"
             aria-label={`New ${inboxAccountLabel} WhatsApp Chat`}
-            className="w-full max-w-md rounded-2xl p-5 shadow-2xl flex flex-col gap-3.5"
-            style={{ background: "var(--bg-card)", border: "1px solid var(--border-main)" }}
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl p-5 shadow-2xl flex flex-col gap-3.5"
+            style={{
+              background: "var(--bg-card)",
+              border: "1px solid var(--border-main)",
+              paddingBottom: "max(1.25rem, env(safe-area-inset-bottom, 0px))",
+            }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2">

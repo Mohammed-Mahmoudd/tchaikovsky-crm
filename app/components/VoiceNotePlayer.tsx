@@ -121,10 +121,11 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     [playbackRate]
   );
 
-  const handleSeekFromEvent = useCallback((e: MouseEvent | React.MouseEvent) => {
+  const handleSeekFromClientX = useCallback((clientX: number) => {
     if (!waveformRef.current || !audioRef.current) return;
     const rect = waveformRef.current.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
+    if (rect.width <= 0) return;
+    const clickX = clientX - rect.left;
     const pct = Math.max(0, Math.min(1, clickX / rect.width));
     const d = audioRef.current.duration;
     if (isFinite(d) && d > 0) {
@@ -134,29 +135,39 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     }
   }, []);
 
-  const handleMouseDown = useCallback(
-    (e: React.MouseEvent) => {
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
       e.stopPropagation();
-      e.preventDefault();
+      if (e.pointerType === "mouse") {
+        e.preventDefault();
+      }
       isDraggingRef.current = true;
-      handleSeekFromEvent(e);
+      handleSeekFromClientX(e.clientX);
 
-      const handleMouseMove = (moveEvent: MouseEvent) => {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
         if (isDraggingRef.current) {
-          handleSeekFromEvent(moveEvent);
+          handleSeekFromClientX(moveEvent.clientX);
         }
       };
 
-      const handleMouseUp = () => {
+      const handlePointerEnd = () => {
         isDraggingRef.current = false;
-        window.removeEventListener("mousemove", handleMouseMove);
-        window.removeEventListener("mouseup", handleMouseUp);
+        window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("pointerup", handlePointerEnd);
+        window.removeEventListener("pointercancel", handlePointerEnd);
       };
 
-      window.addEventListener("mousemove", handleMouseMove);
-      window.addEventListener("mouseup", handleMouseUp);
+      window.addEventListener("pointermove", handlePointerMove);
+      window.addEventListener("pointerup", handlePointerEnd);
+      window.addEventListener("pointercancel", handlePointerEnd);
     },
-    [handleSeekFromEvent]
+    [handleSeekFromClientX]
   );
 
   const handleLoadedMetadata = () => {
@@ -209,17 +220,21 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   const accentColor =
     channel === "WA" ? "#25D366" : channel === "IG" ? "#E1306C" : "#0066FF";
 
-  const playBtnBg = isIncoming ? accentColor : "#FFFFFF";
-  const playBtnColor = isIncoming ? "#FFFFFF" : "#1F2937";
-  const activeWaveColor = isIncoming ? accentColor : "#FFFFFF";
+  const playBtnBg = accentColor;
+  const playBtnColor = "#FFFFFF";
+  const activeWaveColor = isIncoming ? accentColor : "var(--text-chat-outgoing)";
   const inactiveWaveColor = isIncoming
     ? "rgba(100, 116, 139, 0.28)"
-    : "rgba(255, 255, 255, 0.35)";
+    : "color-mix(in srgb, var(--text-chat-outgoing) 28%, transparent)";
 
   const textColor = isIncoming ? "var(--text-primary)" : "var(--text-chat-outgoing)";
-  const mutedTextColor = isIncoming ? "var(--text-secondary)" : "rgba(255, 255, 255, 0.75)";
-  const speedBtnBg = isIncoming ? "rgba(0, 0, 0, 0.06)" : "rgba(255, 255, 255, 0.2)";
-  const speedBtnColor = isIncoming ? "var(--text-secondary)" : "#FFFFFF";
+  const mutedTextColor = isIncoming
+    ? "var(--text-secondary)"
+    : "color-mix(in srgb, var(--text-chat-outgoing) 72%, transparent)";
+  const speedBtnBg = isIncoming
+    ? "rgba(0, 0, 0, 0.06)"
+    : "color-mix(in srgb, var(--text-chat-outgoing) 12%, transparent)";
+  const speedBtnColor = isIncoming ? "var(--text-secondary)" : "var(--text-chat-outgoing)";
 
   if (hasError) {
     return (
@@ -239,7 +254,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="flex items-center gap-3 py-1 px-0.5 w-full min-w-[230px] max-w-[320px] select-none"
+      className="flex items-center gap-3 py-1 px-0.5 w-full min-w-[200px] sm:min-w-[230px] max-w-[320px] select-none"
     >
       {/* Play / Pause Circular Button */}
       <button
@@ -267,8 +282,8 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
         {/* Waveform Scrubber */}
         <div
           ref={waveformRef}
-          onMouseDown={handleMouseDown}
-          className="h-6 flex items-center gap-[2px] sm:gap-[2.5px] cursor-pointer relative py-1"
+          onPointerDown={handlePointerDown}
+          className="h-7 sm:h-6 flex items-center gap-[2px] sm:gap-[2.5px] cursor-pointer relative py-1 touch-none"
           title="Click or drag to seek"
         >
           {bars.map((height, i) => {

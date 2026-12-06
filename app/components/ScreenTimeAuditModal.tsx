@@ -10,6 +10,7 @@ import {
   type AgentPerformanceStats,
   type TeamPerformanceSummary,
 } from "../utils/agentMetrics";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
 interface ScreenTimeAuditModalProps {
   agents: ReadonlyArray<AgentPerformanceStats>;
@@ -173,6 +174,13 @@ export function ScreenTimeAuditModal({
   const scopeTitle = selectedAgent ? selectedAgent.name : "All Staff";
   const topScreen = scopedScreens[0];
 
+  useMobileBackLayer({
+    id: "screen-time-audit-modal",
+    active: true,
+    onBack: onClose,
+    scope: "overlay",
+  });
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50"
@@ -189,6 +197,7 @@ export function ScreenTimeAuditModal({
           background: "var(--bg-card)",
           border: "1px solid var(--border-main)",
           color: "var(--text-primary)",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
         }}
       >
         {/* Header */}

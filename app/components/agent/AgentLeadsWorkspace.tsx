@@ -145,7 +145,7 @@ export function AgentLeadsWorkspace() {
       setSelectedIds(new Set());
       setConfirmBulkRemove(false);
       setActionStatus(null);
-      router.replace(
+      router.push(
         nextMode === "assign" ? "/agent/leads?mode=assign" : "/agent/leads",
         { scroll: false }
       );

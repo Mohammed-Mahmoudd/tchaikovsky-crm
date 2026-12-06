@@ -205,7 +205,8 @@ export const FastRepliesPopover = React.memo(function FastRepliesPopover({
                         onEditReply(reply);
                       }}
                       title="Edit quick reply"
-                      className="p-1 rounded-md opacity-0 group-hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 transition-opacity text-[var(--text-secondary)] hover:text-[#0066FF] cursor-pointer"
+                      aria-label="Edit quick reply"
+                      className="p-2 sm:p-1 rounded-md opacity-0 group-hover:opacity-100 touch-visible hover:bg-black/10 dark:hover:bg-white/10 transition-opacity text-[var(--text-secondary)] hover:text-[#0066FF] cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -218,7 +219,8 @@ export const FastRepliesPopover = React.memo(function FastRepliesPopover({
                         onDeleteReply(reply.id, reply.shortcut);
                       }}
                       title="Delete quick reply"
-                      className="p-1 rounded-md opacity-0 group-hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 transition-opacity text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
+                      aria-label="Delete quick reply"
+                      className="p-2 sm:p-1 rounded-md opacity-0 group-hover:opacity-100 touch-visible hover:bg-black/10 dark:hover:bg-white/10 transition-opacity text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

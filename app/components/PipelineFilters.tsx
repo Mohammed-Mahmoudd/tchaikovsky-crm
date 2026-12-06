@@ -28,6 +28,7 @@ import {
   type PipelineTimeFilter,
   type PipelineTimePreset,
 } from "../utils/pipelineFilters";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
 interface PopoverCoords {
   top: number;
@@ -94,7 +95,7 @@ function useAnchoredPopover(
       reposition();
     };
 
-    const handleMouseDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
         popoverRef.current &&
@@ -113,12 +114,12 @@ function useAnchoredPopover(
       }
     };
 
-    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
     window.addEventListener("resize", reposition);
     window.addEventListener("scroll", handleScroll, true);
     return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", handleScroll, true);
@@ -416,6 +417,9 @@ function CampaignsFilterPopover({
 
   useEffect(() => {
     if (!open) return;
+    if (typeof window !== "undefined" && !window.matchMedia("(pointer: fine)").matches) {
+      return;
+    }
     const timer = setTimeout(() => searchInputRef.current?.focus(), 25);
     return () => clearTimeout(timer);
   }, [open]);
@@ -1349,7 +1353,7 @@ function MobileFiltersSheet({
                 style={{ color: "var(--text-muted)" }}
               />
               <input
-                type="text"
+                type="search"
                 value={campaignQuery}
                 onChange={(e) => setCampaignQuery(e.target.value)}
                 placeholder="Search campaigns..."
@@ -1371,7 +1375,7 @@ function MobileFiltersSheet({
             </div>
 
             <div
-              className="rounded-xl overflow-hidden max-h-[220px] overflow-y-auto divide-y divide-[var(--border-main)]"
+              className="rounded-xl overflow-hidden divide-y divide-[var(--border-main)]"
               style={{ border: "1px solid var(--border-main)" }}
             >
               {filteredCampaigns.length === 0 ? (
@@ -1568,6 +1572,13 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
 }: PipelineFilterBarProps) {
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const showStageFilter = view === "table";
+
+  useMobileBackLayer({
+    id: "pipeline-mobile-filters",
+    active: mobileSheetOpen,
+    onBack: () => setMobileSheetOpen(false),
+    scope: "mobile",
+  });
 
   const activeCount = useMemo(
     () => countActivePipelineFilters(filterState, showStageFilter),

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { X, Check, AlertCircle } from "lucide-react";
 import type { QuickReply } from "../utils/quickReplies";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
 interface FastReplyModalProps {
   isOpen: boolean;
@@ -70,6 +71,13 @@ export const FastReplyModal = React.memo(function FastReplyModal({
     }
   }, [isOpen, editingReply, initialShortcut]);
 
+  useMobileBackLayer({
+    id: "fast-reply-modal",
+    active: isOpen,
+    onBack: onClose,
+    scope: "overlay",
+  });
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e?: React.FormEvent) => {
@@ -129,7 +137,7 @@ export const FastReplyModal = React.memo(function FastReplyModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden flex flex-col animate-in zoom-in-95 duration-150"
+        className="w-full max-w-lg max-h-[90dvh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col animate-in zoom-in-95 duration-150"
         style={{
           background: "var(--bg-card)",
           borderColor: "var(--border-main)",
@@ -138,7 +146,7 @@ export const FastReplyModal = React.memo(function FastReplyModal({
       >
         {/* Modal Header */}
         <div
-          className="px-5 py-4 border-b flex items-center justify-between"
+          className="px-5 py-4 border-b flex items-center justify-between shrink-0"
           style={{
             background: "var(--bg-panel)",
             borderColor: "var(--border-main)",
@@ -162,7 +170,11 @@ export const FastReplyModal = React.memo(function FastReplyModal({
         </div>
 
         {/* Modal Body */}
-        <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-4">
+        <form
+          onSubmit={handleSubmit}
+          className="p-5 flex-1 min-h-0 overflow-y-auto flex flex-col gap-4"
+          style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom, 0px))" }}
+        >
           {error && (
             <div
               className="p-3 rounded-xl border flex items-center gap-2 text-[12px] bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-400 animate-in fade-in duration-150"

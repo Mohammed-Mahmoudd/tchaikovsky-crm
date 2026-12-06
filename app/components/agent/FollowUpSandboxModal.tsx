@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { AlertCircle, ArrowUp, Bot, Loader2, RotateCcw, Sparkles, X } from "lucide-react";
 import { useAuth } from "../AuthProvider";
 import { type ClaudeBranchConfig, splitDisplayReplyChunks } from "../../utils/claudeAgent";
+import { useMobileBackLayer } from "../../hooks/useMobileBackLayer";
 
 interface SandboxTurnItem {
   id: string;
@@ -84,6 +85,13 @@ export function FollowUpSandboxModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, onClose]);
 
+  useMobileBackLayer({
+    id: "followup-sandbox-modal",
+    active: isOpen,
+    onBack: onClose,
+    scope: "overlay",
+  });
+
   if (!isOpen) return null;
 
   const sendTurn = async (
@@ -161,10 +169,11 @@ export function FollowUpSandboxModal({
         aria-modal="true"
         aria-label="Preview a reply"
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:w-[540px] md:w-[600px] h-full flex flex-col shadow-2xl"
+        className="w-full sm:w-[540px] md:w-[600px] h-[100dvh] sm:h-full flex flex-col shadow-2xl"
         style={{
           background: "var(--bg-panel)",
           borderInlineStart: "1px solid var(--border-main)",
+          paddingTop: "env(safe-area-inset-top, 0px)",
         }}
       >
         {/* Header */}
@@ -404,7 +413,11 @@ export function FollowUpSandboxModal({
             void sendTurn();
           }}
           className="p-3 flex items-center gap-2 shrink-0"
-          style={{ background: "var(--bg-card)", borderTop: "1px solid var(--border-main)" }}
+          style={{
+            background: "var(--bg-card)",
+            borderTop: "1px solid var(--border-main)",
+            paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))",
+          }}
         >
           <input
             type="text"

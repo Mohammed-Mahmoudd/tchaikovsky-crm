@@ -242,24 +242,24 @@ function EditableLeadNameInner({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 e.preventDefault();
                 suppressNextBlurRef.current = true;
               }}
               onClick={() => commitEdit("submit")}
-              className="inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-[6px] text-[11px] font-semibold text-white bg-[#0066FF] hover:bg-[#0055DD] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+              className="inline-flex items-center justify-center gap-1 min-h-[36px] sm:min-h-0 sm:h-[28px] px-3 sm:px-2.5 rounded-[6px] text-[12px] sm:text-[11px] font-semibold text-white bg-[#0066FF] hover:bg-[#0055DD] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
             >
               <Check className="w-3 h-3 shrink-0" />
               Save
             </button>
             <button
               type="button"
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 e.preventDefault();
                 suppressNextBlurRef.current = true;
               }}
               onClick={cancelEdit}
-              className="inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+              className="inline-flex items-center justify-center gap-1 min-h-[36px] sm:min-h-0 sm:h-[28px] px-3 sm:px-2.5 rounded-[6px] text-[12px] sm:text-[11px] font-medium transition-colors cursor-pointer hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
               style={{
                 background: "var(--bg-pill)",
                 color: "var(--text-secondary)",

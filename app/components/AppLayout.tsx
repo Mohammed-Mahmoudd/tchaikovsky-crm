@@ -1,22 +1,49 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "./Sidebar";
 import { SidebarLayoutProvider } from "./SidebarLayoutContext";
 import { useAuth, canAccessRoute, getDefaultRouteForUser } from "./AuthProvider";
 import { CRMProvider } from "../context/CRMContext";
 import { AvatarPromptAlert } from "./AvatarPromptAlert";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+
+function getMobileHeaderTitle(pathname: string): string {
+  if (pathname === "/") return "Inbox";
+  if (pathname.startsWith("/operation-inbox")) return "Operation Inbox";
+  if (pathname.startsWith("/finance-inbox")) return "Finance Inbox";
+  if (pathname.startsWith("/pipeline")) return "Pipeline";
+  if (pathname.startsWith("/auditions")) return "Auditions";
+  if (pathname.startsWith("/leads")) return "Leads";
+  if (pathname.startsWith("/follow-ups")) return "Follow-ups";
+  if (pathname.startsWith("/reports")) return "Reports";
+  if (pathname.startsWith("/team-performance")) return "Team Activities";
+  if (pathname.startsWith("/settings")) return "Settings";
+  if (pathname.startsWith("/profile")) return "Profile";
+  if (pathname.startsWith("/agent")) return "AI Agent";
+  return "CRM";
+}
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const { user, loading, isReadOnly } = useAuth();
-  // Track whether a touch event already fired to prevent duplicate onClick
-  const touchedRef = useRef(false);
 
   const isLoginPage = pathname === "/login";
+  const mobileTitle = getMobileHeaderTitle(pathname);
+
+  const closeMenu = useCallback(() => {
+    setIsMobileMenuOpen(false);
+  }, []);
+
+  useMobileBackLayer({
+    id: "mobile-nav-drawer",
+    active: isMobileMenuOpen,
+    onBack: closeMenu,
+    scope: "mobile",
+  });
 
   // Redirect unauthenticated users away from protected pages, and enforce RBAC
   useEffect(() => {
@@ -39,20 +66,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     setIsMobileMenuOpen(true);
   }, []);
 
-  const handleTouchEnd = useCallback((e: React.TouchEvent) => {
-    e.preventDefault(); // Prevent the delayed click / ghost click
-    touchedRef.current = true;
-    openMenu();
-    // Reset after a tick so future click events on non-touch devices still work
-    setTimeout(() => { touchedRef.current = false; }, 400);
-  }, [openMenu]);
-
-  const handleClick = useCallback(() => {
-    // If a touch already opened the menu, skip the synthetic click
-    if (touchedRef.current) return;
-    openMenu();
-  }, [openMenu]);
-
   // Login page: standalone clean layout
   if (isLoginPage) {
     return (
@@ -65,7 +78,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   // Session verification in progress
   if (loading) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-3 w-full h-screen" style={{ background: "var(--bg-page)" }}>
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 w-full h-[100dvh]" style={{ background: "var(--bg-page)" }}>
         <div className="w-8 h-8 border-2 border-[#0066FF] border-t-transparent rounded-full animate-spin" />
         <p className="text-[12px] font-medium" style={{ color: "var(--text-secondary)" }}>
           Loading CRM…
@@ -77,7 +90,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   // Not authenticated: wait for router redirect
   if (!user) {
     return (
-      <div className="flex-1 flex items-center justify-center w-full h-screen" style={{ background: "var(--bg-page)" }}>
+      <div className="flex-1 flex items-center justify-center w-full h-[100dvh]" style={{ background: "var(--bg-page)" }}>
         <div className="w-6 h-6 border-2 border-[#0066FF] border-t-transparent rounded-full animate-spin" />
       </div>
     );
@@ -106,18 +119,18 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               paddingRight: "1rem",
             }}
           >
-            {/* Burger button — dual event handling for universal device support */}
+            {/* Burger button */}
             <button
               type="button"
-              onTouchEnd={handleTouchEnd}
-              onClick={handleClick}
+              onClick={openMenu}
               aria-label="Open navigation menu"
+              aria-expanded={isMobileMenuOpen}
               style={{
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                minWidth: "48px",
-                minHeight: "48px",
+                minWidth: "44px",
+                minHeight: "44px",
                 marginLeft: "-8px",
                 marginRight: "8px",
                 padding: "0",
@@ -152,11 +165,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 <line x1="3" y1="18" x2="21" y2="18" />
               </svg>
             </button>
-            <h1 className="text-lg font-bold tracking-tight" style={{ color: "var(--text-primary)" }}>
-              CRM
-            </h1>
+            <span className="text-base font-bold tracking-tight truncate" style={{ color: "var(--text-primary)" }}>
+              {mobileTitle}
+            </span>
             {isReadOnly && (
-              <span className="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full text-[#FF9500] bg-[rgba(255,149,0,0.12)] border border-[rgba(255,149,0,0.25)]">
+              <span className="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full text-[#FF9500] bg-[rgba(255,149,0,0.12)] border border-[rgba(255,149,0,0.25)] shrink-0">
                 View Only
               </span>
             )}
@@ -164,7 +177,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
           <Sidebar
             isMobileOpen={isMobileMenuOpen}
-            onCloseMobile={() => setIsMobileMenuOpen(false)}
+            onCloseMobile={closeMenu}
           />
 
           <main className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden relative" style={{ background: "var(--bg-page)" }}>

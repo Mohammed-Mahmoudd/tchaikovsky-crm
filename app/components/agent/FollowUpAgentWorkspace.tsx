@@ -124,7 +124,7 @@ export function FollowUpAgentWorkspace() {
   const switchSection = useCallback(
     (next: FollowUpSection) => {
       setSection(next);
-      router.replace(
+      router.push(
         next === "followups" ? "/agent/follow-up" : `/agent/follow-up?section=${next}`,
         { scroll: false }
       );

@@ -83,11 +83,14 @@ export function CampaignFilterPopover({
 
   useEffect(() => {
     if (!open) return;
-    const focusTimer = setTimeout(() => {
-      searchInputRef.current?.focus();
-    }, 30);
+    let focusTimer: ReturnType<typeof setTimeout> | null = null;
+    if (typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches) {
+      focusTimer = setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 30);
+    }
 
-    const handleMouseDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (
         popoverRef.current &&
@@ -110,14 +113,22 @@ export function CampaignFilterPopover({
       setCoords(computePopoverCoords(triggerRef.current));
     };
 
-    document.addEventListener("mousedown", handleMouseDown);
+    const handleScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && popoverRef.current?.contains(target)) return;
+      handleReposition();
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
     window.addEventListener("resize", handleReposition);
+    window.addEventListener("scroll", handleScroll, true);
     return () => {
-      clearTimeout(focusTimer);
-      document.removeEventListener("mousedown", handleMouseDown);
+      if (focusTimer) clearTimeout(focusTimer);
+      document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("resize", handleReposition);
+      window.removeEventListener("scroll", handleScroll, true);
     };
   }, [open, closePopover]);
 

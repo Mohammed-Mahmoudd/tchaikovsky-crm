@@ -28,6 +28,8 @@ import {
 import { useCRM } from "../context/CRMContext";
 import { ConversationChatView } from "./ConversationChatView";
 import { ConversationDetailsSidebar } from "./ConversationDetailsSidebar";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { markMobileBackNavigating } from "../utils/mobileBackStack";
 import {
   AuditConversationInput,
   buildFunnelAuditReport,
@@ -451,6 +453,7 @@ export function FunnelAuditModal({
         from: "team-performance",
       });
       const latest = buildModalSnapshot();
+      markMobileBackNavigating();
       if (onNavigateToSource) {
         onNavigateToSource(route.href, latest);
       } else {
@@ -502,6 +505,25 @@ export function FunnelAuditModal({
       setShowChatDetails(false);
     }, 240);
   }, [drawerChatId, isDrawerClosing]);
+
+  useMobileBackLayer({
+    id: "funnel-audit-modal",
+    active: true,
+    onBack: onClose,
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "funnel-audit-chat-drawer",
+    active: Boolean(drawerChatId && !isDrawerClosing),
+    onBack: handleCloseChatDrawer,
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "funnel-audit-chat-details",
+    active: Boolean(drawerChatId && !isDrawerClosing && showChatDetails),
+    onBack: () => setShowChatDetails(false),
+    scope: "overlay",
+  });
 
   const handleDrawerAnimationEnd = useCallback(
     (e: React.AnimationEvent<HTMLDivElement>) => {
@@ -2356,6 +2378,7 @@ export function FunnelAuditModal({
             background: "var(--bg-panel)",
             borderLeft: "1px solid var(--border-main)",
             boxShadow: "-10px 0 25px rgba(0,0,0,0.12)",
+            paddingTop: "env(safe-area-inset-top, 0px)",
           }}
         >
           <div className="flex h-full w-full overflow-hidden relative animate-panel-fade">

@@ -73,7 +73,7 @@ export function AgentStudioWorkspace() {
   const switchSection = useCallback(
     (next: AgentStudioSection) => {
       setSection(next);
-      router.replace(
+      router.push(
         next === "playbook" ? "/agent/studio" : `/agent/studio?section=${next}`,
         { scroll: false }
       );

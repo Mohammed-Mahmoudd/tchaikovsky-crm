@@ -68,8 +68,8 @@ export function BranchSelect({
     const el = containerRef.current;
     if (!el || typeof window === "undefined") return null;
     const rect = el.getBoundingClientRect();
-    const viewportH = window.innerHeight;
-    const viewportW = window.innerWidth;
+    const viewportH = window.visualViewport?.height ?? window.innerHeight;
+    const viewportW = window.visualViewport?.width ?? window.innerWidth;
     const gap = 4;
     const margin = 8;
     const spaceBelow = viewportH - rect.bottom - margin;
@@ -103,7 +103,7 @@ export function BranchSelect({
 
   // Close when clicking outside both trigger and portaled menu
   useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
+    function handleClickOutside(e: PointerEvent) {
       const target = e.target as Node;
       if (
         containerRef.current &&
@@ -114,10 +114,10 @@ export function BranchSelect({
       }
     }
     if (open) {
-      document.addEventListener("mousedown", handleClickOutside);
+      document.addEventListener("pointerdown", handleClickOutside);
     }
     return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("pointerdown", handleClickOutside);
     };
   }, [open, closeMenu]);
 
@@ -151,9 +151,12 @@ export function BranchSelect({
     };
   }, [open, closeMenu]);
 
-  // Focus search input when opened
+  // Focus search input when opened on fine-pointer (desktop) devices only so mobile keyboards don't cover options
   useEffect(() => {
     if (!open) return;
+    if (typeof window !== "undefined" && !window.matchMedia("(pointer: fine)").matches) {
+      return;
+    }
     const timer = setTimeout(() => {
       searchInputRef.current?.focus();
     }, 50);
@@ -198,11 +201,11 @@ export function BranchSelect({
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
               <input
                 ref={searchInputRef}
-                type="text"
+                type="search"
                 placeholder="Search branch or city…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full h-[30px] pl-8 pr-7 text-[12px] rounded-lg outline-none"
+                className="w-full min-h-[38px] sm:min-h-0 sm:h-[30px] pl-8 pr-7 text-base sm:text-[12px] rounded-lg outline-none"
                 style={{
                   background: "var(--bg-input)",
                   border: "1px solid var(--border-input)",

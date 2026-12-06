@@ -5,6 +5,7 @@ import { useCRM } from "../context/CRMContext";
 import { ConversationChatView } from "./ConversationChatView";
 import { ConversationDetailsSidebar } from "./ConversationDetailsSidebar";
 import type { LeadAgentScope } from "../utils/followupAgent";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
 export interface UseSlideOverChatDrawerOptions {
   initialChatId?: string | null;
@@ -157,6 +158,19 @@ export function SlideOverChatDrawer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [enableEscapeClose, chatId, showDetails, onCloseDetails, onClose]);
 
+  useMobileBackLayer({
+    id: "slide-over-chat-drawer",
+    active: Boolean(chatId && !isClosing),
+    onBack: onClose,
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "slide-over-chat-details",
+    active: Boolean(chatId && !isClosing && showDetails),
+    onBack: onCloseDetails,
+    scope: "overlay",
+  });
+
   if (!chatId) return null;
 
   return (
@@ -164,7 +178,7 @@ export function SlideOverChatDrawer({
       {/* Backdrop */}
       <div
         aria-hidden="true"
-        className={`absolute inset-0 z-40 bg-black/30 backdrop-blur-[1px] ${
+        className={`fixed md:absolute inset-0 z-40 bg-black/30 backdrop-blur-[1px] ${
           isClosing ? "animate-backdrop-out pointer-events-none" : "animate-backdrop-in"
         }`}
         onClick={onClose}
@@ -178,7 +192,7 @@ export function SlideOverChatDrawer({
         aria-label={activeConv ? `Conversation with ${activeConv.name}` : "Conversation"}
         onAnimationEnd={onAnimationEnd}
         onClickCapture={onInteraction}
-        className={`absolute right-0 top-0 h-full z-50 flex flex-col transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width,transform] shadow-2xl max-w-full ${
+        className={`fixed md:absolute right-0 top-0 h-[100dvh] md:h-full z-50 flex flex-col transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width,transform] shadow-2xl max-w-full ${
           isClosing ? "animate-drawer-out pointer-events-none" : "animate-drawer-in"
         } ${
           showDetails
@@ -189,6 +203,7 @@ export function SlideOverChatDrawer({
           background: "var(--bg-panel)",
           borderLeft: "1px solid var(--border-main)",
           boxShadow: "-10px 0 25px rgba(0,0,0,0.12)",
+          paddingTop: "env(safe-area-inset-top, 0px)",
         }}
       >
         <div className="flex h-full w-full overflow-hidden relative animate-panel-fade">

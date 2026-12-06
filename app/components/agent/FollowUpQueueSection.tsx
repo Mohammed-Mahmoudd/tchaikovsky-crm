@@ -1078,6 +1078,44 @@ export function FollowUpQueueSection({
                 );
               })
             )}
+            {pagination.totalPages > 1 && (
+              <div
+                className="px-4 py-3 flex items-center justify-between gap-2"
+                style={{ background: "var(--bg-panel)", borderTop: "1px solid var(--border-main)" }}
+              >
+                <button
+                  type="button"
+                  disabled={pagination.page <= 1}
+                  onClick={() => setReviewPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                  style={{
+                    background: "var(--bg-card)",
+                    border: "1px solid var(--border-input)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
+                </button>
+                <span className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
+                  Page {pagination.page} of {pagination.totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={pagination.page >= pagination.totalPages}
+                  onClick={() => setReviewPage((p) => Math.min(pagination.totalPages, p + 1))}
+                  className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg text-[12px] font-medium cursor-pointer disabled:opacity-40"
+                  style={{
+                    background: "var(--bg-card)",
+                    border: "1px solid var(--border-input)",
+                    color: "var(--text-primary)",
+                  }}
+                >
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         )}
 

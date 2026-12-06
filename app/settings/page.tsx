@@ -31,6 +31,7 @@ import {
   getChatFontSizeOption,
 } from "../utils/chatFontSize";
 import { ChevronDown, Check, Trash2, Search, X, AlertTriangle, Bell, BellOff, RotateCcw } from "lucide-react";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
 interface TeamMember {
   id: string;
@@ -411,13 +412,38 @@ export default function SettingsPage() {
   const handleTabChange = (tab: "general" | "display" | "branches") => {
     setActiveTab(tab);
     if (typeof window !== "undefined") {
-      if (tab === "branches" || tab === "display") {
-        window.location.hash = tab;
-      } else {
-        history.replaceState(null, "", window.location.pathname);
-      }
+      const nextUrl =
+        tab === "branches" || tab === "display"
+          ? `${window.location.pathname}#${tab}`
+          : window.location.pathname;
+      window.history.replaceState(window.history.state, "", nextUrl);
     }
   };
+
+  useMobileBackLayer({
+    id: "settings-edit-member-modal",
+    active: Boolean(editingMember && !editSaving),
+    onBack: () => setEditingMember(null),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "settings-deactivate-member-modal",
+    active: Boolean(deactivatingMember && !deactivateSaving),
+    onBack: () => setDeactivatingMember(null),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "settings-delete-member-modal",
+    active: Boolean(deletingMember && !deleteSaving),
+    onBack: () => setDeletingMember(null),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "settings-delete-branch-modal",
+    active: Boolean(branchToDelete && !isDeletingBranch),
+    onBack: () => setBranchToDelete(null),
+    scope: "overlay",
+  });
 
   // Close modals and dropdown on Escape / outside click
   useEffect(() => {
@@ -1300,18 +1326,18 @@ export default function SettingsPage() {
           <label className="block text-[11px] font-medium mb-1.5" style={{ color: "var(--text-primary)" }}>
             Display name
           </label>
-          <div className="flex items-center">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               value={displayName}
               onChange={(e) => setNameInput(e.target.value)}
-              className="flex-1 max-w-sm h-[28px] px-2.5 text-[12px] rounded-[6px] outline-none transition-colors focus:border-[#0066FF]"
+              className="flex-1 min-w-[180px] max-w-sm min-h-[38px] sm:min-h-0 sm:h-[28px] px-2.5 text-base sm:text-[12px] rounded-[6px] outline-none transition-colors focus:border-[#0066FF]"
               style={{ background: "var(--bg-input)", border: "1px solid var(--border-input)", color: "var(--text-primary)" }}
             />
             <button
               onClick={handleSaveName}
               disabled={nameSaving}
-              className="h-[28px] px-3.5 ml-2 text-[12px] font-medium rounded-[6px] transition-colors cursor-pointer"
+              className="min-h-[38px] sm:min-h-0 sm:h-[28px] px-3.5 text-[12px] font-medium rounded-[6px] transition-colors cursor-pointer whitespace-nowrap shrink-0"
               style={{ background: "var(--bg-card)", border: "1px solid var(--border-main)", color: "var(--text-primary)" }}
             >
               {nameSaving ? "Saving…" : "Save name"}
@@ -3406,11 +3432,12 @@ export default function SettingsPage() {
           onClick={() => { if (!isDeletingBranch) setBranchToDelete(null); }}
         >
           <div
-            className="w-full max-w-[480px] rounded-2xl p-6 shadow-2xl relative border animate-in fade-in zoom-in-95 duration-150 flex flex-col gap-4"
+            className="w-full max-w-[480px] max-h-[90dvh] overflow-y-auto rounded-2xl p-6 shadow-2xl relative border animate-in fade-in zoom-in-95 duration-150 flex flex-col gap-4"
             style={{
               background: "var(--bg-card)",
               borderColor: "var(--border-main)",
               color: "var(--text-primary)",
+              paddingBottom: "max(1.5rem, env(safe-area-inset-bottom, 0px))",
             }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -3518,7 +3545,7 @@ export default function SettingsPage() {
             </div>
 
             {/* Actions */}
-            <div className="flex items-center justify-end gap-2.5 pt-2 border-t" style={{ borderColor: "var(--border-main)" }}>
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t" style={{ borderColor: "var(--border-main)" }}>
               <button
                 type="button"
                 disabled={isDeletingBranch}

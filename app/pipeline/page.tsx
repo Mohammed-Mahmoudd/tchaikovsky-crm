@@ -34,6 +34,7 @@ import {
 } from "../utils/pipelineFilters";
 import { Conversation } from "../context/CRMContext";
 import { getTeamReturnBannerInfo, navigateBackToTeamActivities } from "../utils/teamAuditNav";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 import {
   buildAuditionBookingPatch,
   buildBookingModalDefaults,
@@ -45,7 +46,7 @@ import {
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
+  MouseSensor,
   TouchSensor,
   useSensor,
   useSensors,
@@ -162,32 +163,46 @@ const MoveToPopover = React.memo(function MoveToPopover({
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const handler = (e: MouseEvent | TouchEvent) => {
+    const handler = (e: PointerEvent) => {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         onClose();
       }
     };
-    const handleScrollOrResize = () => onClose();
-    document.addEventListener("mousedown", handler, true);
-    document.addEventListener("touchstart", handler, true);
-    window.addEventListener("resize", handleScrollOrResize);
-    window.addEventListener("scroll", handleScrollOrResize, true);
+    const handleScroll = (e: Event) => {
+      if (popoverRef.current && popoverRef.current.contains(e.target as Node)) {
+        return;
+      }
+      onClose();
+    };
+    const handleResize = () => onClose();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("pointerdown", handler, true);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", handleScroll, true);
     return () => {
-      document.removeEventListener("mousedown", handler, true);
-      document.removeEventListener("touchstart", handler, true);
-      window.removeEventListener("resize", handleScrollOrResize);
-      window.removeEventListener("scroll", handleScrollOrResize, true);
+      document.removeEventListener("pointerdown", handler, true);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", handleScroll, true);
     };
   }, [onClose]);
 
   const menuWidth = 184;
   const estimatedHeight = 360;
-  const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
-  const vh = typeof window !== "undefined" ? window.innerHeight : 768;
+  const vw = typeof window !== "undefined" ? window.visualViewport?.width ?? window.innerWidth : 1024;
+  const vh = typeof window !== "undefined" ? window.visualViewport?.height ?? window.innerHeight : 768;
 
   const left = Math.max(8, Math.min(anchorRect.right - menuWidth, vw - menuWidth - 8));
-  const openUpward = anchorRect.bottom + estimatedHeight > vh - 8 && anchorRect.top > estimatedHeight;
-  const top = openUpward ? Math.max(8, anchorRect.top - estimatedHeight - 4) : anchorRect.bottom + 4;
+  const spaceBelow = vh - anchorRect.bottom - 12;
+  const spaceAbove = anchorRect.top - 12;
+  const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+  const maxHeight = Math.max(180, Math.min(estimatedHeight, openUpward ? spaceAbove - 4 : spaceBelow - 4));
+  const top = openUpward
+    ? Math.max(8, anchorRect.top - maxHeight - 4)
+    : anchorRect.bottom + 4;
 
   return (
     <div
@@ -199,7 +214,7 @@ const MoveToPopover = React.memo(function MoveToPopover({
         top: `${top}px`,
         left: `${left}px`,
         width: `${menuWidth}px`,
-        maxHeight: `${vh - 16}px`,
+        maxHeight: `${maxHeight}px`,
         overflowY: "auto",
         zIndex: 200,
         background: "var(--bg-card)",
@@ -356,7 +371,7 @@ const LeadCard = React.memo(function LeadCard({
             onPointerDown={(e) => e.stopPropagation()}
             title="Move to stage"
             aria-label={`Move ${lead.name} to another stage`}
-            className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold transition-opacity opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+            className="shrink-0 inline-flex items-center gap-0.5 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded text-[11px] sm:text-[10px] font-semibold transition-opacity opacity-80 sm:opacity-0 sm:group-hover:opacity-100 touch-visible focus:opacity-100 cursor-pointer"
             style={{
               background: "var(--bg-pill)",
               border: "1px solid var(--border-input)",
@@ -823,10 +838,10 @@ function PipelinePageInner() {
     return closestCorners(args);
   }, []);
 
-  // Pointer + Touch sensors: deliberate 6px pointer move or 200ms touch press-and-hold
-  // so normal scrolling on phones/tablets/trackpads is never interrupted.
+  // Mouse + Touch sensors: 6px drag on desktop mouse, 200ms press-and-hold on touch
+  // so normal scrolling and horizontal swiping on phones/tablets are never hijacked.
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } })
   );
 
@@ -1054,10 +1069,11 @@ function PipelinePageInner() {
     }
   }, [panelLead, isReadOnly, isDeleting, patchConversation]);
 
-  // Handle Escape key to dismiss modal or panel
+  // Handle Escape key to dismiss modal or panel (defer to LostReasonModal when open)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (pendingLostModalLead) return;
         if (showAuditionModal) {
           setShowAuditionModal(false);
         } else if (showDeleteConfirm) {
@@ -1071,7 +1087,48 @@ function PipelinePageInner() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [showAuditionModal, showDeleteConfirm, showChatDetails, panelLeadId, handleClosePanel]);
+  }, [pendingLostModalLead, showAuditionModal, showDeleteConfirm, showChatDetails, panelLeadId, handleClosePanel]);
+
+  // Mobile hardware/gesture Back stack for Pipeline overlays
+  useMobileBackLayer({
+    id: "pipeline-panel",
+    active: Boolean(panelLeadId && !isClosing),
+    onBack: handleClosePanel,
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "pipeline-panel-chat",
+    active: Boolean(panelLeadId && !isClosing && panelTab === "chat"),
+    onBack: () => {
+      setPanelTab("details");
+      setShowChatDetails(false);
+    },
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "pipeline-chat-details",
+    active: Boolean(panelLeadId && !isClosing && panelTab === "chat" && showChatDetails),
+    onBack: () => setShowChatDetails(false),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "pipeline-audition-modal",
+    active: Boolean(showAuditionModal && !isBookingAudition),
+    onBack: () => setShowAuditionModal(false),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "pipeline-delete-confirm",
+    active: Boolean(showDeleteConfirm && !isDeleting),
+    onBack: () => setShowDeleteConfirm(false),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "pipeline-lost-modal",
+    active: Boolean(pendingLostModalLead),
+    onBack: () => setPendingLostModalLead(null),
+    scope: "overlay",
+  });
 
   const handleOpenBookingModal = useCallback(() => {
     if (!panelLead) return;
@@ -1434,12 +1491,12 @@ function PipelinePageInner() {
         <div
           ref={panelRef}
           onAnimationEnd={handlePanelAnimationEnd}
-          className={`absolute right-0 top-0 h-full z-50 flex flex-col transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width,transform] shadow-2xl ${
+          className={`fixed sm:absolute right-0 top-0 h-[100dvh] sm:h-full z-50 flex flex-col transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[width,transform] shadow-2xl ${
             isClosing ? "animate-drawer-out pointer-events-none" : "animate-drawer-in"
           } ${
             panelTab === "chat"
               ? showChatDetails
-                ? "w-full sm:w-[820px] md:w-[860px] xl:w-[900px] max-w-[96vw]"
+                ? "w-full sm:w-[820px] md:w-[860px] xl:w-[900px] sm:max-w-[96vw]"
                 : "w-full sm:w-[500px] md:w-[540px] xl:w-[580px]"
               : "w-full sm:w-[360px]"
           }`}
@@ -1447,6 +1504,7 @@ function PipelinePageInner() {
             background: 'var(--bg-panel)',
             borderLeft: '1px solid var(--border-main)',
             boxShadow: '-10px 0 25px rgba(0,0,0,0.12)',
+            paddingTop: 'env(safe-area-inset-top, 0px)',
           }}
         >
           {panelTab === "chat" ? (
@@ -1535,20 +1593,22 @@ function PipelinePageInner() {
                     Lead added {panelLead.date.split(",")[0]}
                   </p>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
                     title="Delete from Pipeline"
+                    aria-label="Delete from Pipeline"
                     disabled={isReadOnly}
                     onClick={() => setShowDeleteConfirm(true)}
-                    className="p-1 rounded-md transition-colors cursor-pointer text-[var(--text-secondary)] hover:text-[#FF3B30] hover:bg-[rgba(255,59,48,0.1)] disabled:opacity-40"
+                    className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 sm:p-1 rounded-md transition-colors cursor-pointer text-[var(--text-secondary)] hover:text-[#FF3B30] hover:bg-[rgba(255,59,48,0.1)] disabled:opacity-40"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
+                    aria-label="Close lead panel"
                     onClick={handleClosePanel}
-                    className="p-1 rounded-md transition-colors cursor-pointer"
+                    className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 sm:p-1 rounded-md transition-colors cursor-pointer"
                     style={{ color: 'var(--text-secondary)' }}
                   >
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
@@ -1557,7 +1617,10 @@ function PipelinePageInner() {
               </div>
 
               {/* Content */}
-              <div className="p-6 flex-1 overflow-y-auto">
+              <div
+                className="p-6 flex-1 overflow-y-auto"
+                style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom, 0px))' }}
+              >
                 {(panelLead.stage === "Audition Booked" || panelConv?.auditionDate || (panelConv?.auditionOutcome && panelConv.auditionOutcome !== "joining-later")) ? (
                   <div
                     className="mb-5 p-3.5 rounded-xl border"
@@ -1670,7 +1733,7 @@ function PipelinePageInner() {
                               }
                               value={panelLead.agent || "Unassigned"}
                               onChange={(e) => patchConversation(panelLead.id, { agent: e.target.value })}
-                              className="w-full rounded-[6px] text-[13px] py-1.5 px-2 outline-none disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed font-medium transition-colors"
+                              className="w-full rounded-[6px] text-base sm:text-[13px] min-h-[44px] sm:min-h-[34px] py-1.5 px-2 outline-none disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed font-medium transition-colors"
                               style={{ border: '1px solid var(--border-input)', background: 'var(--bg-input)', color: 'var(--text-primary)' }}
                             >
                               {isChairman ? (
@@ -1963,11 +2026,12 @@ function PipelinePageInner() {
             onClick={() => !isBookingAudition && setShowAuditionModal(false)}
           >
             <div
-              className="w-full max-w-[440px] rounded-2xl p-6 shadow-2xl relative border animate-in fade-in zoom-in-95 duration-150 flex flex-col gap-4 max-h-[90vh] overflow-y-auto"
+              className="w-full max-w-[440px] rounded-2xl p-6 shadow-2xl relative border animate-in fade-in zoom-in-95 duration-150 flex flex-col gap-4 max-h-[90dvh] overflow-y-auto"
               style={{
                 background: 'var(--bg-card)',
                 borderColor: 'var(--border-main)',
                 color: 'var(--text-primary)',
+                paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom, 0px))',
               }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -2012,7 +2076,7 @@ function PipelinePageInner() {
                     type="date"
                     value={auditionDate}
                     onChange={(e) => setAuditionDate(e.target.value)}
-                    className="w-full h-[38px] px-3 text-[13px] rounded-xl outline-none cursor-pointer"
+                    className="w-full min-h-[42px] sm:h-[38px] px-3 text-base sm:text-[13px] rounded-xl outline-none cursor-pointer"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   />
                 </div>
@@ -2024,7 +2088,7 @@ function PipelinePageInner() {
                   <select
                     value={auditionTime}
                     onChange={(e) => setAuditionTime(e.target.value)}
-                    className="w-full h-[38px] px-3 text-[13px] rounded-xl outline-none cursor-pointer"
+                    className="w-full min-h-[42px] sm:h-[38px] px-3 text-base sm:text-[13px] rounded-xl outline-none cursor-pointer"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   >
                     {timeOptions.map((t) => (
@@ -2042,7 +2106,7 @@ function PipelinePageInner() {
                     placeholder="e.g. Piano, Violin, Vocal"
                     value={auditionNotes}
                     onChange={(e) => setAuditionNotes(e.target.value)}
-                    className="w-full h-[38px] px-3 text-[13px] rounded-xl outline-none"
+                    className="w-full min-h-[42px] sm:h-[38px] px-3 text-base sm:text-[13px] rounded-xl outline-none"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   />
                 </div>
@@ -2096,11 +2160,12 @@ function PipelinePageInner() {
           onClick={() => !isDeleting && setShowDeleteConfirm(false)}
         >
           <div
-            className="w-full max-w-[420px] rounded-2xl p-6 shadow-2xl relative border animate-in fade-in zoom-in-95 duration-150"
+            className="w-full max-w-[420px] max-h-[90dvh] overflow-y-auto rounded-2xl p-6 shadow-2xl relative border animate-in fade-in zoom-in-95 duration-150"
             style={{
               background: 'var(--bg-card)',
               borderColor: 'var(--border-main)',
               color: 'var(--text-primary)',
+              paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom, 0px))',
             }}
             onClick={(e) => e.stopPropagation()}
           >

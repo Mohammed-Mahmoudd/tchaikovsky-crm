@@ -20,6 +20,7 @@ import {
 import { getLostReasonLabel } from "../utils/lostReasons";
 import { formatChatMessageTooltip } from "../utils/time";
 import { LeadLabelBadges } from "./LeadLabelBadges";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
 function getToneCssVars(tone: DirectorBadgeTone): {
   background: string;
@@ -223,6 +224,13 @@ export const DirectorLeadInfoSidebar = React.memo(function DirectorLeadInfoSideb
     panelRef.current?.focus({ preventScroll: true });
   }, [leadId, isVisible, panelRef]);
 
+  useMobileBackLayer({
+    id: "director-lead-info-sidebar",
+    active: Boolean(leadId && isVisible),
+    onBack: onClose,
+    scope: "overlay",
+  });
+
   if (!leadId) return null;
 
   const displayName = conversation
@@ -263,7 +271,7 @@ export const DirectorLeadInfoSidebar = React.memo(function DirectorLeadInfoSideb
       {/* Backdrop */}
       <div
         aria-hidden="true"
-        className={`absolute inset-0 z-40 bg-black/20 motion-reduce:transition-none ${
+        className={`fixed md:absolute inset-0 z-40 bg-black/20 motion-reduce:transition-none ${
           isVisible ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
         style={{
@@ -280,7 +288,7 @@ export const DirectorLeadInfoSidebar = React.memo(function DirectorLeadInfoSideb
         aria-modal="true"
         aria-labelledby="director-lead-info-title"
         onTransitionEnd={onTransitionEnd}
-        className={`absolute inset-y-0 end-0 z-50 w-full sm:max-w-md flex flex-col max-w-full shadow-lg transform-gpu will-change-[transform,opacity] motion-reduce:transition-none focus:outline-none ${
+        className={`fixed md:absolute inset-y-0 end-0 z-50 w-full sm:max-w-md flex flex-col max-w-full shadow-lg transform-gpu will-change-[transform,opacity] motion-reduce:transition-none focus:outline-none ${
           isVisible
             ? "translate-x-0 opacity-100"
             : "translate-x-full rtl:-translate-x-full opacity-0 pointer-events-none"
@@ -289,6 +297,8 @@ export const DirectorLeadInfoSidebar = React.memo(function DirectorLeadInfoSideb
           background: "var(--bg-panel)",
           borderInlineStart: "1px solid var(--border-main)",
           color: "var(--text-primary)",
+          paddingTop: "env(safe-area-inset-top, 0px)",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
           transitionProperty: "transform, opacity",
           transitionDuration: isVisible ? "340ms, 240ms" : "280ms, 220ms",
           transitionTimingFunction: isVisible

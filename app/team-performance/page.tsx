@@ -33,6 +33,7 @@ import {
 } from '../utils/leadCash';
 import { FunnelAuditModal } from '../components/FunnelAuditModal';
 import { ResponseAuditModal, type ResponseAuditTarget } from '../components/ResponseAuditModal';
+import { useMobileBackLayer } from '../hooks/useMobileBackLayer';
 import { ScreenTimeAuditModal } from '../components/ScreenTimeAuditModal';
 import { ScreenTimeBreakdownCard } from '../components/ScreenTimeBreakdownCard';
 import { MetricsErrorBanner } from '../components/MetricsErrorBanner';
@@ -1173,7 +1174,7 @@ const CompactEventRow = memo(function CompactEventRow({
       <button
         type="button"
         onClick={() => onOpenChat(act.conversationId)}
-        className="h-6 px-2 rounded text-[10px] font-semibold flex items-center gap-1 transition-opacity opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 cursor-pointer shrink-0"
+        className="h-6 px-2 rounded text-[10px] font-semibold flex items-center gap-1 transition-opacity opacity-100 sm:opacity-0 sm:group-hover:opacity-100 touch-visible focus:opacity-100 cursor-pointer shrink-0"
         style={{
           background: 'var(--bg-pill)',
           border: '1px solid var(--border-input)',
@@ -1488,6 +1489,22 @@ function TeamActivitiesPageInner() {
 
   // Mobile drawer state for right sidebar
   const [mobileAgentsOpen, setMobileAgentsOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!mobileAgentsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileAgentsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileAgentsOpen]);
+
+  useMobileBackLayer({
+    id: 'team-mobile-agents-drawer',
+    active: mobileAgentsOpen,
+    onBack: () => setMobileAgentsOpen(false),
+    scope: 'mobile',
+  });
 
   // In-screen slide-over chat drawer for Assigned Leads (matches Pipeline design)
   const {
@@ -2898,14 +2915,14 @@ function TeamActivitiesPageInner() {
             <button
               type="button"
               onClick={() => handleMainTabChange('timeline')}
-              className="h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all"
+              className="min-h-[34px] sm:h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all shrink-0 whitespace-nowrap"
               style={
                 mainTab === 'timeline'
                   ? { background: 'var(--bg-card)', color: 'var(--text-primary)', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }
                   : { background: 'transparent', color: 'var(--text-secondary)' }
               }
             >
-              <Clock className="w-3.5 h-3.5" />
+              <Clock className="w-3.5 h-3.5 shrink-0" />
               <span>Timeline</span>
               <span
                 className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
@@ -2922,14 +2939,14 @@ function TeamActivitiesPageInner() {
             <button
               type="button"
               onClick={() => handleMainTabChange('funnel')}
-              className="h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all"
+              className="min-h-[34px] sm:h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all shrink-0 whitespace-nowrap"
               style={
                 mainTab === 'funnel'
                   ? { background: 'var(--bg-card)', color: 'var(--text-primary)', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }
                   : { background: 'transparent', color: 'var(--text-secondary)' }
               }
             >
-              <TrendingUp className="w-3.5 h-3.5" />
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
               <span>Conversion Funnel</span>
               <span
                 className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
@@ -2946,7 +2963,7 @@ function TeamActivitiesPageInner() {
             <button
               type="button"
               onClick={() => handleMainTabChange('leads')}
-              className="h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all"
+              className="min-h-[34px] sm:h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all shrink-0 whitespace-nowrap"
               style={
                 mainTab === 'leads'
                   ? { background: 'var(--bg-card)', color: 'var(--text-primary)', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }
@@ -4877,7 +4894,103 @@ function TeamActivitiesPageInner() {
                 </div>
               ) : (
                 <div className="overflow-x-auto w-full" style={{ WebkitOverflowScrolling: 'touch' }}>
-                  <table className="w-full text-left border-collapse min-w-[680px]">
+                  {/* Mobile Assigned Leads Cards (< md) */}
+                  <div className="md:hidden divide-y divide-[var(--border-main)]">
+                    {displayedLeads.map((conv) => {
+                      const leadAgent = isAllAgents ? getParsedConversationData(conv).assignedAgent : '';
+                      const isChatOpen = leadsDrawerChatId === conv.id;
+                      return (
+                        <div
+                          key={conv.id}
+                          className="p-3.5 space-y-2"
+                          style={{ background: isChatOpen ? 'var(--bg-selected)' : 'transparent' }}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenLeadRowSource(conv, 'pipeline')}
+                                className="font-semibold text-[13px] text-left hover:text-[#0066FF] hover:underline cursor-pointer truncate block max-w-full"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {getDisplayName(conv)}
+                              </button>
+                              <div className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                                {conv.phone || conv.id}
+                                {conv.branch ? ` · ${conv.branch}` : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenLeadsChatDrawer(conv.id)}
+                              aria-label={`Open chat with ${getDisplayName(conv)}`}
+                              className="min-h-[36px] px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                              style={{
+                                background: 'var(--bg-pill)',
+                                border: '1px solid var(--border-input)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              Chat
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span
+                              className="font-semibold px-2 py-0.5 rounded-full inline-flex items-center gap-1"
+                              style={getStageBadgeStyle(conv.pipeline)}
+                            >
+                              <span
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{ background: getStageColor(conv.pipeline) }}
+                              />
+                              {conv.pipeline}
+                              {conv.unreadCount && conv.unreadCount > 0 ? ` (${conv.unreadCount})` : ''}
+                            </span>
+                            <span
+                              className="font-bold px-2 py-0.5 rounded-full"
+                              style={{ background: 'var(--bg-pill)', color: 'var(--text-secondary)' }}
+                            >
+                              {conv.metaChannel ? `${conv.channel} · ${conv.metaChannel}` : conv.channel}
+                            </span>
+                            {isAllAgents && leadAgent && (
+                              <button
+                                type="button"
+                                onClick={() => handleSelectAgent(leadAgent)}
+                                className="font-semibold px-2 py-0.5 rounded-full cursor-pointer"
+                                style={{ background: 'var(--bg-pill)', color: 'var(--text-primary)' }}
+                              >
+                                {leadAgent}
+                              </button>
+                            )}
+                            <span className="ml-auto text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {formatCompactRelativeTime(conv.lastMessageAt, todayStartMs)}
+                            </span>
+                          </div>
+
+                          {(conv.auditionDate || conv.followUpDate) && (
+                            <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                              {conv.auditionDate ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenLeadRowSource(conv, 'auditions')}
+                                  className="text-[#0066FF] hover:underline cursor-pointer"
+                                >
+                                  Audition: {conv.auditionDate}
+                                </button>
+                              ) : (
+                                <span>Follow-up: {conv.followUpDate}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Table (md+) */}
+                  <table className="hidden md:table w-full text-left border-collapse min-w-[680px]">
                     <thead
                       className="text-[10px] uppercase tracking-widest font-bold"
                       style={{ background: 'var(--bg-table-header)', color: 'var(--text-secondary)' }}
@@ -5051,6 +5164,8 @@ function TeamActivitiesPageInner() {
         style={{
           background: 'var(--bg-panel)',
           borderLeft: '1px solid var(--border-main)',
+          paddingTop: 'env(safe-area-inset-top, 0px)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
       >
         {/* Right Sidebar Header */}

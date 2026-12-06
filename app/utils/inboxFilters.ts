@@ -95,6 +95,33 @@ export interface InboxConversationLike {
   unreadCount?: number | null;
 }
 
+/** Resolves the active inbox mode for an inbox pathname, or null on non-inbox routes. */
+export function getInboxModeForPath(pathname?: string | null): InboxMode | null {
+  if (!pathname) return null;
+  if (pathname === "/") return "admissions";
+  if (pathname === "/operation-inbox" || pathname.startsWith("/operation-inbox/")) {
+    return "operation";
+  }
+  if (pathname === "/finance-inbox" || pathname.startsWith("/finance-inbox/")) {
+    return "finance";
+  }
+  return null;
+}
+
+/** Returns the canonical route path for an inbox mode. */
+export function getInboxPathForMode(inboxMode: InboxMode): string {
+  if (inboxMode === "operation") return "/operation-inbox";
+  if (inboxMode === "finance") return "/finance-inbox";
+  return "/";
+}
+
+/** Returns the human-readable inbox title for search placeholders and labels. */
+export function getInboxDisplayTitle(inboxMode: InboxMode): string {
+  if (inboxMode === "operation") return "Operation Inbox";
+  if (inboxMode === "finance") return "Finance Inbox";
+  return "Admissions Inbox";
+}
+
 /** Resolves whether a conversation or raw senderId belongs to Finance, Operation, or Admissions Inbox. */
 export function resolveConvInboxMode(
   convOrId?: InboxConversationLike | string | null
@@ -106,23 +133,45 @@ export function resolveConvInboxMode(
     if (trimmed.startsWith("op_")) return "operation";
     return isGroupConversation(trimmed) ? "operation" : "admissions";
   }
-  const rawInbox = String(convOrId.inbox || convOrId.whatsappAccount || "")
-    .trim()
-    .toLowerCase();
+  const rawInbox = String(convOrId.inbox || "").trim().toLowerCase();
+  const rawWaAccount = String(convOrId.whatsappAccount || "").trim().toLowerCase();
   const rawId = String(convOrId.id || convOrId.senderId || "").trim();
-  if (rawInbox === "finance" || rawId.startsWith("fin_")) return "finance";
-  if (rawInbox === "operation" || rawId.startsWith("op_") || isGroupConversation(convOrId)) {
+  if (rawInbox === "finance" || rawWaAccount === "finance" || rawId.startsWith("fin_")) {
+    return "finance";
+  }
+  if (
+    rawInbox === "operation" ||
+    rawWaAccount === "operation" ||
+    rawId.startsWith("op_") ||
+    isGroupConversation(convOrId)
+  ) {
     return "operation";
   }
   return "admissions";
 }
 
-/** Returns only conversations matching the requested inbox (`admissions` or `operation`). */
+/**
+ * Returns true strictly when a conversation belongs to the requested inbox and its bound account.
+ * Dedicated WhatsApp inboxes (`operation`, `finance`) also reject any explicit non-WA channel.
+ */
+export function belongsToInboxAccount(
+  conv: InboxConversationLike | null | undefined,
+  inboxMode: InboxMode
+): boolean {
+  if (!conv) return false;
+  if (resolveConvInboxMode(conv) !== inboxMode) return false;
+  if (isDedicatedWhatsAppInboxMode(inboxMode) && conv.channel) {
+    return conv.channel.trim().toUpperCase() === "WA";
+  }
+  return true;
+}
+
+/** Returns only conversations matching the requested inbox (`admissions`, `operation`, or `finance`). */
 export function filterConversationsByInbox<T extends InboxConversationLike>(
   conversations: ReadonlyArray<T>,
   inboxMode: InboxMode
 ): T[] {
-  return conversations.filter((conv) => resolveConvInboxMode(conv) === inboxMode);
+  return conversations.filter((conv) => belongsToInboxAccount(conv, inboxMode));
 }
 
 export interface InboxBucketCounts {

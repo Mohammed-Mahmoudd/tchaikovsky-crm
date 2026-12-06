@@ -43,6 +43,7 @@ import { renderWhatsAppText } from "../utils/messageFormatting";
 import type { MessageMention } from "../utils/groupMentions";
 import { EmojiPicker, WHATSAPP_QUICK_REACTIONS, recordRecentEmoji } from "./EmojiPicker";
 import { formatMetaErrorMessage, ParsedMetaError } from "../utils/errorParser";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 import MessageTemplate, { parseTemplateAttachment } from "./MessageTemplate";
 import InstagramMedia from "./InstagramMedia";
 import { VoiceNotePlayer } from "./VoiceNotePlayer";
@@ -195,6 +196,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
   const [sendError, setSendError] = useState<ParsedMetaError | null>(null);
   const [isLoadingParticipants, setIsLoadingParticipants] = useState(false);
   const [groupInfoModalOpen, setGroupInfoModalOpen] = useState(false);
+  const [touchActionsMsgId, setTouchActionsMsgId] = useState<string | null>(null);
   const [editingMessage, setEditingMessage] = useState<{
     id: string;
     text: string;
@@ -231,6 +233,25 @@ export const ConversationChatView = React.memo(function ConversationChatView({
 
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; fileName?: string } | null>(null);
+
+  useMobileBackLayer({
+    id: "chat-view-lightbox",
+    active: Boolean(lightboxImage),
+    onBack: () => setLightboxImage(null),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "chat-view-group-info",
+    active: groupInfoModalOpen,
+    onBack: () => setGroupInfoModalOpen(false),
+    scope: "overlay",
+  });
+  useMobileBackLayer({
+    id: "chat-view-unsend",
+    active: Boolean(unsendingMessage && !isUnsending),
+    onBack: () => setUnsendingMessage(null),
+    scope: "overlay",
+  });
   const [isDraggingOverChat, setIsDraggingOverChat] = useState(false);
   const [droppedFilesForInput, setDroppedFilesForInput] = useState<{
     chatId: string;
@@ -1141,6 +1162,15 @@ export const ConversationChatView = React.memo(function ConversationChatView({
               {dateDividerLabel && <ChatDateDivider label={dateDividerLabel} />}
               <div
                 id={`msg-${msg.id}`}
+                onClick={(e) => {
+                  if (typeof window === "undefined") return;
+                  if (!window.matchMedia("(hover: none), (pointer: coarse)").matches) return;
+                  const targetEl = e.target as HTMLElement | null;
+                  if (targetEl?.closest("button, a, audio, video, input, textarea, select, [data-no-row-reply]")) {
+                    return;
+                  }
+                  setTouchActionsMsgId((prev) => (prev === msg.id ? null : msg.id));
+                }}
               onDoubleClick={(e) => {
                 if (!canReplyToThisMessage) return;
                 const targetEl = e.target as HTMLElement | null;
@@ -1674,12 +1704,12 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                   )}
                 </div>
 
-                {/* Hover Action Bar */}
+                {/* Hover Action Bar (desktop hover; tap-to-reveal on touch) */}
                 <div
-                  className={`flex items-center gap-0.5 px-1 py-0.5 rounded-full border shadow-xs transition-opacity shrink-0 ${
-                    isReactionOpen || isFullPickerOpen || isEditingThis || isReplyingToThis
-                      ? "opacity-100"
-                      : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                  className={`items-center gap-0.5 px-1 py-0.5 rounded-full border shadow-xs transition-opacity shrink-0 ${
+                    touchActionsMsgId === msg.id || isReactionOpen || isFullPickerOpen || isEditingThis || isReplyingToThis
+                      ? "flex opacity-100"
+                      : "hidden md:flex md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100"
                   }`}
                   style={{
                     background: "var(--bg-card)",
@@ -1910,6 +1940,10 @@ export const ConversationChatView = React.memo(function ConversationChatView({
       {lightboxImage && (
         <div
           className="fixed inset-0 z-[110] bg-black/85 backdrop-blur-xs flex flex-col items-center justify-center p-4 animate-in fade-in duration-150"
+          style={{
+            paddingTop: "max(1rem, env(safe-area-inset-top, 0px))",
+            paddingBottom: "max(1rem, env(safe-area-inset-bottom, 0px))",
+          }}
           onClick={() => setLightboxImage(null)}
         >
           <div
@@ -1948,7 +1982,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
             src={lightboxImage.url}
             alt={lightboxImage.fileName || "Photo preview"}
             onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[82vh] object-contain rounded-xl shadow-2xl"
+            className="max-w-full max-h-[82dvh] object-contain rounded-xl shadow-2xl"
           />
         </div>
       )}

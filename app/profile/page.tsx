@@ -646,7 +646,10 @@ export default function ProfilePage() {
       </div>
 
       {/* ── Main Profile Container ── */}
-      <div className="px-4 sm:px-8 pb-12 max-w-7xl mx-auto w-full space-y-6">
+      <div
+        className="px-4 sm:px-8 max-w-7xl mx-auto w-full space-y-6"
+        style={{ paddingBottom: "max(3rem, env(safe-area-inset-bottom, 0px))" }}
+      >
         {/* ── 1. IDENTITY & PROFILE PICTURE HERO CARD ── */}
         <div
           className="rounded-2xl p-6 sm:p-8 transition-all shadow-xs relative overflow-hidden"
@@ -727,12 +730,12 @@ export default function ProfilePage() {
                 {/* Name Row with Inline Edit */}
                 <div className="flex items-center gap-2.5 flex-wrap">
                   {isEditingName ? (
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0 w-full">
                       <input
                         type="text"
                         value={nameInput}
                         onChange={(e) => setNameInput(e.target.value)}
-                        className="px-2.5 py-1 text-lg font-bold rounded-lg border outline-none"
+                        className="min-w-0 flex-1 sm:flex-none px-2.5 py-1.5 text-base sm:text-lg font-bold rounded-lg border outline-none"
                         style={{
                           background: "var(--bg-input)",
                           borderColor: "var(--border-input)",
@@ -740,25 +743,27 @@ export default function ProfilePage() {
                         }}
                         autoFocus
                       />
-                      <button
-                        type="button"
-                        disabled={nameSaving}
-                        onClick={handleSaveName}
-                        className="px-3 py-1 text-xs font-semibold rounded-md text-white bg-[#0066FF] hover:opacity-90 disabled:opacity-50"
-                      >
-                        {nameSaving ? "Saving…" : "Save"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNameInput(currentStaff.name);
-                          setIsEditingName(false);
-                        }}
-                        className="px-2 py-1 text-xs font-medium rounded-md hover:opacity-80"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        Cancel
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={nameSaving}
+                          onClick={handleSaveName}
+                          className="min-h-[36px] sm:min-h-0 px-3 py-1 text-xs font-semibold rounded-md text-white bg-[#0066FF] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                        >
+                          {nameSaving ? "Saving…" : "Save"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNameInput(currentStaff.name);
+                            setIsEditingName(false);
+                          }}
+                          className="min-h-[36px] sm:min-h-0 px-2.5 py-1 text-xs font-medium rounded-md hover:opacity-80 cursor-pointer"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 flex-wrap">
@@ -887,7 +892,7 @@ export default function ProfilePage() {
 
             {/* Time Filter Pills */}
             <div
-              className="inline-flex p-1 rounded-xl shrink-0 self-start sm:self-auto"
+              className="inline-flex max-w-full overflow-x-auto no-scrollbar p-1 rounded-xl shrink-0 self-start sm:self-auto"
               style={{ background: "var(--bg-card)", border: "1px solid var(--border-main)" }}
             >
               {(["all", "month", "week", "today"] as const).map((period) => {
@@ -903,7 +908,7 @@ export default function ProfilePage() {
                     key={period}
                     type="button"
                     onClick={() => setTimeFilter(period)}
-                    className={`px-3 py-1 text-[12px] font-medium rounded-lg transition-colors ${active ? "font-semibold shadow-xs" : "hover:opacity-80"
+                    className={`px-3 py-1.5 sm:py-1 text-[12px] font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${active ? "font-semibold shadow-xs" : "hover:opacity-80"
                       }`}
                     style={
                       active

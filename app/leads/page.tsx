@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback, memo } from "react";
 import {
   useCRM,
+  useCRMSearch,
   normalizeWhatsAppPhone,
   Conversation,
   AssignableAgent,
@@ -19,6 +20,8 @@ import {
   buildCampaignFilterList,
 } from "../utils/leadSource";
 import { formatLostReasonDisplay, getLostReasonLabel } from "../utils/lostReasons";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { markMobileBackNavigating } from "../utils/mobileBackStack";
 import {
   MessageSquare,
   Plus,
@@ -446,11 +449,21 @@ const AddManualLeadModal = memo(function AddManualLeadModal({
   const phoneInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (typeof window !== "undefined" && !window.matchMedia("(pointer: fine)").matches) {
+      return;
+    }
     const timer = setTimeout(() => {
       phoneInputRef.current?.focus();
     }, 30);
     return () => clearTimeout(timer);
   }, []);
+
+  useMobileBackLayer({
+    id: "leads-add-manual-modal",
+    active: !isSubmitting,
+    onBack: onClose,
+    scope: "overlay",
+  });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -516,6 +529,7 @@ const AddManualLeadModal = memo(function AddManualLeadModal({
 
       if (openChatImmediately && targetId) {
         const finalId = existingMatchingConv?.id || targetId;
+        markMobileBackNavigating();
         onClose();
         onOpenChat(finalId);
         await createPromise;
@@ -532,6 +546,7 @@ const AddManualLeadModal = memo(function AddManualLeadModal({
       }
 
       if (openChatImmediately) {
+        markMobileBackNavigating();
         onClose();
         onOpenChat(result.conversationId);
         return;
@@ -642,7 +657,7 @@ const AddManualLeadModal = memo(function AddManualLeadModal({
           )}
 
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
               <label
                 htmlFor="manual-lead-phone"
                 className="text-[12px] font-semibold"
@@ -716,6 +731,7 @@ const AddManualLeadModal = memo(function AddManualLeadModal({
                 <button
                   type="button"
                   onClick={() => {
+                    markMobileBackNavigating();
                     onClose();
                     onOpenChat(existingMatchingConv.id);
                   }}
@@ -928,7 +944,10 @@ const AddManualLeadModal = memo(function AddManualLeadModal({
 
           <div
             className="pt-3 mt-1 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2"
-            style={{ borderTop: "1px solid var(--border-main)" }}
+            style={{
+              borderTop: "1px solid var(--border-main)",
+              paddingBottom: "env(safe-area-inset-bottom, 0px)",
+            }}
           >
             <button
               type="button"
@@ -980,9 +999,8 @@ export default function LeadsPage() {
     assignableAgents,
     patchConversation,
     createManualLead,
-    searchQuery,
-    setSearchQuery,
   } = useCRM();
+  const { searchQuery, setSearchQuery } = useCRMSearch();
   const labelNameMap = useMemo(() => buildLabelNameMap(labels), [labels]);
   const { isReadOnly, user } = useAuth();
 
@@ -1107,17 +1125,18 @@ export default function LeadsPage() {
               Every live lead from Meta and manual WhatsApp referrals — newest first.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {pageToast && (
               <span
-                className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full"
+                role="status"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full max-w-full"
                 style={{
                   background: "rgba(52, 199, 89, 0.14)",
                   color: "#34C759",
                 }}
               >
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                {pageToast}
+                <span className="truncate">{pageToast}</span>
               </span>
             )}
             {hasActiveFilters && (
@@ -1161,12 +1180,12 @@ export default function LeadsPage() {
         >
           <div className="flex items-center justify-between gap-2 md:contents">
             <div
-              className="relative flex items-center h-[28px] flex-1 min-w-0 max-w-[240px] md:flex-none md:w-[175px] xl:w-[205px] px-2 rounded-[6px] shrink-0 md:order-1"
+              className="relative flex items-center h-[36px] md:h-[28px] flex-1 min-w-0 max-w-full sm:max-w-[240px] md:flex-none md:w-[175px] xl:w-[205px] px-2 rounded-[6px] shrink-0 md:order-1"
               style={{ background: "var(--bg-input)", border: "1px solid var(--border-input)" }}
             >
               <Search className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
               <input
-                type="text"
+                type="search"
                 value={localSearch}
                 onChange={(e) => setLocalSearch(e.target.value)}
                 placeholder="Filter name, phone, or label…"
@@ -1331,10 +1350,13 @@ export default function LeadsPage() {
             {/* Pagination Footer (shown when leads > PAGE_SIZE) */}
             {totalPages > 1 && (
               <div
-                className="px-4 md:px-6 pb-6 flex items-center justify-between gap-3 text-[12px]"
-                style={{ color: "var(--text-secondary)" }}
+                className="px-4 md:px-6 flex flex-wrap items-center justify-between gap-2.5 text-[12px]"
+                style={{
+                  color: "var(--text-secondary)",
+                  paddingBottom: "max(1.5rem, env(safe-area-inset-bottom, 0px))",
+                }}
               >
-                <span>
+                <span className="tabular-nums">
                   Showing {(safePage - 1) * PAGE_SIZE + 1}–
                   {Math.min(safePage * PAGE_SIZE, filtered.length)} of {filtered.length} leads
                 </span>
@@ -1343,7 +1365,7 @@ export default function LeadsPage() {
                     type="button"
                     disabled={safePage <= 1}
                     onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="inline-flex items-center gap-1 px-3 min-h-[40px] sm:min-h-0 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     style={{
                       background: "var(--bg-card)",
                       border: "1px solid var(--border-input)",
@@ -1353,14 +1375,14 @@ export default function LeadsPage() {
                     <ChevronLeft className="w-3.5 h-3.5" />
                     Previous
                   </button>
-                  <span className="px-2 font-semibold" style={{ color: "var(--text-primary)" }}>
+                  <span className="px-2 font-semibold tabular-nums" style={{ color: "var(--text-primary)" }}>
                     Page {safePage} of {totalPages}
                   </span>
                   <button
                     type="button"
                     disabled={safePage >= totalPages}
                     onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="inline-flex items-center gap-1 px-3 min-h-[40px] sm:min-h-0 py-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     style={{
                       background: "var(--bg-card)",
                       border: "1px solid var(--border-input)",

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   INBOX_FILTERS,
   OPERATION_INBOX_FILTERS,
+  belongsToInboxAccount,
   buildArchivePatch,
   buildMarkAsDonePatch,
   buildReopenDonePatch,
@@ -11,7 +12,10 @@ import {
   filterConversationsByInbox,
   getFilterBucketTotal,
   getGroupConversationCount,
+  getInboxDisplayTitle,
   getInboxFilters,
+  getInboxModeForPath,
+  getInboxPathForMode,
   getSavedConversationCount,
   getUnreadConversationCount,
   getInboxBucketCounts,
@@ -284,6 +288,58 @@ describe("inboxFilters", () => {
     assert.equal(matchesInboxFilter(unsaved, "Saved", "Chairman"), false);
     assert.equal(getSavedConversationCount(list), 3);
     assert.equal(getFilterBucketTotal(getInboxBucketCounts(list), "Saved", 3), 3);
+  });
+
+  it("maps inbox routes and strictly enforces inbox WhatsApp account membership", () => {
+    assert.equal(getInboxModeForPath("/"), "admissions");
+    assert.equal(getInboxModeForPath("/operation-inbox"), "operation");
+    assert.equal(getInboxModeForPath("/operation-inbox/thread"), "operation");
+    assert.equal(getInboxModeForPath("/finance-inbox"), "finance");
+    assert.equal(getInboxModeForPath("/finance-inbox/thread"), "finance");
+    assert.equal(getInboxModeForPath("/leads"), null);
+    assert.equal(getInboxModeForPath("/reports"), null);
+    assert.equal(getInboxModeForPath("/settings"), null);
+    assert.equal(getInboxModeForPath(null), null);
+
+    assert.equal(getInboxPathForMode("admissions"), "/");
+    assert.equal(getInboxPathForMode("operation"), "/operation-inbox");
+    assert.equal(getInboxPathForMode("finance"), "/finance-inbox");
+
+    assert.equal(getInboxDisplayTitle("admissions"), "Admissions Inbox");
+    assert.equal(getInboxDisplayTitle("operation"), "Operation Inbox");
+    assert.equal(getInboxDisplayTitle("finance"), "Finance Inbox");
+
+    // whatsappAccount wins even if inbox field is stale/defaulted
+    assert.equal(
+      resolveConvInboxMode({ id: "966566656134", inbox: "admissions", whatsappAccount: "finance" }),
+      "finance"
+    );
+    assert.equal(
+      resolveConvInboxMode({ id: "966566656134", inbox: "admissions", whatsappAccount: "operation" }),
+      "operation"
+    );
+
+    // Dedicated WhatsApp inboxes strictly require matching inbox and WA channel (when channel is specified)
+    assert.equal(
+      belongsToInboxAccount({ id: "fin_9665", inbox: "finance", whatsappAccount: "finance", channel: "WA" }, "finance"),
+      true
+    );
+    assert.equal(
+      belongsToInboxAccount({ id: "fin_9665", inbox: "finance", channel: "FB" }, "finance"),
+      false
+    );
+    assert.equal(
+      belongsToInboxAccount({ id: "op_9665", inbox: "operation", channel: "IG" }, "operation"),
+      false
+    );
+    assert.equal(
+      belongsToInboxAccount({ id: "9665", inbox: "admissions", channel: "FB" }, "admissions"),
+      true
+    );
+    assert.equal(
+      belongsToInboxAccount({ id: "fin_9665", inbox: "finance", channel: "WA" }, "admissions"),
+      false
+    );
   });
 });
 

@@ -28,6 +28,7 @@ import {
 } from '../utils/directorLeadInfo';
 import { matchesAssignedBranch } from '../utils/branchScope';
 import { getTeamReturnBannerInfo, navigateBackToTeamActivities } from '../utils/teamAuditNav';
+import { useMobileBackLayer } from '../hooks/useMobileBackLayer';
 import {
   buildRemoveAuditionPatch,
   collectSlotLocalKeys,
@@ -70,7 +71,7 @@ type Slot = {
 };
 
 type DaySlots = { [dateKey: string]: Slot[] };
-type CalendarViewMode = 'month' | 'week';
+type CalendarViewMode = 'month' | 'week' | 'day';
 type RemoveConfirmState = {
   dateKey: string;
   slotId: string | number;
@@ -375,24 +376,44 @@ function BranchFilterPopover({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
   const popoverRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Close on click outside
+  const computeMenuPosition = useCallback(() => {
+    if (!triggerRef.current || typeof window === 'undefined') return {};
+    const rect = triggerRef.current.getBoundingClientRect();
+    const vw = window.visualViewport?.width ?? window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const margin = 12;
+    const width = Math.min(310, Math.max(240, vw - margin * 2));
+    const left = Math.max(margin, Math.min(rect.right - width, vw - width - margin));
+    const top = Math.min(rect.bottom + 4, Math.max(margin, vh - 260));
+    const maxHeight = Math.max(200, Math.min(420, vh - top - margin));
+    return { top: `${top}px`, left: `${left}px`, width: `${width}px`, maxHeight: `${maxHeight}px` };
+  }, []);
+
+  // Close on click/tap outside
   useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
+    function handleClickOutside(e: PointerEvent) {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     }
+    const handleReposition = () => setMenuStyle(computeMenuPosition());
     if (open) {
-      document.addEventListener('mousedown', handleClickOutside);
-      setTimeout(() => searchInputRef.current?.focus(), 50);
+      document.addEventListener('pointerdown', handleClickOutside);
+      window.addEventListener('resize', handleReposition);
+      if (typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches) {
+        setTimeout(() => searchInputRef.current?.focus(), 50);
+      }
     }
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
+      window.removeEventListener('resize', handleReposition);
     };
-  }, [open]);
+  }, [open, computeMenuPosition]);
 
   // Close on Escape key
   useEffect(() => {
@@ -428,9 +449,15 @@ function BranchFilterPopover({
     <div className="relative inline-block" ref={popoverRef}>
       {/* Trigger Button */}
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen(prev => !prev)}
-        className="h-[28px] px-2.5 text-[11px] font-medium rounded-[6px] flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:opacity-80"
+        onClick={() => {
+          setOpen(prev => {
+            if (!prev) setMenuStyle(computeMenuPosition());
+            return !prev;
+          });
+        }}
+        className="h-[34px] sm:h-[28px] px-2.5 text-[11px] font-medium rounded-[6px] flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:opacity-80"
         style={{
           background: 'var(--bg-pill)',
           border: '1px solid var(--border-input)',
@@ -462,14 +489,15 @@ function BranchFilterPopover({
         />
       </button>
 
-      {/* Popover Menu (opens inward from right) */}
+      {/* Popover Menu (viewport-clamped so it never clips off mobile edges) */}
       {open && (
         <div
-          className="absolute right-0 top-[calc(100%+4px)] z-50 w-[310px] rounded-2xl shadow-2xl p-2.5 flex flex-col gap-2 animate-in fade-in zoom-in-95 duration-150"
+          className="fixed z-[200] rounded-2xl shadow-2xl p-2.5 flex flex-col gap-2 animate-in fade-in zoom-in-95 duration-150"
           style={{
             background: 'var(--bg-card)',
             border: '1px solid var(--border-main)',
             backdropFilter: 'blur(16px)',
+            ...menuStyle,
           }}
         >
           {/* Search Box */}
@@ -655,23 +683,43 @@ function AgentFilterPopover({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
   const popoverRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  const computeMenuPosition = useCallback(() => {
+    if (!triggerRef.current || typeof window === 'undefined') return {};
+    const rect = triggerRef.current.getBoundingClientRect();
+    const vw = window.visualViewport?.width ?? window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const margin = 12;
+    const width = Math.min(270, Math.max(220, vw - margin * 2));
+    const left = Math.max(margin, Math.min(rect.right - width, vw - width - margin));
+    const top = Math.min(rect.bottom + 4, Math.max(margin, vh - 260));
+    const maxHeight = Math.max(200, Math.min(400, vh - top - margin));
+    return { top: `${top}px`, left: `${left}px`, width: `${width}px`, maxHeight: `${maxHeight}px` };
+  }, []);
+
   useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
+    function handleClickOutside(e: PointerEvent) {
       if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     }
+    const handleReposition = () => setMenuStyle(computeMenuPosition());
     if (open) {
-      document.addEventListener('mousedown', handleClickOutside);
-      setTimeout(() => searchInputRef.current?.focus(), 50);
+      document.addEventListener('pointerdown', handleClickOutside);
+      window.addEventListener('resize', handleReposition);
+      if (typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches) {
+        setTimeout(() => searchInputRef.current?.focus(), 50);
+      }
     }
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
+      window.removeEventListener('resize', handleReposition);
     };
-  }, [open]);
+  }, [open, computeMenuPosition]);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -703,9 +751,15 @@ function AgentFilterPopover({
   return (
     <div className="relative inline-block" ref={popoverRef}>
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen(prev => !prev)}
-        className="h-[28px] px-2.5 text-[11px] font-medium rounded-[6px] flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:opacity-80"
+        onClick={() => {
+          setOpen(prev => {
+            if (!prev) setMenuStyle(computeMenuPosition());
+            return !prev;
+          });
+        }}
+        className="h-[34px] sm:h-[28px] px-2.5 text-[11px] font-medium rounded-[6px] flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:opacity-80"
         style={{
           background: 'var(--bg-pill)',
           border: '1px solid var(--border-input)',
@@ -741,11 +795,12 @@ function AgentFilterPopover({
 
       {open && (
         <div
-          className="absolute right-0 top-[calc(100%+4px)] z-50 w-[270px] max-w-[calc(100vw-2rem)] rounded-2xl shadow-2xl p-2.5 flex flex-col gap-2 animate-in fade-in zoom-in-95 duration-150"
+          className="fixed z-[200] rounded-2xl shadow-2xl p-2.5 flex flex-col gap-2 animate-in fade-in zoom-in-95 duration-150"
           style={{
             background: 'var(--bg-card)',
             border: '1px solid var(--border-main)',
             backdropFilter: 'blur(16px)',
+            ...menuStyle,
           }}
         >
           <div className="relative">
@@ -1024,17 +1079,22 @@ function AuditionsPageInner() {
   });
   const [viewMode, setViewMode] = useState<CalendarViewMode>(() => {
     if (typeof window === 'undefined') return 'week';
+    const isNarrow = window.innerWidth < 768;
     try {
-      const saved = localStorage.getItem('audition_view_mode');
-      if (saved === 'month' || saved === 'week') return saved;
+      const saved = localStorage.getItem(isNarrow ? 'audition_view_mode_mobile' : 'audition_view_mode');
+      if (saved === 'month' || saved === 'week' || saved === 'day') return saved;
     } catch {}
-    return 'week';
+    return isNarrow ? 'day' : 'week';
   });
 
   const handleSelectViewMode = useCallback((mode: CalendarViewMode) => {
     setViewMode(mode);
     try {
-      localStorage.setItem('audition_view_mode', mode);
+      const key =
+        typeof window !== 'undefined' && window.innerWidth < 768
+          ? 'audition_view_mode_mobile'
+          : 'audition_view_mode';
+      localStorage.setItem(key, mode);
     } catch {}
   }, []);
   const [selectedBranchState, setSelectedBranchState] = useState<string>(() => {
@@ -1334,18 +1394,39 @@ function AuditionsPageInner() {
   }, [toast]);
 
   useEffect(() => {
-    if (!removeConfirm && !slotPanel) return;
+    if (!removeConfirm && !slotPanel && !bookingModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (removeConfirm) {
         setRemoveConfirm(null);
+      } else if (bookingModal) {
+        setBookingModal(null);
       } else if (slotPanel) {
         setSlotPanel(null);
       }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [removeConfirm, slotPanel]);
+  }, [removeConfirm, slotPanel, bookingModal]);
+
+  useMobileBackLayer({
+    id: 'auditions-slot-panel',
+    active: Boolean(slotPanel),
+    onBack: () => setSlotPanel(null),
+    scope: 'overlay',
+  });
+  useMobileBackLayer({
+    id: 'auditions-booking-modal',
+    active: Boolean(bookingModal),
+    onBack: () => setBookingModal(null),
+    scope: 'overlay',
+  });
+  useMobileBackLayer({
+    id: 'auditions-remove-confirm',
+    active: Boolean(removeConfirm),
+    onBack: () => setRemoveConfirm(null),
+    scope: 'overlay',
+  });
 
   const todayIso = isoDate(new Date());
 
@@ -1513,8 +1594,9 @@ function AuditionsPageInner() {
 
   const activePeriodDays = useMemo(() => {
     if (viewMode === 'month') return monthDays;
+    if (viewMode === 'day') return [currentDate];
     return weekDays;
-  }, [viewMode, monthDays, weekDays]);
+  }, [viewMode, monthDays, weekDays, currentDate]);
 
   const handledDeepLinkIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1566,6 +1648,9 @@ function AuditionsPageInner() {
       if (viewMode === 'month') {
         return new Date(d.getFullYear(), d.getMonth() - 1, 1);
       }
+      if (viewMode === 'day') {
+        return addDays(d, -1);
+      }
       return addDays(d, -7);
     });
   }, [viewMode]);
@@ -1574,6 +1659,9 @@ function AuditionsPageInner() {
     setCurrentDate(d => {
       if (viewMode === 'month') {
         return new Date(d.getFullYear(), d.getMonth() + 1, 1);
+      }
+      if (viewMode === 'day') {
+        return addDays(d, 1);
       }
       return addDays(d, 7);
     });
@@ -1587,12 +1675,23 @@ function AuditionsPageInner() {
     if (viewMode === 'month') {
       return currentDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     }
+    if (viewMode === 'day') {
+      return currentDate.toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    }
     return formatRangeLabel(weekStart, weekEnd);
   }, [viewMode, currentDate, weekStart, weekEnd]);
 
-  const currentPeriodLabel = viewMode === 'month' ? 'This Month' : 'This Week';
-  const prevPeriodLabel = viewMode === 'month' ? 'Previous Month' : 'Previous Week';
-  const nextPeriodLabel = viewMode === 'month' ? 'Next Month' : 'Next Week';
+  const currentPeriodLabel =
+    viewMode === 'month' ? 'This Month' : viewMode === 'day' ? 'Today' : 'This Week';
+  const prevPeriodLabel =
+    viewMode === 'month' ? 'Previous Month' : viewMode === 'day' ? 'Previous Day' : 'Previous Week';
+  const nextPeriodLabel =
+    viewMode === 'month' ? 'Next Month' : viewMode === 'day' ? 'Next Day' : 'Next Week';
 
   const confirmAddSlot = () => {
     if (!addingSlot) return;
@@ -2125,9 +2224,9 @@ function AuditionsPageInner() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
 
-          {/* View Mode Segmented Switcher: Month | Week */}
+          {/* View Mode Segmented Switcher: Day | Week | Month */}
           <div
-            className="h-[28px] p-0.5 rounded-[6px] inline-flex items-center gap-0.5"
+            className="h-[34px] sm:h-[28px] p-0.5 rounded-[6px] inline-flex items-center gap-0.5"
             style={{
               background: 'var(--bg-pill)',
               border: '1px solid var(--border-input)',
@@ -2135,15 +2234,15 @@ function AuditionsPageInner() {
             role="group"
             aria-label="Calendar view mode"
           >
-            {(['month', 'week'] as const).map(mode => {
+            {(['day', 'week', 'month'] as const).map(mode => {
               const isActive = viewMode === mode;
-              const label = mode === 'month' ? 'Month' : 'Week';
+              const label = mode === 'month' ? 'Month' : mode === 'week' ? 'Week' : 'Day';
               return (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => handleSelectViewMode(mode)}
-                  className={`h-[22px] px-2.5 text-[11px] rounded-[4px] transition-colors cursor-pointer ${
+                  className={`h-[28px] sm:h-[22px] px-2.5 text-[11px] rounded-[4px] transition-colors cursor-pointer ${
                     isActive ? 'bg-[#0066FF] text-white font-semibold shadow-xs' : 'font-medium hover:opacity-80'
                   }`}
                   style={!isActive ? { color: 'var(--text-secondary)' } : undefined}
@@ -2274,7 +2373,165 @@ function AuditionsPageInner() {
       )}
 
       {/* Calendar Views: Month (Weeks × Days) | Week | Day */}
-      <div className="flex-1 min-h-0 overflow-auto" style={{ WebkitOverflowScrolling: 'touch' }}>
+      <div
+        className="flex-1 min-h-0 overflow-auto"
+        style={{
+          WebkitOverflowScrolling: 'touch',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        }}
+      >
+        {viewMode === 'day' && (() => {
+          const activeDayKey = isoDate(currentDate);
+          const isDayClosed = !!closedDays[activeDayKey];
+          const isToday = activeDayKey === todayIso;
+          const rawDaySlots = slots[activeDayKey] || [];
+          const daySlots = rawDaySlots.filter(matchesSlotFilters);
+          const orderedSlots = orderDaySlots(daySlots);
+
+          return (
+            <div className="max-w-2xl mx-auto px-3 sm:px-5 py-3 flex flex-col gap-3">
+              {/* Quick 7-day strip for single-tap day switching */}
+              <div
+                className="grid grid-cols-7 gap-1 p-1.5 rounded-xl border"
+                style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+              >
+                {weekDays.map((day) => {
+                  const key = isoDate(day);
+                  const isSelectedDay = key === activeDayKey;
+                  const isDayToday = key === todayIso;
+                  const count = (slots[key] || []).filter(matchesSlotFilters).length;
+                  const closed = !!closedDays[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setCurrentDate(new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12, 0, 0))}
+                      className="flex flex-col items-center justify-center py-2 px-1 rounded-lg min-h-[54px] transition-colors cursor-pointer"
+                      style={{
+                        background: isSelectedDay ? '#0066FF' : isDayToday ? 'var(--bg-today)' : 'transparent',
+                        color: isSelectedDay ? '#ffffff' : closed ? '#EF4444' : 'var(--text-primary)',
+                      }}
+                    >
+                      <span
+                        className="text-[10px] font-semibold uppercase"
+                        style={{
+                          color: isSelectedDay ? 'rgba(255,255,255,0.85)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {day.toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 3)}
+                      </span>
+                      <span className="text-[14px] font-bold leading-tight mt-0.5 tabular-nums">
+                        {day.getDate()}
+                      </span>
+                      <span
+                        className="text-[9px] font-semibold leading-none mt-0.5 tabular-nums"
+                        style={{
+                          color: isSelectedDay
+                            ? 'rgba(255,255,255,0.9)'
+                            : count > 0
+                              ? '#0066FF'
+                              : 'var(--text-muted)',
+                        }}
+                      >
+                        {closed ? 'Closed' : count > 0 ? count : '·'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Day summary bar with explicit Close/Reopen Day toggle */}
+              <div
+                className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border"
+                style={{
+                  background: isDayClosed ? 'rgba(239, 68, 68, 0.06)' : 'var(--bg-card)',
+                  borderColor: isDayClosed ? 'rgba(239, 68, 68, 0.3)' : 'var(--border-main)',
+                }}
+              >
+                <div className="min-w-0">
+                  <p className="text-[14px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                    {formatDayLabel(currentDate)}
+                    {isToday && (
+                      <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#0066FF]/15 text-[#0066FF]">
+                        Today
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    {daySlots.length} {daySlots.length === 1 ? 'audition slot' : 'audition slots'}
+                  </p>
+                </div>
+
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => toggleDayClosed(activeDayKey)}
+                    className={`min-h-[36px] px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+                      isDayClosed
+                        ? 'text-red-500 bg-red-500/10 border border-red-500/25'
+                        : 'border hover:text-red-500'
+                    }`}
+                    style={
+                      isDayClosed
+                        ? undefined
+                        : {
+                            background: 'var(--bg-pill)',
+                            borderColor: 'var(--border-input)',
+                            color: 'var(--text-secondary)',
+                          }
+                    }
+                  >
+                    {isDayClosed ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                    <span>{isDayClosed ? 'Reopen Day' : 'Close Day'}</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Vertical agenda slot list */}
+              {orderedSlots.length === 0 ? (
+                <div
+                  className="rounded-xl border p-6 text-center"
+                  style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
+                >
+                  <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    No auditions scheduled for this day
+                  </p>
+                  <p className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>
+                    Add a slot below or select another day above.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {orderedSlots.map(slot => (
+                    <SlotCard
+                      key={slot.id}
+                      slot={slot}
+                      onBook={() => openBooking(slot.id, activeDayKey, slot.time, currentDate)}
+                      onStatusChange={status => setSlotStatus(activeDayKey, slot.id, status)}
+                      onOpenPanel={() => openSlotPanel(slot.id, activeDayKey)}
+                      onOpenChat={canOpenAuditionChat && slot.conversationId ? () => handleOpenConversationChat(slot.conversationId!) : undefined}
+                      onOpenLeadInfo={canViewDirectorLeadInfo && slot.conversationId && slot.hasDirectorLeadInfo ? () => handleOpenDirectorLeadInfo(slot.conversationId!) : undefined}
+                      isLeadInfoOpen={Boolean(canViewDirectorLeadInfo && isDirectorInfoVisible && directorInfoLeadId && slot.conversationId === directorInfoLeadId)}
+                      chatTitle={chatButtonTitle}
+                      onDelete={
+                        slot.status === 'free' || slot.status === 'closed'
+                          ? () => deleteCustomSlot(activeDayKey, slot.id)
+                          : undefined
+                      }
+                      onToggleClosed={() => toggleSlotClosed(slot.id)}
+                      isReadOnly={isReadOnly}
+                      isHighlighted={Boolean(highlightConvId && slot.conversationId === highlightConvId)}
+                      hideAgentAndBranch={hideAuditionCardAgentAndBranch}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <div>{renderAddSlotControl(activeDayKey, false)}</div>
+            </div>
+          );
+        })()}
+
         {viewMode === 'month' && (
           <div className="min-w-[1120px] w-full flex flex-col">
             {/* Sticky 7-Day Column Headers (Sat - Fri) */}
@@ -2424,7 +2681,7 @@ function AuditionsPageInner() {
                                   <button
                                     type="button"
                                     onClick={() => toggleDayClosed(key)}
-                                    className="opacity-0 group-hover/daycell:opacity-100 inline-flex items-center gap-0.5 text-[9px] font-medium p-1 rounded text-[var(--text-muted)] hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-all"
+                                    className="opacity-0 group-hover/daycell:opacity-100 touch-visible inline-flex items-center gap-0.5 text-[9px] font-medium p-1 rounded text-[var(--text-muted)] hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-all"
                                     title="Click to close this day"
                                   >
                                     <Lock className="w-2.5 h-2.5" />
@@ -2543,7 +2800,7 @@ function AuditionsPageInner() {
                           <button
                             type="button"
                             onClick={() => toggleDayClosed(key)}
-                            className="opacity-0 group-hover/header:opacity-100 inline-flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-all"
+                            className="opacity-0 group-hover/header:opacity-100 touch-visible inline-flex items-center gap-0.5 text-[9px] font-medium px-1.5 py-0.5 rounded text-[var(--text-muted)] hover:text-red-500 hover:bg-red-500/10 cursor-pointer transition-all"
                             title="Click to close this day"
                           >
                             <Lock className="w-2.5 h-2.5" />
@@ -2625,8 +2882,17 @@ function AuditionsPageInner() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="slot-panel-title"
+          onClick={() => setSlotPanel(null)}
         >
-          <div className="w-full max-w-md rounded-2xl p-5 shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}>
+          <div
+            className="w-full max-w-md rounded-2xl p-5 shadow-2xl flex flex-col gap-4 max-h-[90dvh] overflow-y-auto"
+            style={{
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-main)',
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* Header */}
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1 pr-1">
@@ -2742,7 +3008,7 @@ function AuditionsPageInner() {
                   disabled={isReadOnly}
                   value={panelAgent}
                   onChange={e => setPanelAgent(e.target.value)}
-                  className="w-full h-[36px] px-2.5 text-[12px] font-medium rounded-xl outline-none cursor-pointer"
+                  className="w-full min-h-[42px] sm:min-h-0 sm:h-[36px] px-2.5 text-base sm:text-[12px] font-medium rounded-xl outline-none cursor-pointer"
                   style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                 >
                   <option value="Unassigned">Unassigned</option>
@@ -2827,7 +3093,7 @@ function AuditionsPageInner() {
                     type="date"
                     value={panelFollowUpDate}
                     onChange={e => setPanelFollowUpDate(e.target.value)}
-                    className="flex-1 h-[30px] px-2 text-[12px] rounded-lg outline-none"
+                    className="flex-1 min-h-[40px] sm:min-h-0 sm:h-[30px] px-2 text-base sm:text-[12px] rounded-lg outline-none"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   />
                 </div>
@@ -2842,7 +3108,7 @@ function AuditionsPageInner() {
                 placeholder="Add a note about this audition…"
                 value={panelComment}
                 onChange={e => setPanelComment(e.target.value)}
-                className="w-full px-3 py-2 text-[13px] rounded-xl outline-none resize-none placeholder-gray-400"
+                className="w-full px-3 py-2 text-base sm:text-[13px] rounded-xl outline-none resize-none placeholder-gray-400"
                 style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
               />
             </div>
@@ -2886,13 +3152,37 @@ function AuditionsPageInner() {
 
       {/* Book slot modal */}
       {bookingModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-md rounded-2xl p-5 shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}>
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-                {bookingModal.dayLabel} · {bookingModal.time}
-              </p>
-              <h3 className="text-[17px] font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>Book Audition Slot</h3>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setBookingModal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl p-5 shadow-2xl flex flex-col gap-4 max-h-[90dvh] overflow-y-auto"
+            style={{
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-main)',
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                  {bookingModal.dayLabel} · {bookingModal.time}
+                </p>
+                <h3 className="text-[17px] font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>Book Audition Slot</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBookingModal(null)}
+                aria-label="Close booking modal"
+                className="min-w-[36px] min-h-[36px] sm:min-w-[30px] sm:min-h-[30px] flex items-center justify-center rounded-lg cursor-pointer hover:opacity-80 shrink-0"
+                style={{ color: 'var(--text-secondary)', background: 'var(--bg-pill)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
             <div className="flex flex-col gap-3">
               <div>
@@ -2916,7 +3206,7 @@ function AuditionsPageInner() {
                   placeholder="e.g. Sarah Al-Ahmad"
                   value={bookForm.name}
                   onChange={e => setBookForm(f => ({ ...f, name: e.target.value }))}
-                  className="w-full h-[38px] px-3 text-[13px] rounded-xl outline-none"
+                  className="w-full min-h-[42px] sm:min-h-0 sm:h-[38px] px-3 text-base sm:text-[13px] rounded-xl outline-none"
                   style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                 />
               </div>
@@ -2926,7 +3216,7 @@ function AuditionsPageInner() {
                   <select
                     value={bookForm.type}
                     onChange={e => setBookForm(f => ({ ...f, type: e.target.value }))}
-                    className="w-full h-[38px] px-2.5 text-[13px] rounded-xl outline-none"
+                    className="w-full min-h-[42px] sm:min-h-0 sm:h-[38px] px-2.5 text-base sm:text-[13px] rounded-xl outline-none"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   >
                     <option>Adult</option>
@@ -2937,10 +3227,11 @@ function AuditionsPageInner() {
                   <label className="text-[11px] font-semibold mb-1 block" style={{ color: 'var(--text-secondary)' }}>Age</label>
                   <input
                     type="text"
+                    inputMode="numeric"
                     placeholder="e.g. 7"
                     value={bookForm.age}
                     onChange={e => setBookForm(f => ({ ...f, age: e.target.value }))}
-                    className="w-full h-[38px] px-3 text-[13px] rounded-xl outline-none"
+                    className="w-full min-h-[42px] sm:min-h-0 sm:h-[38px] px-3 text-base sm:text-[13px] rounded-xl outline-none"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   />
                 </div>
@@ -2952,7 +3243,7 @@ function AuditionsPageInner() {
                   placeholder="e.g. Piano, Violin, Vocal"
                   value={bookForm.instrument}
                   onChange={e => setBookForm(f => ({ ...f, instrument: e.target.value }))}
-                  className="w-full h-[38px] px-3 text-[13px] rounded-xl outline-none"
+                  className="w-full min-h-[42px] sm:min-h-0 sm:h-[38px] px-3 text-base sm:text-[13px] rounded-xl outline-none"
                   style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                 />
               </div>
@@ -2963,7 +3254,7 @@ function AuditionsPageInner() {
                   <select
                     value={bookForm.agent}
                     onChange={e => setBookForm(f => ({ ...f, agent: e.target.value }))}
-                    className="w-full h-[38px] px-2.5 text-[13px] rounded-xl outline-none cursor-pointer"
+                    className="w-full min-h-[42px] sm:min-h-0 sm:h-[38px] px-2.5 text-base sm:text-[13px] rounded-xl outline-none cursor-pointer"
                     style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   >
                     <option value="Unassigned">Unassigned</option>
@@ -2999,11 +3290,12 @@ function AuditionsPageInner() {
           aria-labelledby="remove-audition-title"
         >
           <div
-            className="w-full max-w-[420px] rounded-2xl p-5 sm:p-6 shadow-2xl border max-h-[90vh] overflow-y-auto"
+            className="w-full max-w-[420px] rounded-2xl p-5 sm:p-6 shadow-2xl border max-h-[90dvh] overflow-y-auto"
             style={{
               background: 'var(--bg-card)',
               borderColor: 'var(--border-main)',
               color: 'var(--text-primary)',
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
             }}
             onClick={e => e.stopPropagation()}
           >
@@ -3109,8 +3401,9 @@ function AuditionsPageInner() {
       {toast && (
         <div
           role={toast.type === 'error' ? 'alert' : 'status'}
-          className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-sm z-[110] rounded-xl px-3.5 py-2.5 shadow-xl flex items-center gap-2.5 border"
+          className="fixed left-4 right-4 sm:left-auto sm:right-6 sm:max-w-sm z-[110] rounded-xl px-3.5 py-2.5 shadow-xl flex items-center gap-2.5 border"
           style={{
+            bottom: 'calc(env(safe-area-inset-bottom, 0px) + 1rem)',
             background: 'var(--bg-card)',
             borderColor: toast.type === 'error' ? 'rgba(239, 68, 68, 0.45)' : 'var(--border-main)',
             color: 'var(--text-primary)',
@@ -3275,7 +3568,7 @@ function SlotCardLeadInfoButton({
           e.stopPropagation();
         }
       }}
-      className={`relative w-5 h-5 flex items-center justify-center rounded transition-colors shrink-0 cursor-pointer after:content-[''] after:absolute after:-inset-2 sm:after:-inset-1 focus-visible:outline-none focus-visible:ring-2 ${
+      className={`relative w-5 h-5 flex items-center justify-center rounded transition-colors shrink-0 cursor-pointer after:content-[''] after:absolute after:-inset-1 focus-visible:outline-none focus-visible:ring-2 ${
         variant === 'inverse'
           ? 'text-white hover:bg-white/20'
           : 'hover:bg-black/5 dark:hover:bg-white/10'

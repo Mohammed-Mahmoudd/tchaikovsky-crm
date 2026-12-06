@@ -1755,6 +1755,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
       style={{
         background: "var(--bg-card)",
         borderTop: "1px solid var(--border-main)",
+        paddingBottom: "max(0.875rem, env(safe-area-inset-bottom, 0px))",
       }}
     >
       {/* Hidden File Inputs */}

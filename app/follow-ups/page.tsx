@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useState, useCallback, useEffect } from 'react';
 import { useCRM } from '../context/CRMContext';
 import { useAuth } from '../components/AuthProvider';
 import { buildLabelNameMap, normalizeSearchText } from '../utils/search';
+import { useMobileBackLayer } from '../hooks/useMobileBackLayer';
 import {
   MessageSquare,
   Calendar,
@@ -196,20 +197,46 @@ export default function FollowUpsPage() {
     [conversations, isReadOnly, patchConversation, today]
   );
 
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
+
+  useEffect(() => {
+    if (!pendingDelete) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPendingDelete(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingDelete]);
+
+  useMobileBackLayer({
+    id: 'followups-delete-confirm',
+    active: Boolean(pendingDelete),
+    onBack: () => setPendingDelete(null),
+    scope: 'overlay',
+  });
+
   // Permanently clear follow-up note, date, tags, and outcome
-  const deleteFollowUp = useCallback(
+  const confirmDeleteFollowUp = useCallback(() => {
+    if (isReadOnly || !pendingDelete) return;
+    patchConversation(pendingDelete.id, {
+      followUpDate: '',
+      followUpNote: '',
+      followUpCompleted: false,
+      followUpCompletedAt: null,
+      auditionOutcome: '',
+      followUpTags: [],
+    });
+    setPendingDelete(null);
+  }, [isReadOnly, patchConversation, pendingDelete]);
+
+  const requestDeleteFollowUp = useCallback(
     (id: string) => {
       if (isReadOnly) return;
-      patchConversation(id, {
-        followUpDate: '',
-        followUpNote: '',
-        followUpCompleted: false,
-        followUpCompletedAt: null,
-        auditionOutcome: '',
-        followUpTags: [],
-      });
+      const target = conversations.find((c) => c.id === id);
+      const displayName = target?.leadName || target?.profileName || target?.name || 'this lead';
+      setPendingDelete({ id, name: displayName });
     },
-    [isReadOnly, patchConversation]
+    [conversations, isReadOnly]
   );
 
   const pendingCount = useMemo(() => items.filter((i) => !i.completed).length, [items]);
@@ -335,15 +362,15 @@ export default function FollowUpsPage() {
           </div>
 
           {/* Search bar for fast filtering */}
-          <div className="relative min-w-[220px] sm:w-[280px]">
+          <div className="relative w-full sm:w-[280px] sm:min-w-[220px]">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
-              type="text"
+              type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search name, phone, label, notes..."
               aria-label="Search follow-ups by name, phone, label, or notes"
-              className="w-full pl-8 pr-7 py-1.5 text-[11px] rounded-lg outline-none transition-colors border"
+              className="w-full min-h-[38px] sm:min-h-0 pl-8 pr-7 py-1.5 text-base sm:text-[11px] rounded-lg outline-none transition-colors border"
               style={{
                 background: 'var(--bg-page)',
                 borderColor: 'var(--border-main)',
@@ -354,7 +381,8 @@ export default function FollowUpsPage() {
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 cursor-pointer"
+                aria-label="Clear search"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1.5 sm:p-0.5 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -363,7 +391,7 @@ export default function FollowUpsPage() {
         </div>
 
         {/* Filter Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
           <button
             onClick={() => setFilter('all')}
             className={`px-2.5 py-1 text-[11px] font-medium rounded-lg transition-colors shrink-0 ${
@@ -487,7 +515,10 @@ export default function FollowUpsPage() {
       {/* Main List */}
       <div
         className="flex-1 min-h-0 overflow-y-auto px-4 md:px-6 py-4 space-y-6"
-        style={{ WebkitOverflowScrolling: 'touch' }}
+        style={{
+          WebkitOverflowScrolling: 'touch',
+          paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
+        }}
       >
         {items.length === 0 && !loading && (
           <div className="flex flex-col items-center justify-center py-20 gap-3">
@@ -546,7 +577,7 @@ export default function FollowUpsPage() {
             onToggle={toggleFollowUp}
             onReschedule={rescheduleFollowUp}
             onToggleTag={toggleTag}
-            onDelete={deleteFollowUp}
+            onDelete={requestDeleteFollowUp}
             onChat={openChat}
             isReadOnly={isReadOnly}
           />
@@ -563,7 +594,7 @@ export default function FollowUpsPage() {
             onToggle={toggleFollowUp}
             onReschedule={rescheduleFollowUp}
             onToggleTag={toggleTag}
-            onDelete={deleteFollowUp}
+            onDelete={requestDeleteFollowUp}
             onChat={openChat}
             isReadOnly={isReadOnly}
           />
@@ -580,12 +611,63 @@ export default function FollowUpsPage() {
             onToggle={toggleFollowUp}
             onReschedule={rescheduleFollowUp}
             onToggleTag={toggleTag}
-            onDelete={deleteFollowUp}
+            onDelete={requestDeleteFollowUp}
             onChat={openChat}
             isReadOnly={isReadOnly}
           />
         )}
       </div>
+
+      {/* Confirm Delete Follow-up Dialog */}
+      {pendingDelete && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-followup-title"
+          onClick={() => setPendingDelete(null)}
+        >
+          <div
+            className="w-full max-w-[400px] max-h-[90dvh] overflow-y-auto rounded-2xl p-5 shadow-2xl border"
+            style={{
+              background: 'var(--bg-card)',
+              borderColor: 'var(--border-main)',
+              color: 'var(--text-primary)',
+              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="delete-followup-title" className="text-[16px] font-bold mb-1.5">
+              Remove follow-up?
+            </h3>
+            <p className="text-[13px] leading-relaxed mb-5" style={{ color: 'var(--text-secondary)' }}>
+              Remove the follow-up reminder, date, and tags for{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>{pendingDelete.name}</strong>? Chat history will not be affected.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                className="min-h-[42px] sm:min-h-[36px] px-4 rounded-xl text-[13px] font-medium cursor-pointer"
+                style={{
+                  background: 'var(--bg-pill)',
+                  border: '1px solid var(--border-input)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteFollowUp}
+                className="min-h-[42px] sm:min-h-[36px] px-4 rounded-xl text-[13px] font-semibold text-white bg-[#EF4444] hover:opacity-90 cursor-pointer"
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -812,23 +894,24 @@ function Section({
               </div>
 
               {/* Fast Response Actions */}
-              <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center flex-wrap">
-                {/* Date Reschedule Picker */}
+              <div className="flex items-center gap-2 sm:gap-1.5 shrink-0 self-end sm:self-center flex-wrap">
+                {/* Date Reschedule Picker (direct overlay input works reliably on iOS/Android & Desktop) */}
                 {!isReadOnly && !isEnded && (
-                  <label
-                    className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg border hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                  <div
+                    className="relative inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 sm:px-2 py-1.5 sm:py-1 text-[11px] font-medium rounded-lg border hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer overflow-hidden"
                     style={{ borderColor: 'var(--border-main)', background: 'var(--bg-card)', color: 'var(--text-secondary)' }}
                     title="Change follow-up date"
                   >
-                    <Calendar className="w-3 h-3 text-gray-400" />
-                    <span className="text-[10px] hidden md:inline">Reschedule</span>
+                    <Calendar className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-gray-400 pointer-events-none" />
+                    <span className="text-[10px] hidden md:inline pointer-events-none">Reschedule</span>
                     <input
                       type="date"
-                      defaultValue={item.rawDate}
+                      aria-label={`Reschedule follow-up for ${item.name}`}
+                      value={item.rawDate || ''}
                       onChange={(e) => e.target.value && onReschedule(item.id, e.target.value)}
-                      className="sr-only"
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                     />
-                  </label>
+                  </div>
                 )}
 
                 {/* Direct WhatsApp Action */}
@@ -837,21 +920,23 @@ function Section({
                     href={waUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg text-emerald-600 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors border border-emerald-500/20"
+                    aria-label={`Open WhatsApp chat with ${item.name}`}
+                    className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-2.5 sm:px-2 py-1.5 sm:py-1 text-[11px] font-medium rounded-lg text-emerald-600 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors border border-emerald-500/20"
                     title="Open WhatsApp chat directly"
                   >
-                    <Phone className="w-3 h-3" />
+                    <Phone className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                     <span className="hidden sm:inline">WhatsApp</span>
                   </a>
                 )}
 
-                {/* Delete / Clear button */}
+                {/* Delete / Clear button (visible on touch, always confirmed via dialog) */}
                 {!isReadOnly && (
                   <button
+                    type="button"
                     onClick={() => onDelete(item.id)}
-                    className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-500/10 transition cursor-pointer"
+                    className="opacity-0 group-hover:opacity-100 touch-visible focus:opacity-100 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-1.5 rounded-lg text-gray-400 hover:text-red-500 hover:bg-red-500/10 transition cursor-pointer"
                     title="Remove follow-up permanently"
-                    aria-label="Remove follow-up permanently"
+                    aria-label={`Remove follow-up for ${item.name}`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -859,8 +944,9 @@ function Section({
 
                 {/* Open Chat in CRM Inbox */}
                 <button
+                  type="button"
                   onClick={() => onChat(item.id)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg transition cursor-pointer ${
+                  className={`inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 sm:py-1 text-[11px] font-medium rounded-lg transition cursor-pointer ${
                     isEnded
                       ? 'border border-[var(--border-main)] hover:bg-black/5 dark:hover:bg-white/5'
                       : 'text-white bg-blue-600 hover:bg-blue-700 shadow-xs'

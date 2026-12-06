@@ -49,7 +49,7 @@ export default function LoginPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center" style={{ background: "var(--bg-page)" }}>
+      <div className="min-h-[100dvh] flex items-center justify-center" style={{ background: "var(--bg-page)" }}>
         <div className="w-5 h-5 border-2 border-[#0066FF] border-t-transparent rounded-full animate-spin" />
       </div>
     );
@@ -57,8 +57,12 @@ export default function LoginPage() {
 
   return (
     <div
-      className="min-h-screen flex items-center justify-center px-4"
-      style={{ background: "var(--bg-page)" }}
+      className="min-h-[100dvh] flex items-center justify-center px-4"
+      style={{
+        background: "var(--bg-page)",
+        paddingTop: "max(1rem, env(safe-area-inset-top, 0px))",
+        paddingBottom: "max(1rem, env(safe-area-inset-bottom, 0px))",
+      }}
     >
       {/* Card */}
       <div
@@ -110,11 +114,10 @@ export default function LoginPage() {
               id="login-email"
               type="email"
               autoComplete="email"
-              autoFocus
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@tchaikovsky.com"
-              className="w-full h-[40px] px-3 text-[13px] rounded-[8px] outline-none transition-colors placeholder-gray-400 focus:border-[#0066FF]"
+              className="w-full min-h-[44px] sm:min-h-0 sm:h-[40px] px-3 text-base sm:text-[13px] rounded-[8px] outline-none transition-colors placeholder-gray-400 focus:border-[#0066FF]"
               style={{
                 background: "var(--bg-input)",
                 border: "1px solid var(--border-input)",
@@ -140,7 +143,7 @@ export default function LoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full h-[40px] px-3 pr-10 text-[13px] rounded-[8px] outline-none transition-colors placeholder-gray-400 focus:border-[#0066FF]"
+                className="w-full min-h-[44px] sm:min-h-0 sm:h-[40px] px-3 pr-14 text-base sm:text-[13px] rounded-[8px] outline-none transition-colors placeholder-gray-400 focus:border-[#0066FF]"
                 style={{
                   background: "var(--bg-input)",
                   border: "1px solid var(--border-input)",
@@ -151,7 +154,7 @@ export default function LoginPage() {
                 type="button"
                 tabIndex={-1}
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[36px] px-2 text-[12px] sm:text-[11px] font-medium cursor-pointer"
                 style={{ color: "var(--text-secondary)" }}
               >
                 {showPassword ? "Hide" : "Show"}

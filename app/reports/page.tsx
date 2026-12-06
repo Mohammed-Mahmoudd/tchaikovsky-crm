@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useCRM, Conversation } from '../context/CRMContext';
+import { useMobileBackLayer } from '../hooks/useMobileBackLayer';
 import { resolveConversationCashPayments } from '../utils/leadCash';
 import {
   clampRatePct,
@@ -114,6 +115,22 @@ function getDisplayName(c: Conversation): string {
 export default function ReportsPage() {
   const { admissionsConversations: conversations, loading, openChat } = useCRM();
   const [activeModal, setActiveModal] = useState<BreakdownModalType>(null);
+
+  useEffect(() => {
+    if (!activeModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeModal]);
+
+  useMobileBackLayer({
+    id: 'reports-breakdown-modal',
+    active: activeModal !== null,
+    onBack: () => setActiveModal(null),
+    scope: 'overlay',
+  });
 
   // Filter state: 'all' | 'day' | 'week'
   const [filterMode, setFilterMode] = useState<'all' | 'day' | 'week'>('all');
@@ -521,7 +538,7 @@ export default function ReportsPage() {
 
           {/* Day / Week Stepper & Date Picker */}
           {filterMode !== 'all' && (
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 onClick={stepPrev}
                 className="h-[28px] w-[28px] flex items-center justify-center rounded-[6px] transition-colors cursor-pointer hover:opacity-80"
@@ -584,6 +601,7 @@ export default function ReportsPage() {
           color: 'var(--text-primary)',
           WebkitOverflowScrolling: 'touch',
           overscrollBehavior: 'contain',
+          paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom, 0px))',
         }}
       >
         {/* KPI Cards */}
@@ -654,7 +672,54 @@ export default function ReportsPage() {
                 )}
               </div>
             ) : (
-              <table className="w-full text-left min-w-[720px]">
+              <>
+                {/* Mobile Campaign Cards (< md) */}
+                <div className="md:hidden divide-y divide-[var(--border-main)]">
+                  {campaignRows.map((c) => {
+                    const convPct = c.leads > 0 ? `${Math.round((c.enrolled / c.leads) * 100)}%` : '0%';
+                    return (
+                      <div key={c.campaign} className="p-3.5 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-[13px] font-semibold break-words min-w-0 flex-1" style={{ color: 'var(--text-primary)' }}>
+                            {c.campaign}
+                          </p>
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 text-blue-500" style={{ background: 'var(--bg-pill)' }}>
+                            {convPct}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px]">
+                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Leads</p>
+                            <p className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{c.leads}</p>
+                          </div>
+                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Booked</p>
+                            <p className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{c.booked}</p>
+                          </div>
+                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Attended</p>
+                            <p className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{c.attended}</p>
+                          </div>
+                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Converted</p>
+                            <p className="font-bold tabular-nums text-emerald-500">{c.enrolled}</p>
+                          </div>
+                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Cash In</p>
+                            <p className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{c.cashIn.toLocaleString()}</p>
+                          </div>
+                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Lost</p>
+                            <p className="font-medium tabular-nums" style={{ color: 'var(--text-secondary)' }}>{c.unqualified}</p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table (md+) */}
+                <table className="hidden md:table w-full text-left min-w-[720px]">
                 <thead>
                   <tr className="text-[10px] uppercase tracking-widest font-bold" style={{ background: 'var(--bg-table-header)', color: 'var(--text-secondary)' }}>
                     <th className="py-2.5 px-4">Campaign</th>
@@ -685,6 +750,7 @@ export default function ReportsPage() {
                   })}
                 </tbody>
               </table>
+              </>
             )}
           </div>
         </div>
@@ -698,7 +764,7 @@ export default function ReportsPage() {
         >
           <div className="absolute inset-0" style={{ background: 'rgba(0,0,0,0.35)' }} />
           <div
-            className="relative w-full sm:max-w-[560px] max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-xl overflow-hidden"
+            className="relative w-full sm:max-w-[560px] max-h-[85dvh] flex flex-col rounded-t-2xl sm:rounded-xl overflow-hidden pb-[env(safe-area-inset-bottom,0px)]"
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)', boxShadow: 'var(--shadow-card)' }}
             onClick={e => e.stopPropagation()}
           >
@@ -796,7 +862,7 @@ export default function ReportsPage() {
         >
           <div className="absolute inset-0" style={{ background: 'rgba(0,0,0,0.35)' }} />
           <div
-            className="relative w-full sm:max-w-[560px] max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-xl overflow-hidden"
+            className="relative w-full sm:max-w-[560px] max-h-[85dvh] flex flex-col rounded-t-2xl sm:rounded-xl overflow-hidden pb-[env(safe-area-inset-bottom,0px)]"
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)', boxShadow: 'var(--shadow-card)' }}
             onClick={e => e.stopPropagation()}
           >
@@ -894,7 +960,7 @@ export default function ReportsPage() {
         >
           <div className="absolute inset-0" style={{ background: 'rgba(0,0,0,0.35)' }} />
           <div
-            className="relative w-full sm:max-w-[560px] max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-xl overflow-hidden"
+            className="relative w-full sm:max-w-[560px] max-h-[85dvh] flex flex-col rounded-t-2xl sm:rounded-xl overflow-hidden pb-[env(safe-area-inset-bottom,0px)]"
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)', boxShadow: 'var(--shadow-card)' }}
             onClick={e => e.stopPropagation()}
           >
@@ -1000,7 +1066,7 @@ export default function ReportsPage() {
 
           {/* Modal */}
           <div
-            className="relative w-full sm:max-w-[540px] max-h-[85vh] flex flex-col rounded-t-2xl sm:rounded-xl overflow-hidden"
+            className="relative w-full sm:max-w-[540px] max-h-[85dvh] flex flex-col rounded-t-2xl sm:rounded-xl overflow-hidden pb-[env(safe-area-inset-bottom,0px)]"
             style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)', boxShadow: 'var(--shadow-card)' }}
             onClick={e => e.stopPropagation()}
           >

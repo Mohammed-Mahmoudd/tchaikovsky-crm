@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAgentCore, useAgentSandbox, useAgentStudioDraft } from "../../context/AgentWorkspaceContext";
 import { ClaudeSandboxPanel } from "../ClaudeSandboxPanel";
+import { useMobileBackLayer } from "../../hooks/useMobileBackLayer";
+import { markMobileBackNavigating } from "../../utils/mobileBackStack";
 
 /**
  * Manages open/closing animation state for the slide-over Test Sandbox drawer.
@@ -126,6 +128,13 @@ export function AgentSandboxDrawer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
 
+  useMobileBackLayer({
+    id: "agent-sandbox-drawer",
+    active: isOpen && !isClosing,
+    onBack: onClose,
+    scope: "overlay",
+  });
+
   if (!isOpen) return null;
 
   return (
@@ -133,7 +142,7 @@ export function AgentSandboxDrawer({
       {/* Backdrop */}
       <div
         aria-hidden="true"
-        className={`absolute inset-0 z-40 bg-black/30 backdrop-blur-[1px] ${
+        className={`fixed md:absolute inset-0 z-40 bg-black/30 backdrop-blur-[1px] ${
           isClosing ? "animate-backdrop-out pointer-events-none" : "animate-backdrop-in"
         }`}
         onClick={onClose}
@@ -146,13 +155,15 @@ export function AgentSandboxDrawer({
         aria-modal="true"
         aria-label="Test Adham Sandbox"
         onAnimationEnd={onAnimationEnd}
-        className={`absolute right-0 top-0 h-full z-50 flex flex-col shadow-2xl max-w-full w-full sm:w-[540px] md:w-[620px] xl:w-[680px] ${
+        className={`fixed md:absolute right-0 top-0 h-[100dvh] md:h-full z-50 flex flex-col shadow-2xl max-w-full w-full sm:w-[540px] md:w-[620px] xl:w-[680px] ${
           isClosing ? "animate-drawer-out pointer-events-none" : "animate-drawer-in"
         }`}
         style={{
           background: "var(--bg-panel)",
           borderInlineStart: "1px solid var(--border-main)",
           boxShadow: "var(--shadow-card)",
+          paddingTop: "env(safe-area-inset-top, 0px)",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
         }}
       >
         <div className="flex-1 min-h-0 h-full w-full overflow-hidden animate-panel-fade">
@@ -184,6 +195,7 @@ export function AgentSandboxDrawer({
               pathname === "/agent/studio"
                 ? undefined
                 : () => {
+                    markMobileBackNavigating();
                     onClose();
                     router.push("/agent/studio?section=playbook");
                   }

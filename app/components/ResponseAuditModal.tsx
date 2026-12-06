@@ -21,6 +21,7 @@ import {
   type ResponseAuditSort,
 } from "../utils/agentMetrics";
 import { fetchTeamMetricsEndpoint } from "../utils/teamMetricsClient";
+import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
 export interface ResponseAuditTarget {
   kind: "first" | "all";
@@ -243,6 +244,13 @@ export function ResponseAuditModal({
       ? `First Response Time Audit — ${scopeLabel}`
       : `Reply Time Audit — ${scopeLabel}`;
 
+  useMobileBackLayer({
+    id: "response-audit-modal",
+    active: true,
+    onBack: onClose,
+    scope: "overlay",
+  });
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50"
@@ -259,6 +267,7 @@ export function ResponseAuditModal({
           background: "var(--bg-card)",
           border: "1px solid var(--border-main)",
           color: "var(--text-primary)",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
         }}
       >
         {/* Header */}
@@ -358,7 +367,7 @@ export function ResponseAuditModal({
 
               {(isTeamScope || (report && (report.excludedCount || 0) > 0) || scope === "excluded") && (
                 <div
-                  className="inline-flex p-1 rounded-lg self-start"
+                  className="inline-flex max-w-full overflow-x-auto no-scrollbar p-1 rounded-lg self-start"
                   style={{ background: "var(--bg-pill)", border: "1px solid var(--border-input)" }}
                 >
                   {(isTeamScope
@@ -401,7 +410,7 @@ export function ResponseAuditModal({
                         key={opt.id}
                         type="button"
                         onClick={() => setScope(opt.id)}
-                        className="min-h-[36px] sm:min-h-0 sm:h-7 px-2.5 text-xs font-semibold rounded-md transition-colors cursor-pointer"
+                        className="min-h-[36px] sm:min-h-0 sm:h-7 px-2.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         style={
                           active
                             ? { background: "var(--bg-card)", color: "var(--text-primary)", boxShadow: "var(--shadow-card)" }
