@@ -60,6 +60,16 @@ function isEditableKeyboardTarget(el: Element | null): boolean {
   return false;
 }
 
+function getOverflowPageTitle(pathname: string): string {
+  if (pathname.startsWith("/leads")) return "Leads";
+  if (pathname.startsWith("/reports")) return "Reports";
+  if (pathname.startsWith("/team-performance")) return "Team";
+  if (pathname.startsWith("/agent") || pathname.startsWith("/claude-leads")) return "Agent";
+  if (pathname.startsWith("/settings")) return "Settings";
+  if (pathname.startsWith("/profile")) return "Profile";
+  return "Menu";
+}
+
 const DOCK_BADGE_STYLES: Record<SidebarBadgeTone, React.CSSProperties> = {
   banner: {
     background: "#0066FF",
@@ -84,8 +94,8 @@ const DOCK_BADGE_STYLES: Record<SidebarBadgeTone, React.CSSProperties> = {
 };
 
 function renderDockIcon(icon: SidebarIconKey, active: boolean, size: "sm" | "md" = "md") {
-  const strokeWidth = active ? 2.15 : 1.85;
-  const cls = size === "sm" ? "w-[15px] h-[15px] shrink-0" : "w-[17px] h-[17px] shrink-0";
+  const strokeWidth = active ? 2.15 : 1.8;
+  const cls = size === "sm" ? "w-[15px] h-[15px] shrink-0" : "w-[16px] h-[16px] shrink-0";
   switch (icon) {
     case "inbox":
       return <Inbox className={cls} strokeWidth={strokeWidth} />;
@@ -98,8 +108,8 @@ function renderDockIcon(icon: SidebarIconKey, active: boolean, size: "sm" | "md"
     case "pipeline":
       return (
         <svg
-          width={size === "sm" ? 15 : 17}
-          height={size === "sm" ? 15 : 17}
+          width={size === "sm" ? 15 : 16}
+          height={size === "sm" ? 15 : 16}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -133,7 +143,7 @@ function CornerDotBadge({ badge }: { badge: SidebarBadge }) {
   return (
     <span
       aria-hidden="true"
-      className="mobile-dock-badge-ring pointer-events-none absolute top-[2px] right-[2px] flex items-center justify-center min-w-[14px] h-[14px] px-1 text-[8px] font-bold leading-none tabular-nums rounded-full"
+      className="mobile-dock-badge-ring pointer-events-none absolute top-[2px] right-[6px] flex items-center justify-center min-w-[14px] h-[14px] px-1 text-[8px] font-bold leading-none tabular-nums rounded-full"
       style={DOCK_BADGE_STYLES[badge.tone]}
     >
       {label}
@@ -339,6 +349,7 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
   if (isMdUp) return null;
 
   const isMenuHighlighted = isMenuOpen || dockModel.isOverflowRouteActive;
+  const menuLabel = dockModel.isOverflowRouteActive ? getOverflowPageTitle(pathname) : "Menu";
 
   return (
     <div
@@ -354,7 +365,7 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
         ref={dockContainerRef}
         className="flex flex-col items-center max-w-full"
       >
-        {/* Floating Frosted-Glass Multi-Inbox Switcher (for roles with 2+ inboxes & > 4 pages) */}
+        {/* Floating Multi-Inbox Switcher (for roles with 2+ inboxes & > 4 pages) */}
         {isInboxSwitcherOpen && inboxGroupItem && (
           <div
             role="menu"
@@ -389,10 +400,10 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
           </div>
         )}
 
-        {/* Compact Icon-Only Floating White Glass Dock Capsule */}
+        {/* Compact Floating White Frosted Dock Capsule with Icon + Page Title Labels */}
         <nav
           aria-label="Mobile navigation"
-          className={`mobile-glass-dock inline-flex items-center gap-1 p-1 rounded-full max-w-full ${
+          className={`mobile-glass-dock inline-flex items-center gap-0.5 p-[3px] rounded-full max-w-full ${
             isHidden ? "pointer-events-none" : "pointer-events-auto"
           }`}
           style={{
@@ -417,11 +428,16 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
                   title={accessibleLabel}
                   aria-haspopup="menu"
                   aria-expanded={isInboxSwitcherOpen}
-                  className={`relative inline-flex items-center justify-center w-[38px] h-[38px] rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-                    highlighted ? "mobile-dock-item-active" : "mobile-dock-item"
+                  className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
+                    highlighted
+                      ? "mobile-dock-item-active font-semibold"
+                      : "mobile-dock-item font-medium"
                   }`}
                 >
                   {renderDockIcon(item.icon, highlighted)}
+                  <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
+                    {item.label}
+                  </span>
                   {item.badge && <CornerDotBadge badge={item.badge} />}
                 </button>
               );
@@ -441,11 +457,16 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
                   markTeamSidebarNavigation();
                   setInboxSwitcherOpenPath(null);
                 }}
-                className={`relative inline-flex items-center justify-center w-[38px] h-[38px] rounded-full transition-all duration-150 active:scale-95 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-                  item.active ? "mobile-dock-item-active" : "mobile-dock-item"
+                className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
+                  item.active
+                    ? "mobile-dock-item-active font-semibold"
+                    : "mobile-dock-item font-medium"
                 }`}
               >
                 {renderDockIcon(item.icon, item.active)}
+                <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
+                  {item.label}
+                </span>
                 {item.badge && <CornerDotBadge badge={item.badge} />}
               </Link>
             );
@@ -454,7 +475,7 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
           {dockModel.items.length > 0 && (
             <span
               aria-hidden="true"
-              className="w-px h-4 mx-0.5 shrink-0 bg-black/10 dark:bg-white/15"
+              className="w-px h-5 mx-0.5 shrink-0 bg-black/10 dark:bg-white/15"
             />
           )}
 
@@ -465,16 +486,21 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
               onOpenMenu();
             }}
             aria-label="Open full navigation menu"
-            title="Menu"
+            title={menuLabel}
             aria-expanded={isMenuOpen}
-            className={`relative inline-flex items-center justify-center w-[38px] h-[38px] rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-              isMenuHighlighted ? "mobile-dock-item-active" : "mobile-dock-item"
+            className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
+              isMenuHighlighted
+                ? "mobile-dock-item-active font-semibold"
+                : "mobile-dock-item font-medium"
             }`}
           >
             <LayoutGrid
-              className="w-[17px] h-[17px] shrink-0"
-              strokeWidth={isMenuHighlighted ? 2.15 : 1.85}
+              className="w-[16px] h-[16px] shrink-0"
+              strokeWidth={isMenuHighlighted ? 2.15 : 1.8}
             />
+            <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
+              {menuLabel}
+            </span>
           </button>
         </nav>
       </div>
