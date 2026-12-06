@@ -596,7 +596,7 @@ export default function ReportsPage() {
 
       {/* Main Content */}
       <div
-        className="p-4 md:p-6 flex-1 min-h-0 overflow-y-auto mobile-dock-pad"
+        className="p-4 md:p-6 flex-1 min-h-0 overflow-y-auto"
         style={{
           color: 'var(--text-primary)',
           WebkitOverflowScrolling: 'touch',

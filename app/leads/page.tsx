@@ -1249,7 +1249,7 @@ export default function LeadsPage() {
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 min-h-0 min-w-0 overflow-auto mobile-dock-pad" style={{ WebkitOverflowScrolling: "touch" }}>
+      <div className="flex-1 min-h-0 min-w-0 overflow-auto" style={{ WebkitOverflowScrolling: "touch" }}>
         {loading ? (
           <div className="flex items-center justify-center py-20 px-4">
             <p className="text-[13px]" style={{ color: "var(--text-secondary)" }}>

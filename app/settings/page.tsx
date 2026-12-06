@@ -1162,7 +1162,7 @@ export default function SettingsPage() {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 pb-12 w-full mobile-dock-pad" style={{ background: "var(--bg-page)", color: "var(--text-primary)", WebkitOverflowScrolling: "touch" }}>
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 pb-12 w-full" style={{ background: "var(--bg-page)", color: "var(--text-primary)", WebkitOverflowScrolling: "touch" }}>
       <div className="max-w-4xl mx-auto">
         {/* Header & Simple Formal Tabs */}
         <div className="flex items-center justify-between flex-wrap gap-2 mb-5">

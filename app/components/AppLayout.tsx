@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "./Sidebar";
 import { SidebarLayoutProvider } from "./SidebarLayoutContext";
@@ -8,26 +8,13 @@ import { MobileBottomDock } from "./MobileBottomDock";
 import { useAuth, canAccessRoute, getDefaultRouteForUser } from "./AuthProvider";
 import { CRMProvider } from "../context/CRMContext";
 import { AvatarPromptAlert } from "./AvatarPromptAlert";
-import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const { user, loading } = useAuth();
 
   const isLoginPage = pathname === "/login";
-
-  const closeMenu = useCallback(() => {
-    setIsMobileMenuOpen(false);
-  }, []);
-
-  useMobileBackLayer({
-    id: "mobile-nav-drawer",
-    active: isMobileMenuOpen,
-    onBack: closeMenu,
-    scope: "mobile",
-  });
 
   // Redirect unauthenticated users away from protected pages, and enforce RBAC
   useEffect(() => {
@@ -45,10 +32,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       }
     }
   }, [loading, user, isLoginPage, pathname, router]);
-
-  const openMenu = useCallback(() => {
-    setIsMobileMenuOpen(true);
-  }, []);
 
   // Login page: standalone clean layout
   if (isLoginPage) {
@@ -89,19 +72,13 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           <AvatarPromptAlert />
 
           <div className="flex flex-1 overflow-hidden relative flex-col md:flex-row min-h-0">
-            <Sidebar
-              isMobileOpen={isMobileMenuOpen}
-              onCloseMobile={closeMenu}
-            />
+            <Sidebar />
 
             <main className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden relative" style={{ background: "var(--bg-page)" }}>
               {children}
             </main>
 
-            <MobileBottomDock
-              isMenuOpen={isMobileMenuOpen}
-              onOpenMenu={openMenu}
-            />
+            <MobileBottomDock />
           </div>
         </div>
       </SidebarLayoutProvider>

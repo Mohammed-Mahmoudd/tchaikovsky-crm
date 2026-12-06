@@ -1,41 +1,51 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
   BarChart2,
+  Bot,
   Calendar,
   Download,
   Inbox,
+  Layers,
   LayoutGrid,
   ListTodo,
+  LogOut,
   MessageSquare,
+  Moon,
+  Repeat,
+  Settings,
+  ShieldCheck,
+  Sun,
   User,
+  Users,
   Wallet,
+  X,
 } from "lucide-react";
-import { useAuth, canAccessRoute } from "./AuthProvider";
+import { useAuth, canAccessRoute, normalizeRole } from "./AuthProvider";
+import { useTheme } from "./ThemeProvider";
 import { useCRM } from "../context/CRMContext";
 import { useSidebarLayout } from "./SidebarLayoutContext";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { markMobileBackNavigating } from "../utils/mobileBackStack";
 import {
   buildMobileDockNav,
-  computeDockScrollState,
-  type DockScrollTrackerState,
-  type MobileDockInboxGroupItem,
+  isMobileRouteActive,
 } from "../utils/mobileDockNav";
-import type { SidebarBadge, SidebarBadgeTone, SidebarIconKey } from "../utils/sidebarNav";
+import {
+  isSidebarRouteActive,
+  type SidebarBadge,
+  type SidebarBadgeTone,
+  type SidebarIconKey,
+} from "../utils/sidebarNav";
 import {
   computeMobileKeyboardViewport,
   type MobileViewportBaseline,
 } from "../utils/mobileViewport";
 import { markTeamSidebarNavigation } from "../utils/teamAuditNav";
-
-interface MobileBottomDockProps {
-  isMenuOpen: boolean;
-  onOpenMenu: () => void;
-}
 
 const NON_KEYBOARD_INPUT_TYPES = new Set([
   "checkbox",
@@ -60,42 +70,17 @@ function isEditableKeyboardTarget(el: Element | null): boolean {
   return false;
 }
 
-function getOverflowPageTitle(pathname: string): string {
-  if (pathname.startsWith("/leads")) return "Leads";
-  if (pathname.startsWith("/reports")) return "Reports";
-  if (pathname.startsWith("/team-performance")) return "Team";
-  if (pathname.startsWith("/agent") || pathname.startsWith("/claude-leads")) return "Agent";
-  if (pathname.startsWith("/settings")) return "Settings";
-  if (pathname.startsWith("/profile")) return "Profile";
-  return "Menu";
-}
-
-const DOCK_BADGE_STYLES: Record<SidebarBadgeTone, React.CSSProperties> = {
-  banner: {
-    background: "#0066FF",
-    color: "#ffffff",
-  },
-  green: {
-    background: "#10B981",
-    color: "#ffffff",
-  },
-  red: {
-    background: "#EF4444",
-    color: "#ffffff",
-  },
-  amber: {
-    background: "#F59E0B",
-    color: "#ffffff",
-  },
-  neutral: {
-    background: "#64748B",
-    color: "#ffffff",
-  },
+const TAB_BADGE_STYLES: Record<SidebarBadgeTone, React.CSSProperties> = {
+  banner: { background: "#0066FF", color: "#ffffff" },
+  green: { background: "#10B981", color: "#ffffff" },
+  red: { background: "#EF4444", color: "#ffffff" },
+  amber: { background: "#F59E0B", color: "#ffffff" },
+  neutral: { background: "#64748B", color: "#ffffff" },
 };
 
-function renderDockIcon(icon: SidebarIconKey, active: boolean, size: "sm" | "md" = "md") {
+function renderNavIcon(icon: SidebarIconKey, active: boolean, size: "sm" | "md" = "md") {
   const strokeWidth = active ? 2.15 : 1.8;
-  const cls = size === "sm" ? "w-[15px] h-[15px] shrink-0" : "w-[16px] h-[16px] shrink-0";
+  const cls = size === "sm" ? "w-[16px] h-[16px] shrink-0" : "w-[19px] h-[19px] shrink-0";
   switch (icon) {
     case "inbox":
       return <Inbox className={cls} strokeWidth={strokeWidth} />;
@@ -108,8 +93,8 @@ function renderDockIcon(icon: SidebarIconKey, active: boolean, size: "sm" | "md"
     case "pipeline":
       return (
         <svg
-          width={size === "sm" ? 15 : 16}
-          height={size === "sm" ? 15 : 16}
+          width={size === "sm" ? 16 : 19}
+          height={size === "sm" ? 16 : 19}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -131,6 +116,16 @@ function renderDockIcon(icon: SidebarIconKey, active: boolean, size: "sm" | "md"
       return <BarChart2 className={cls} strokeWidth={strokeWidth} />;
     case "team-activities":
       return <Activity className={cls} strokeWidth={strokeWidth} />;
+    case "agent":
+      return <Bot className={cls} strokeWidth={strokeWidth} />;
+    case "agent-overview":
+      return <ShieldCheck className={cls} strokeWidth={strokeWidth} />;
+    case "agent-leads":
+      return <Users className={cls} strokeWidth={strokeWidth} />;
+    case "agent-studio":
+      return <Layers className={cls} strokeWidth={strokeWidth} />;
+    case "agent-follow-up":
+      return <Repeat className={cls} strokeWidth={strokeWidth} />;
     case "profile":
       return <User className={cls} strokeWidth={strokeWidth} />;
     default:
@@ -138,26 +133,16 @@ function renderDockIcon(icon: SidebarIconKey, active: boolean, size: "sm" | "md"
   }
 }
 
-function CornerDotBadge({ badge }: { badge: SidebarBadge }) {
+function TabBadge({ badge }: { badge: SidebarBadge }) {
   const label = badge.count > 99 ? "99+" : String(badge.count);
   return (
     <span
       aria-hidden="true"
-      className="mobile-dock-badge-ring pointer-events-none absolute top-[2px] right-[6px] flex items-center justify-center min-w-[14px] h-[14px] px-1 text-[8px] font-bold leading-none tabular-nums rounded-full"
-      style={DOCK_BADGE_STYLES[badge.tone]}
-    >
-      {label}
-    </span>
-  );
-}
-
-function InlinePillBadge({ badge }: { badge: SidebarBadge }) {
-  const label = badge.count > 99 ? "99+" : String(badge.count);
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 text-[9px] font-bold leading-none tabular-nums rounded-full shrink-0"
-      style={DOCK_BADGE_STYLES[badge.tone]}
+      className="pointer-events-none absolute -top-1 -right-2.5 flex items-center justify-center min-w-[15px] h-[15px] px-1 text-[8.5px] font-bold leading-none tabular-nums rounded-full"
+      style={{
+        ...TAB_BADGE_STYLES[badge.tone],
+        boxShadow: "0 0 0 1.5px var(--bg-card)",
+      }}
     >
       {label}
     </span>
@@ -165,45 +150,62 @@ function InlinePillBadge({ badge }: { badge: SidebarBadge }) {
 }
 
 /**
- * Ultra-slim floating frosted-white glass navigation dock for mobile (< 768px).
- * - Shows crisp icons for inactive items and expands only the active pill with its label.
- * - Surfaces every accessible inbox directly when <= 4 work tabs fit, or via a floating
- *   frosted-glass inbox switcher pill right above the Inbox icon for multi-page roles.
- * - Auto-hides smoothly while scrolling downward or when the mobile keyboard is open,
- *   and reappears immediately on a slight upward scroll, at top/bottom, or on route change.
+ * Native docked bottom tab bar + thumb-friendly More bottom sheet for mobile (< 768px).
+ * - Renders in-flow below <main> so content never overlaps or smears behind the bar.
+ * - Automatically collapses while the mobile soft keyboard is active.
+ * - All links inside the More bottom sheet coordinate cleanly with useMobileBackLayer
+ *   (`replace` + `markMobileBackNavigating`) so route transitions never cancel.
  */
-export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockProps) {
+export function MobileBottomDock() {
   const pathname = usePathname();
-  const { user } = useAuth();
+  const { user, logout, roleDisplayName, isReadOnly } = useAuth();
+  const { theme, toggle: toggleTheme } = useTheme();
   const { badgeCounts } = useCRM();
   const { isMdUp } = useSidebarLayout();
 
-  const dockContainerRef = useRef<HTMLDivElement>(null);
   const baselineRef = useRef<MobileViewportBaseline | null>(null);
-  const scrollTrackersRef = useRef<WeakMap<HTMLElement, DockScrollTrackerState>>(new WeakMap());
-
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [isTextInputFocused, setIsTextInputFocused] = useState(false);
-  const [scrollHiddenPath, setScrollHiddenPath] = useState<string | null>(null);
-  const [inboxSwitcherOpenPath, setInboxSwitcherOpenPath] = useState<string | null>(null);
+  const [lastInboxHref, setLastInboxHref] = useState<string | null>(null);
 
-  const isScrollHidden = scrollHiddenPath === pathname;
-  const isHidden = isMenuOpen || isKeyboardOpen || isTextInputFocused || isScrollHidden;
-  const isInboxSwitcherOpen = inboxSwitcherOpenPath === pathname && !isHidden;
+  const closeMore = useCallback(() => {
+    setIsMoreOpen(false);
+  }, []);
+
+  const handleSheetNavigate = useCallback((willNavigate: boolean) => {
+    if (willNavigate) {
+      markMobileBackNavigating(600);
+    }
+    markTeamSidebarNavigation();
+    setIsMoreOpen(false);
+  }, []);
 
   useMobileBackLayer({
-    id: "mobile-dock-inbox-switcher",
-    active: isInboxSwitcherOpen,
-    onBack: () => setInboxSwitcherOpenPath(null),
+    id: "mobile-more-sheet",
+    active: isMoreOpen,
+    onBack: closeMore,
     scope: "mobile",
   });
 
-  // Reset per-container scroll tracker when route changes
+  // Remember last visited inbox route asynchronously so tapping Inbox tab returns there
   useEffect(() => {
-    scrollTrackersRef.current = new WeakMap();
+    const inboxHref =
+      pathname === "/"
+        ? "/"
+        : pathname.startsWith("/operation-inbox")
+        ? "/operation-inbox"
+        : pathname.startsWith("/finance-inbox")
+        ? "/finance-inbox"
+        : null;
+    if (!inboxHref) return;
+    const rafId = window.requestAnimationFrame(() => {
+      setLastInboxHref((prev) => (prev === inboxHref ? prev : inboxHref));
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [pathname]);
 
-  // Hide dock while soft keyboard or editable text field is active
+  // Collapse bottom tab bar while mobile soft keyboard or editable input is active
   useEffect(() => {
     if (isMdUp || typeof window === "undefined") return;
 
@@ -216,7 +218,6 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
       }
       if (isEditableKeyboardTarget(event.target as Element | null)) {
         setIsTextInputFocused(true);
-        setInboxSwitcherOpenPath(null);
       }
     };
 
@@ -265,68 +266,15 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
     };
   }, [isMdUp]);
 
-  // Capture vertical scroll events inside <main> to auto-hide on scroll down & reveal on scroll up
+  // Escape closes More sheet
   useEffect(() => {
-    if (isMdUp || typeof document === "undefined") return;
-
-    const handleCaptureScroll = (event: Event) => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) return;
-      if (!target.closest("main")) return;
-      // Ignore compact internal dropdown/popover scrollers
-      if (target.clientHeight < 200) return;
-
-      const trackers = scrollTrackersRef.current;
-      const prev = trackers.get(target) ?? {
-        lastScrollTop: Math.max(0, target.scrollTop),
-        downDelta: 0,
-        upDelta: 0,
-        hidden: false,
-      };
-      const next = computeDockScrollState(prev, {
-        scrollTop: target.scrollTop,
-        clientHeight: target.clientHeight,
-        scrollHeight: target.scrollHeight,
-      });
-      trackers.set(target, next);
-
-      if (next.hidden !== prev.hidden) {
-        setScrollHiddenPath(next.hidden ? pathname : null);
-        if (next.hidden) {
-          setInboxSwitcherOpenPath(null);
-        }
-      }
+    if (!isMoreOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsMoreOpen(false);
     };
-
-    document.addEventListener("scroll", handleCaptureScroll, { capture: true, passive: true });
-    return () => {
-      document.removeEventListener("scroll", handleCaptureScroll, true);
-    };
-  }, [isMdUp, pathname]);
-
-  // Dismiss floating inbox switcher on outside tap or Escape
-  useEffect(() => {
-    if (!isInboxSwitcherOpen) return;
-
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (dockContainerRef.current && target && !dockContainerRef.current.contains(target)) {
-        setInboxSwitcherOpenPath(null);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setInboxSwitcherOpenPath(null);
-      }
-    };
-
-    document.addEventListener("pointerdown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isInboxSwitcherOpen]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isMoreOpen]);
 
   const dockModel = useMemo(
     () =>
@@ -334,176 +282,552 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
         canAccess: (href) => canAccessRoute(user, href),
         badgeCounts,
         pathname,
+        lastInboxHref,
       }),
-    [user, badgeCounts, pathname]
+    [user, badgeCounts, pathname, lastInboxHref]
   );
 
-  const inboxGroupItem = useMemo(
-    (): MobileDockInboxGroupItem | null =>
-      dockModel.items.find(
-        (item): item is MobileDockInboxGroupItem => item.kind === "inbox-group"
-      ) ?? null,
-    [dockModel.items]
-  );
+  // Build More bottom sheet route groups (all accessible pages in clean categorized tiles)
+  const sheetWorkspacePages = useMemo(() => {
+    const pages: Array<{
+      id: string;
+      href: string;
+      label: string;
+      icon: SidebarIconKey;
+      badgeCount?: number;
+      badgeTone?: SidebarBadgeTone;
+    }> = [
+      { id: "sheet-leads", href: "/leads", label: "Leads", icon: "leads", badgeCount: badgeCounts.leads, badgeTone: "amber" },
+      { id: "sheet-reports", href: "/reports", label: "Reports", icon: "reports" },
+      { id: "sheet-team", href: "/team-performance", label: "Team Activities", icon: "team-activities" },
+      { id: "sheet-auditions", href: "/auditions", label: "Auditions", icon: "auditions", badgeCount: badgeCounts.auditions, badgeTone: "green" },
+      { id: "sheet-pipeline", href: "/pipeline", label: "Pipeline", icon: "pipeline" },
+      { id: "sheet-follow-ups", href: "/follow-ups", label: "Follow-ups", icon: "follow-ups", badgeCount: badgeCounts.followUps, badgeTone: "red" },
+    ];
+    return pages.filter((page) => canAccessRoute(user, page.href));
+  }, [user, badgeCounts]);
+
+  const sheetAgentPages = useMemo(() => {
+    if (normalizeRole(user?.role) !== "chairman") return [];
+    const pages: Array<{
+      id: string;
+      href: string;
+      label: string;
+      icon: SidebarIconKey;
+      exact?: boolean;
+      activePrefixes?: string[];
+    }> = [
+      {
+        id: "sheet-agent-overview",
+        href: "/agent",
+        label: "Overview",
+        icon: "agent-overview",
+        exact: true,
+        activePrefixes: ["/agent/activity", "/agent/sandbox"],
+      },
+      {
+        id: "sheet-agent-leads",
+        href: "/agent/leads",
+        label: "Agent Leads",
+        icon: "agent-leads",
+        activePrefixes: ["/claude-leads"],
+      },
+      {
+        id: "sheet-agent-studio",
+        href: "/agent/studio",
+        label: "Studio",
+        icon: "agent-studio",
+        activePrefixes: ["/agent/skills"],
+      },
+      {
+        id: "sheet-agent-follow-up",
+        href: "/agent/follow-up",
+        label: "Follow-up",
+        icon: "agent-follow-up",
+      },
+    ];
+    return pages.filter((page) => canAccessRoute(user, page.href));
+  }, [user]);
 
   if (isMdUp) return null;
 
-  const isMenuHighlighted = isMenuOpen || dockModel.isOverflowRouteActive;
-  const menuLabel = dockModel.isOverflowRouteActive ? getOverflowPageTitle(pathname) : "Menu";
+  const isKeyboardCollapsed = !isMoreOpen && (isKeyboardOpen || isTextInputFocused);
+  const isMoreHighlighted = isMoreOpen || dockModel.isMoreActive;
+  const canAccessSettings = canAccessRoute(user, "/settings");
+  const isSettingsActive = isMobileRouteActive(pathname, "/settings");
+  const isProfileActive = isMobileRouteActive(pathname, "/profile");
 
   return (
-    <div
-      aria-hidden={isHidden ? true : undefined}
-      className={`md:hidden fixed inset-x-0 bottom-0 z-30 pointer-events-none flex flex-col items-center px-3 transition-all duration-200 ease-out ${
-        isHidden ? "opacity-0 translate-y-14" : "opacity-100 translate-y-0"
-      }`}
-      style={{
-        paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 10px)",
-      }}
-    >
-      <div
-        ref={dockContainerRef}
-        className="flex flex-col items-center max-w-full"
+    <>
+      {/* Native Docked Bottom Tab Bar (in-flow below <main>, zero overlap/distortion) */}
+      <nav
+        aria-label="Mobile navigation"
+        className={`md:hidden shrink-0 w-full z-30 select-none ${
+          isKeyboardCollapsed ? "hidden" : "block"
+        }`}
+        style={{
+          background: "var(--bg-card)",
+          borderTop: "1px solid var(--border-main)",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
+          touchAction: "manipulation",
+          WebkitTapHighlightColor: "transparent",
+        }}
       >
-        {/* Floating Multi-Inbox Switcher (for roles with 2+ inboxes & > 4 pages) */}
-        {isInboxSwitcherOpen && inboxGroupItem && (
-          <div
-            role="menu"
-            aria-label="Switch inbox"
-            className="mobile-glass-dock pointer-events-auto mb-2 inline-flex items-center gap-1 p-1 rounded-full max-w-[calc(100vw-24px)] overflow-x-auto no-scrollbar animate-in fade-in slide-in-from-bottom-2 duration-150"
-            style={{
-              touchAction: "manipulation",
-              WebkitTapHighlightColor: "transparent",
-            }}
-          >
-            {inboxGroupItem.inboxes.map((inbox) => (
-              <Link
-                key={inbox.id}
-                href={inbox.href}
-                role="menuitem"
-                aria-current={inbox.active ? "page" : undefined}
-                onClick={() => {
-                  markTeamSidebarNavigation();
-                  setInboxSwitcherOpenPath(null);
-                }}
-                className={`inline-flex items-center gap-1.5 h-[34px] px-3 rounded-full text-[11.5px] whitespace-nowrap transition-all duration-150 active:scale-95 shrink-0 ${
-                  inbox.active
-                    ? "mobile-dock-item-active font-semibold"
-                    : "mobile-dock-item font-medium"
-                }`}
-              >
-                {renderDockIcon(inbox.icon, inbox.active, "sm")}
-                <span>{inbox.label}</span>
-                {inbox.badge && <InlinePillBadge badge={inbox.badge} />}
-              </Link>
-            ))}
-          </div>
-        )}
-
-        {/* Compact Floating White Frosted Dock Capsule with Icon + Page Title Labels */}
-        <nav
-          aria-label="Mobile navigation"
-          className={`mobile-glass-dock inline-flex items-center gap-0.5 p-[3px] rounded-full max-w-full ${
-            isHidden ? "pointer-events-none" : "pointer-events-auto"
-          }`}
-          style={{
-            touchAction: "manipulation",
-            WebkitTapHighlightColor: "transparent",
-          }}
-        >
-          {dockModel.items.map((item) => {
-            if (item.kind === "inbox-group") {
-              const highlighted = item.active || isInboxSwitcherOpen;
-              const accessibleLabel = item.badge
-                ? `Inboxes — ${item.label} (${item.badge.count} unread)`
-                : `Inboxes — ${item.label}`;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() =>
-                    setInboxSwitcherOpenPath((prev) => (prev === pathname ? null : pathname))
-                  }
-                  aria-label={accessibleLabel}
-                  title={accessibleLabel}
-                  aria-haspopup="menu"
-                  aria-expanded={isInboxSwitcherOpen}
-                  className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-                    highlighted
-                      ? "mobile-dock-item-active font-semibold"
-                      : "mobile-dock-item font-medium"
-                  }`}
-                >
-                  {renderDockIcon(item.icon, highlighted)}
-                  <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
-                    {item.label}
-                  </span>
-                  {item.badge && <CornerDotBadge badge={item.badge} />}
-                </button>
-              );
-            }
-
-            const accessibleLabel = item.badge
-              ? `${item.label} (${item.badge.count})`
-              : item.label;
+        <div className="flex items-stretch h-[50px] w-full max-w-lg mx-auto">
+          {dockModel.tabs.map((tab) => {
+            const accessibleLabel = tab.badge
+              ? `${tab.label} (${tab.badge.count})`
+              : tab.label;
             return (
               <Link
-                key={item.id}
-                href={item.href}
+                key={tab.id}
+                href={tab.href}
                 aria-label={accessibleLabel}
-                title={accessibleLabel}
-                aria-current={item.active ? "page" : undefined}
+                aria-current={tab.active ? "page" : undefined}
                 onClick={() => {
                   markTeamSidebarNavigation();
-                  setInboxSwitcherOpenPath(null);
                 }}
-                className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-                  item.active
-                    ? "mobile-dock-item-active font-semibold"
-                    : "mobile-dock-item font-medium"
-                }`}
+                className="relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 transition-colors active:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF]"
+                style={{
+                  color: tab.active ? "#0066FF" : "var(--text-secondary)",
+                }}
               >
-                {renderDockIcon(item.icon, item.active)}
-                <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
-                  {item.label}
+                {tab.active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 w-7 h-[2px] rounded-b-full bg-[#0066FF]"
+                  />
+                )}
+                <span className="relative inline-flex items-center justify-center">
+                  {renderNavIcon(tab.icon, tab.active)}
+                  {tab.badge && <TabBadge badge={tab.badge} />}
                 </span>
-                {item.badge && <CornerDotBadge badge={item.badge} />}
+                <span
+                  className={`text-[10px] leading-none truncate max-w-full px-1 ${
+                    tab.active ? "font-semibold" : "font-medium"
+                  }`}
+                >
+                  {tab.label}
+                </span>
               </Link>
             );
           })}
 
-          {dockModel.items.length > 0 && (
-            <span
-              aria-hidden="true"
-              className="w-px h-5 mx-0.5 shrink-0 bg-black/10 dark:bg-white/15"
-            />
-          )}
-
           <button
             type="button"
-            onClick={() => {
-              setInboxSwitcherOpenPath(null);
-              onOpenMenu();
+            onClick={() => setIsMoreOpen((prev) => !prev)}
+            aria-label="More pages and account"
+            aria-expanded={isMoreOpen}
+            className="relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 transition-colors active:opacity-70 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF]"
+            style={{
+              color: isMoreHighlighted ? "#0066FF" : "var(--text-secondary)",
             }}
-            aria-label="Open full navigation menu"
-            title={menuLabel}
-            aria-expanded={isMenuOpen}
-            className={`relative flex flex-col items-center justify-center min-w-[48px] h-[42px] px-2 rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-              isMenuHighlighted
-                ? "mobile-dock-item-active font-semibold"
-                : "mobile-dock-item font-medium"
-            }`}
           >
+            {isMoreHighlighted && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 w-7 h-[2px] rounded-b-full bg-[#0066FF]"
+              />
+            )}
             <LayoutGrid
-              className="w-[16px] h-[16px] shrink-0"
-              strokeWidth={isMenuHighlighted ? 2.15 : 1.8}
+              className="w-[19px] h-[19px] shrink-0"
+              strokeWidth={isMoreHighlighted ? 2.15 : 1.8}
             />
-            <span className="text-[9px] leading-none mt-[3px] tracking-[-0.01em] truncate max-w-[52px]">
-              {menuLabel}
+            <span
+              className={`text-[10px] leading-none ${
+                isMoreHighlighted ? "font-semibold" : "font-medium"
+              }`}
+            >
+              More
             </span>
           </button>
-        </nav>
-      </div>
-    </div>
+        </div>
+      </nav>
+
+      {/* Modern Thumb-Friendly More Bottom Sheet */}
+      {isMoreOpen && (
+        <div className="md:hidden fixed inset-0 z-50 flex flex-col justify-end">
+          {/* Backdrop */}
+          <div
+            className="fixed inset-0 bg-black/45 animate-in fade-in duration-150"
+            style={{ touchAction: "manipulation", WebkitTapHighlightColor: "transparent" }}
+            onClick={closeMore}
+            aria-hidden="true"
+          />
+
+          {/* Sheet Surface */}
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+            className="relative z-10 w-full max-h-[84dvh] rounded-t-[20px] shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-200"
+            style={{
+              background: "var(--bg-card)",
+              borderTop: "1px solid var(--border-main)",
+              paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)",
+            }}
+          >
+            {/* Drag Handle */}
+            <div className="flex justify-center pt-2 pb-1 shrink-0" aria-hidden="true">
+              <span
+                className="w-9 h-1 rounded-full"
+                style={{ background: "var(--border-input)" }}
+              />
+            </div>
+
+            {/* User Profile Header + Close */}
+            <div
+              className="px-4 py-2.5 flex items-center justify-between gap-3 shrink-0"
+              style={{ borderBottom: "1px solid var(--border-main)" }}
+            >
+              <Link
+                href="/profile"
+                replace={!isProfileActive}
+                onClick={() => handleSheetNavigate(!isProfileActive)}
+                className="flex items-center gap-2.5 min-w-0 flex-1 rounded-xl py-0.5 active:opacity-80"
+              >
+                {user?.avatar ? (
+                  <img
+                    src={user.avatar}
+                    alt={user.name || "User"}
+                    className="w-9 h-9 rounded-full object-cover shrink-0"
+                    style={{ border: "1px solid var(--border-input)" }}
+                  />
+                ) : (
+                  <div
+                    className="w-9 h-9 rounded-full flex items-center justify-center font-semibold text-[13px] shrink-0"
+                    style={{
+                      background: "var(--bg-pill)",
+                      border: "1px solid var(--border-input)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {(user?.name || "U").charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p
+                    className="text-[13.5px] font-semibold leading-tight truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {user?.name || "User"}
+                  </p>
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <p
+                      className="text-[11px] font-medium truncate"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {roleDisplayName}
+                    </p>
+                    {isReadOnly && (
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full text-[#FF9500] bg-[rgba(255,149,0,0.12)] shrink-0">
+                        View Only
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </Link>
+
+              <button
+                type="button"
+                onClick={closeMore}
+                aria-label="Close navigation menu"
+                className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer active:scale-95"
+                style={{
+                  background: "var(--bg-pill)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Navigation Sections */}
+            <div
+              className="flex-1 min-h-0 overflow-y-auto px-4 pt-3 pb-2 space-y-4"
+              style={{ WebkitOverflowScrolling: "touch" }}
+            >
+              {/* Inboxes Section (all accessible inboxes in 1 tap) */}
+              {dockModel.inboxes.length > 0 && (
+                <section aria-label="Inboxes">
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-wider mb-1.5 px-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    {dockModel.inboxes.length > 1 ? "Inboxes" : "Inbox"}
+                  </p>
+                  <div
+                    className={`grid gap-2 ${
+                      dockModel.inboxes.length === 1
+                        ? "grid-cols-1"
+                        : dockModel.inboxes.length === 2
+                        ? "grid-cols-2"
+                        : "grid-cols-3"
+                    }`}
+                  >
+                    {dockModel.inboxes.map((inbox) => (
+                      <Link
+                        key={inbox.id}
+                        href={inbox.href}
+                        replace={!inbox.active}
+                        onClick={() => handleSheetNavigate(!inbox.active)}
+                        className="flex items-center justify-between gap-1.5 px-3 py-2.5 rounded-xl text-[12px] transition-colors active:scale-[0.98]"
+                        style={
+                          inbox.active
+                            ? {
+                                background: "var(--bg-selected)",
+                                border: "1px solid var(--bg-banner)",
+                                color: "var(--bg-banner)",
+                                fontWeight: 600,
+                              }
+                            : {
+                                background: "var(--bg-panel)",
+                                border: "1px solid var(--border-main)",
+                                color: "var(--text-primary)",
+                                fontWeight: 500,
+                              }
+                        }
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          {renderNavIcon(inbox.icon, inbox.active, "sm")}
+                          <span className="truncate">{inbox.label}</span>
+                        </span>
+                        {inbox.unreadCount > 0 && (
+                          <span
+                            className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold rounded-full text-white tabular-nums shrink-0"
+                            style={{ background: "var(--bg-banner)" }}
+                          >
+                            {inbox.unreadCount > 99 ? "99+" : inbox.unreadCount}
+                          </span>
+                        )}
+                      </Link>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Workspace Pages Section */}
+              {sheetWorkspacePages.length > 0 && (
+                <section aria-label="Workspace">
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-wider mb-1.5 px-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Workspace
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {sheetWorkspacePages.map((page) => {
+                      const active = isMobileRouteActive(pathname, page.href);
+                      const hasBadge = Boolean(page.badgeCount && page.badgeCount > 0);
+                      return (
+                        <Link
+                          key={page.id}
+                          href={page.href}
+                          replace={!active}
+                          onClick={() => handleSheetNavigate(!active)}
+                          className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-[12.5px] transition-colors active:scale-[0.98]"
+                          style={
+                            active
+                              ? {
+                                  background: "var(--bg-selected)",
+                                  border: "1px solid var(--bg-banner)",
+                                  color: "var(--bg-banner)",
+                                  fontWeight: 600,
+                                }
+                              : {
+                                  background: "var(--bg-panel)",
+                                  border: "1px solid var(--border-main)",
+                                  color: "var(--text-primary)",
+                                  fontWeight: 500,
+                                }
+                          }
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span style={{ color: active ? "var(--bg-banner)" : "var(--text-secondary)" }}>
+                              {renderNavIcon(page.icon, active, "sm")}
+                            </span>
+                            <span className="truncate">{page.label}</span>
+                          </span>
+                          {hasBadge && page.badgeTone && (
+                            <span
+                              className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 text-[10px] font-bold rounded-full tabular-nums shrink-0"
+                              style={TAB_BADGE_STYLES[page.badgeTone]}
+                            >
+                              {(page.badgeCount ?? 0) > 99 ? "99+" : page.badgeCount}
+                            </span>
+                          )}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* AI Agent Section (Chairman) */}
+              {sheetAgentPages.length > 0 && (
+                <section aria-label="AI Agent">
+                  <p
+                    className="text-[10px] font-bold uppercase tracking-wider mb-1.5 px-0.5"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    AI Agent
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {sheetAgentPages.map((page) => {
+                      const active = isSidebarRouteActive(pathname, page.href, {
+                        exact: page.exact,
+                        activePrefixes: page.activePrefixes,
+                      });
+                      return (
+                        <Link
+                          key={page.id}
+                          href={page.href}
+                          replace={!active}
+                          onClick={() => handleSheetNavigate(!active)}
+                          className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-[12.5px] transition-colors active:scale-[0.98]"
+                          style={
+                            active
+                              ? {
+                                  background: "var(--bg-selected)",
+                                  border: "1px solid var(--bg-banner)",
+                                  color: "var(--bg-banner)",
+                                  fontWeight: 600,
+                                }
+                              : {
+                                  background: "var(--bg-panel)",
+                                  border: "1px solid var(--border-main)",
+                                  color: "var(--text-primary)",
+                                  fontWeight: 500,
+                                }
+                          }
+                        >
+                          <span style={{ color: active ? "var(--bg-banner)" : "var(--text-secondary)" }}>
+                            {renderNavIcon(page.icon, active, "sm")}
+                          </span>
+                          <span className="truncate">{page.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Account & Preferences Row */}
+              <section aria-label="Preferences and account">
+                <p
+                  className="text-[10px] font-bold uppercase tracking-wider mb-1.5 px-0.5"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Account &amp; Preferences
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleTheme}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-[12.5px] font-medium cursor-pointer active:scale-[0.98]"
+                    style={{
+                      background: "var(--bg-panel)",
+                      border: "1px solid var(--border-main)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {theme === "dark" ? (
+                        <Moon className="w-4 h-4 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                      ) : (
+                        <Sun className="w-4 h-4 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                      )}
+                      <span className="truncate">{theme === "dark" ? "Dark" : "Light"}</span>
+                    </span>
+                    <span
+                      className="text-[9.5px] font-bold px-1.5 py-0.5 rounded shrink-0"
+                      style={{ background: "var(--bg-pill)", color: "var(--text-secondary)" }}
+                    >
+                      Switch
+                    </span>
+                  </button>
+
+                  {canAccessSettings && (
+                    <Link
+                      href="/settings"
+                      replace={!isSettingsActive}
+                      onClick={() => handleSheetNavigate(!isSettingsActive)}
+                      className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-[12.5px] active:scale-[0.98]"
+                      style={
+                        isSettingsActive
+                          ? {
+                              background: "var(--bg-selected)",
+                              border: "1px solid var(--bg-banner)",
+                              color: "var(--bg-banner)",
+                              fontWeight: 600,
+                            }
+                          : {
+                              background: "var(--bg-panel)",
+                              border: "1px solid var(--border-main)",
+                              color: "var(--text-primary)",
+                              fontWeight: 500,
+                            }
+                      }
+                    >
+                      <Settings
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: isSettingsActive ? "var(--bg-banner)" : "var(--text-secondary)" }}
+                      />
+                      <span className="truncate">Settings</span>
+                    </Link>
+                  )}
+
+                  <Link
+                    href="/profile"
+                    replace={!isProfileActive}
+                    onClick={() => handleSheetNavigate(!isProfileActive)}
+                    className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-[12.5px] active:scale-[0.98]"
+                    style={
+                      isProfileActive
+                        ? {
+                            background: "var(--bg-selected)",
+                            border: "1px solid var(--bg-banner)",
+                            color: "var(--bg-banner)",
+                            fontWeight: 600,
+                          }
+                        : {
+                            background: "var(--bg-panel)",
+                            border: "1px solid var(--border-main)",
+                            color: "var(--text-primary)",
+                            fontWeight: 500,
+                          }
+                    }
+                  >
+                    <User
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: isProfileActive ? "var(--bg-banner)" : "var(--text-secondary)" }}
+                    />
+                    <span className="truncate">Profile</span>
+                  </Link>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      markMobileBackNavigating(600);
+                      setIsMoreOpen(false);
+                      logout();
+                    }}
+                    className="flex items-center gap-2 px-3 py-2.5 rounded-xl text-[12.5px] font-medium cursor-pointer active:scale-[0.98]"
+                    style={{
+                      background: "rgba(239, 68, 68, 0.08)",
+                      border: "1px solid rgba(239, 68, 68, 0.22)",
+                      color: "#EF4444",
+                    }}
+                  >
+                    <LogOut className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Sign out</span>
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

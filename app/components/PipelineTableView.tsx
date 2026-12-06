@@ -314,7 +314,7 @@ export const PipelineTableView = memo(function PipelineTableView({
       <div className="flex-1 min-h-0 min-w-0 overflow-auto">
         {/* Mobile Stacked Cards (< md) with Mobile Sort Bar */}
         <div
-          className={`md:hidden p-3 flex flex-col gap-2.5${totalPages <= 1 ? " mobile-dock-pad" : ""}`}
+          className="md:hidden p-3 flex flex-col gap-2.5"
           style={{
             background: "var(--bg-page)",
             paddingBottom: totalPages > 1 ? undefined : "max(0.75rem, env(safe-area-inset-bottom, 0px))",
@@ -453,7 +453,7 @@ export const PipelineTableView = memo(function PipelineTableView({
       {/* Pagination Footer */}
       {totalPages > 1 && (
         <div
-          className="px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] shrink-0 mobile-dock-pad"
+          className="px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] shrink-0"
           style={{
             background: "var(--bg-card)",
             borderTop: "1px solid var(--border-main)",
