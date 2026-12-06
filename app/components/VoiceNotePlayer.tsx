@@ -1,7 +1,24 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { Play, Pause, Loader2, Mic, AlertCircle } from "lucide-react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useCallback,
+  useMemo,
+  useId,
+  useSyncExternalStore,
+} from "react";
+import { Play, Pause, Loader2, Mic, AlertCircle, RotateCcw } from "lucide-react";
+import {
+  isUnsupportedMediaPlayError,
+  probeBrowserAudioSupport,
+  resolveInitialVoiceNoteSource,
+} from "../utils/voiceNoteAudio";
+
+const emptySubscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
 
 interface VoiceNotePlayerProps {
   url: string;
@@ -43,14 +60,32 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const waveformRef = useRef<HTMLDivElement | null>(null);
   const isDraggingRef = useRef(false);
-  const instanceId = useRef(Math.random().toString(36).substring(2, 9));
+  const pendingPlayAfterFallbackRef = useRef(false);
+  const instanceId = useId();
+
+  const isClient = useSyncExternalStore(emptySubscribe, getClientSnapshot, getServerSnapshot);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
-  const [hasError, setHasError] = useState(false);
+  const [fallbackForUrl, setFallbackForUrl] = useState<string | null>(null);
+  const [errorForUrl, setErrorForUrl] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const sourcePlan = useMemo(
+    () => resolveInitialVoiceNoteSource(url, isClient ? probeBrowserAudioSupport : null),
+    [url, isClient]
+  );
+
+  const isUsingFallback = fallbackForUrl === url && Boolean(sourcePlan.fallbackSrc);
+  const hasError = errorForUrl === url;
+  const activeSrc = isClient
+    ? isUsingFallback
+      ? sourcePlan.fallbackSrc || sourcePlan.primarySrc
+      : sourcePlan.primarySrc
+    : undefined;
 
   // Generate waveform bars once per audio URL
   const bars = useMemo(() => generateWaveformBars(url || fileName || "audio", 32), [url, fileName]);
@@ -59,7 +94,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   useEffect(() => {
     const handleOtherPlay = (e: Event) => {
       const customEvent = e as CustomEvent<{ id: string }>;
-      if (customEvent.detail?.id !== instanceId.current && isPlaying) {
+      if (customEvent.detail?.id !== instanceId && isPlaying) {
         audioRef.current?.pause();
         setIsPlaying(false);
       }
@@ -69,30 +104,30 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     return () => {
       window.removeEventListener("crm:voice-note-play", handleOtherPlay);
     };
-  }, [isPlaying]);
+  }, [isPlaying, instanceId]);
 
-  // Cleanup on unmount
+  // Cleanup on unmount or when the audio element remounts
   useEffect(() => {
+    const audioEl = audioRef.current;
     return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
+      audioEl?.pause();
     };
-  }, []);
+  }, [activeSrc, retryNonce]);
 
   const togglePlay = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
-      if (!audioRef.current || hasError) return;
+      if (!audioRef.current || hasError || !activeSrc) return;
 
       if (isPlaying) {
         audioRef.current.pause();
         setIsPlaying(false);
       } else {
         window.dispatchEvent(
-          new CustomEvent("crm:voice-note-play", { detail: { id: instanceId.current } })
+          new CustomEvent("crm:voice-note-play", { detail: { id: instanceId } })
         );
         setIsLoading(true);
+        audioRef.current.playbackRate = playbackRate;
         audioRef.current
           .play()
           .then(() => {
@@ -100,13 +135,24 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
             setIsLoading(false);
           })
           .catch((err) => {
+            if (
+              !isUsingFallback &&
+              sourcePlan.fallbackSrc &&
+              (isUnsupportedMediaPlayError(err) || Boolean(audioRef.current?.error))
+            ) {
+              pendingPlayAfterFallbackRef.current = true;
+              setFallbackForUrl(url);
+              setIsPlaying(false);
+              setIsLoading(true);
+              return;
+            }
             console.warn("Audio playback failed:", err);
             setIsPlaying(false);
             setIsLoading(false);
           });
       }
     },
-    [isPlaying, hasError]
+    [isPlaying, hasError, activeSrc, playbackRate, isUsingFallback, sourcePlan.fallbackSrc, url, instanceId]
   );
 
   const cycleSpeed = useCallback(
@@ -172,11 +218,29 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
 
   const handleLoadedMetadata = () => {
     if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
       const d = audioRef.current.duration;
       if (isFinite(d) && d > 0) {
         setDuration(d);
       }
     }
+  };
+
+  const handleCanPlay = () => {
+    if (!pendingPlayAfterFallbackRef.current || !audioRef.current) return;
+    pendingPlayAfterFallbackRef.current = false;
+    audioRef.current.playbackRate = playbackRate;
+    audioRef.current
+      .play()
+      .then(() => {
+        setIsPlaying(true);
+        setIsLoading(false);
+      })
+      .catch(() => {
+        // Autoplay policy may block deferred play on iOS; keep player ready for one tap
+        setIsPlaying(false);
+        setIsLoading(false);
+      });
   };
 
   const handleDurationChange = () => {
@@ -209,10 +273,32 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   };
 
   const handleError = () => {
-    setHasError(true);
+    if (!activeSrc) return;
+    if (!isUsingFallback && sourcePlan.fallbackSrc) {
+      setFallbackForUrl(url);
+      setIsPlaying(false);
+      if (!pendingPlayAfterFallbackRef.current) {
+        setIsLoading(false);
+      }
+      return;
+    }
+    pendingPlayAfterFallbackRef.current = false;
+    setErrorForUrl(url);
     setIsLoading(false);
     setIsPlaying(false);
   };
+
+  const handleRetry = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      pendingPlayAfterFallbackRef.current = false;
+      setErrorForUrl(null);
+      setCurrentTime(0);
+      setDuration(0);
+      setRetryNonce((prev) => prev + 1);
+    },
+    []
+  );
 
   const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
 
@@ -239,14 +325,29 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   if (hasError) {
     return (
       <div
-        className="flex items-center gap-2 p-2.5 rounded-xl text-[12px] opacity-80"
+        onClick={(e) => e.stopPropagation()}
+        className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl text-[12px] max-w-full"
         style={{
           background: isIncoming ? "var(--bg-pill)" : "rgba(255,255,255,0.15)",
           color: textColor,
         }}
       >
-        <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
-        <span className="truncate">Voice note unavailable</span>
+        <div className="flex items-center gap-2 min-w-0 opacity-85">
+          <AlertCircle className="w-4 h-4 shrink-0" style={{ color: "var(--label-red-text)" }} />
+          <span className="truncate">Voice note unavailable</span>
+        </div>
+        <button
+          type="button"
+          onClick={handleRetry}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium shrink-0 transition-opacity hover:opacity-80 cursor-pointer"
+          style={{
+            background: speedBtnBg,
+            color: speedBtnColor,
+          }}
+        >
+          <RotateCcw className="w-3 h-3 shrink-0" />
+          <span>Retry</span>
+        </button>
       </div>
     );
   }
@@ -340,14 +441,21 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
 
       {/* Hidden Native Audio Element */}
       <audio
+        key={`${activeSrc || "init"}-${retryNonce}`}
         ref={audioRef}
-        src={url}
+        src={activeSrc}
         preload="metadata"
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
+        onCanPlay={handleCanPlay}
         onDurationChange={handleDurationChange}
         onEnded={handleEnded}
-        onPlay={() => setIsPlaying(true)}
+        onPlay={() => {
+          if (audioRef.current) {
+            audioRef.current.playbackRate = playbackRate;
+          }
+          setIsPlaying(true);
+        }}
         onPause={() => setIsPlaying(false)}
         onError={handleError}
       />
