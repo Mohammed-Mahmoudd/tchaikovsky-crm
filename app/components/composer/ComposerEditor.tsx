@@ -19,6 +19,7 @@ import {
   KEY_ESCAPE_COMMAND,
   KEY_TAB_COMMAND,
   PASTE_COMMAND,
+  SKIP_DOM_SELECTION_TAG,
   TextNode,
   $createParagraphNode,
   $createTextNode,
@@ -29,6 +30,7 @@ import {
   $isParagraphNode,
   $isRangeSelection,
   $isTextNode,
+  $setSelection,
   $setTextFormat,
   type EditorState,
   type EditorThemeClasses,
@@ -87,7 +89,7 @@ export interface ComposerSnapshotMeta {
 
 export interface ComposerEditorHandle {
   focus: () => void;
-  clear: (opts?: { silent?: boolean }) => void;
+  clear: (opts?: { silent?: boolean; skipDomSelection?: boolean }) => void;
   setContent: (
     text: string,
     opts?: {
@@ -97,6 +99,7 @@ export interface ComposerEditorHandle {
       clearHistory?: boolean;
       parseFormatting?: boolean;
       silent?: boolean;
+      skipDomSelection?: boolean;
     }
   ) => void;
   insertText: (value: string) => void;
@@ -1165,19 +1168,31 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         clear: (opts) => {
           const editor = lexicalEditorRef.current;
           if (!editor) return;
+          const skipDomSelection = Boolean(opts?.skipDomSelection);
+          const updateTag = skipDomSelection
+            ? opts?.silent
+              ? [COMPOSER_PROGRAMMATIC_TAG, SKIP_DOM_SELECTION_TAG]
+              : SKIP_DOM_SELECTION_TAG
+            : opts?.silent
+              ? COMPOSER_PROGRAMMATIC_TAG
+              : undefined;
           editor.update(
             () => {
               const root = $getRoot();
               root.clear();
               const para = $createParagraphNode();
               root.append(para);
-              para.select();
-              const sel = $getSelection();
-              if ($isRangeSelection(sel)) {
-                sel.setFormat(0);
+              if (skipDomSelection) {
+                $setSelection(null);
+              } else {
+                para.select();
+                const sel = $getSelection();
+                if ($isRangeSelection(sel)) {
+                  sel.setFormat(0);
+                }
               }
             },
-            opts?.silent ? { tag: COMPOSER_PROGRAMMATIC_TAG } : undefined
+            updateTag ? { tag: updateTag } : undefined
           );
           editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
         },
@@ -1188,6 +1203,14 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
             typeof opts?.parseFormatting === "boolean"
               ? opts.parseFormatting
               : supportsFormattingRef.current;
+          const skipDomSelection = Boolean(opts?.skipDomSelection);
+          const updateTag = skipDomSelection
+            ? opts?.silent
+              ? [COMPOSER_PROGRAMMATIC_TAG, SKIP_DOM_SELECTION_TAG]
+              : SKIP_DOM_SELECTION_TAG
+            : opts?.silent
+              ? COMPOSER_PROGRAMMATIC_TAG
+              : undefined;
           editor.update(
             () => {
               const root = $getRoot();
@@ -1197,10 +1220,14 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
               if (!normalized) {
                 const para = $createParagraphNode();
                 root.append(para);
-                para.select();
-                const sel = $getSelection();
-                if ($isRangeSelection(sel)) {
-                  sel.setFormat(0);
+                if (skipDomSelection) {
+                  $setSelection(null);
+                } else {
+                  para.select();
+                  const sel = $getSelection();
+                  if ($isRangeSelection(sel)) {
+                    sel.setFormat(0);
+                  }
                 }
                 return;
               }
@@ -1236,7 +1263,9 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
                 lastPara = para;
               }
 
-              if (lastPara) {
+              if (skipDomSelection) {
+                $setSelection(null);
+              } else if (lastPara) {
                 lastPara.selectEnd();
                 const sel = $getSelection();
                 if ($isRangeSelection(sel)) {
@@ -1244,14 +1273,16 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
                 }
               }
             },
-            opts?.silent ? { tag: COMPOSER_PROGRAMMATIC_TAG } : undefined
+            updateTag ? { tag: updateTag } : undefined
           );
 
           if (opts?.clearHistory) {
             editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
           }
           requestAnimationFrame(() => {
-            scrollCaretIntoView(editor);
+            if (!skipDomSelection) {
+              scrollCaretIntoView(editor);
+            }
             const rootEl = editor.getRootElement();
             if (rootEl && rootEl.scrollHeight >= 52 && rootEl.textContent?.trim()) {
               onWrapMultilineRef.current?.();

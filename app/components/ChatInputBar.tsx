@@ -53,6 +53,10 @@ import {
   getAssignedBannerConversationKey,
   shouldShowAssignedReplyBanner,
 } from "../utils/assignedReplyBanner";
+import {
+  blurActiveTextInput,
+  canAutoFocusChatComposerInBrowser,
+} from "../utils/mobileViewport";
 import type { LeadAgentScope } from "../utils/followupAgent";
 import type { ComposerAgentId } from "../utils/composerAgent";
 import { EMPTY_COMPOSER_FORMAT, detectSlashTrigger } from "../utils/composerCodec";
@@ -827,6 +831,17 @@ export const ChatInputBar = React.memo(function ChatInputBar({
       pendingDraftRef.current = null;
     }
 
+    const switchedChat = lastFocusedChatIdRef.current !== chatId;
+    lastFocusedChatIdRef.current = chatId;
+    const allowAutoFocusOnOpen = canAutoFocusChatComposerInBrowser();
+    const shouldFocusOnOpen =
+      switchedChat &&
+      isActiveView &&
+      !isReadOnly &&
+      canSendMessages &&
+      allowAutoFocusOnOpen;
+    const shouldFocusAfterHydrate = (exitedEditMode && !switchedChat) || shouldFocusOnOpen;
+
     setHasWrappedMultiline(false);
     if (savedDraft && savedDraft.text.trim()) {
       editorRef.current?.setContent(savedDraft.text, {
@@ -836,27 +851,23 @@ export const ChatInputBar = React.memo(function ChatInputBar({
         clearHistory: true,
         parseFormatting: supportsFormatting,
         silent: true,
+        skipDomSelection: !shouldFocusAfterHydrate,
       });
     } else {
-      editorRef.current?.clear({ silent: true });
+      editorRef.current?.clear({
+        silent: true,
+        skipDomSelection: !shouldFocusAfterHydrate,
+      });
     }
-
-    const switchedChat = lastFocusedChatIdRef.current !== chatId;
-    lastFocusedChatIdRef.current = chatId;
 
     if (exitedEditMode && !switchedChat) {
       requestAnimationFrame(() => {
         editorRef.current?.focus();
       });
-    } else if (
-      switchedChat &&
-      isActiveView &&
-      !isReadOnly &&
-      canSendMessages &&
-      typeof window !== "undefined" &&
-      window.innerWidth >= 768
-    ) {
+    } else if (shouldFocusOnOpen) {
       editorRef.current?.focus();
+    } else if (switchedChat && !allowAutoFocusOnOpen) {
+      blurActiveTextInput();
     }
   }, [
     chatId,

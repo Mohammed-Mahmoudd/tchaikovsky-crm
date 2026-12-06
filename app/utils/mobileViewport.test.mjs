@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { computeMobileKeyboardViewport } from "./mobileViewport.ts";
+import {
+  computeMobileKeyboardViewport,
+  shouldAutoFocusChatComposer,
+} from "./mobileViewport.ts";
 
 test("mobileViewport: resting mobile viewport reports keyboard closed", () => {
   const state = computeMobileKeyboardViewport(
@@ -122,5 +125,38 @@ test("mobileViewport: resets baseline cleanly on device rotation", () => {
   assert.equal(landscape.isKeyboardOpen, false);
   assert.equal(landscape.keyboardInset, 0);
   assert.equal(landscape.nextBaseline.maxHeight, 390);
+});
+
+test("mobileViewport: disables chat composer auto-focus on mobile phones (portrait, landscape, and desktop-site mode) while keeping desktop enabled", () => {
+  // Portrait phone
+  assert.equal(
+    shouldAutoFocusChatComposer({ innerWidth: 390, isCoarseTouchOnly: true }),
+    false
+  );
+  // Narrow viewport regardless of pointer
+  assert.equal(
+    shouldAutoFocusChatComposer({ innerWidth: 640, isCoarseTouchOnly: false }),
+    false
+  );
+  // Landscape phone (>= 768px wide, touch-only coarse pointer)
+  assert.equal(
+    shouldAutoFocusChatComposer({ innerWidth: 844, isCoarseTouchOnly: true }),
+    false
+  );
+  // Mobile browser with "Desktop site" enabled (980px wide, touch-only coarse pointer)
+  assert.equal(
+    shouldAutoFocusChatComposer({ innerWidth: 980, isCoarseTouchOnly: true }),
+    false
+  );
+  // Standard desktop / laptop (including touchscreen laptops with fine primary pointer)
+  assert.equal(
+    shouldAutoFocusChatComposer({ innerWidth: 1280, isCoarseTouchOnly: false }),
+    true
+  );
+  // Desktop split-pane at exact md breakpoint
+  assert.equal(
+    shouldAutoFocusChatComposer({ innerWidth: 768, isCoarseTouchOnly: false }),
+    true
+  );
 });
 

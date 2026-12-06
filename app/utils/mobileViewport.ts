@@ -58,3 +58,50 @@ export function computeMobileKeyboardViewport(
   };
 }
 
+export interface AutoFocusEnvironment {
+  innerWidth: number;
+  isCoarseTouchOnly: boolean;
+}
+
+/**
+ * Decides whether opening/switching a conversation should auto-focus the chat composer.
+ * Returns false on mobile phones (viewport < 768px or touch-first `(hover: none) and (pointer: coarse)`
+ * covering landscape phones and mobile "Desktop site" mode), while preserving desktop auto-focus
+ * (including touchscreen laptops whose primary pointer is fine with hover).
+ */
+export function shouldAutoFocusChatComposer(env: AutoFocusEnvironment): boolean {
+  if (env.innerWidth < 768) return false;
+  if (env.isCoarseTouchOnly) return false;
+  return true;
+}
+
+export function canAutoFocusChatComposerInBrowser(): boolean {
+  if (typeof window === "undefined") return false;
+  const isCoarseTouchOnly =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+  return shouldAutoFocusChatComposer({
+    innerWidth: window.innerWidth,
+    isCoarseTouchOnly,
+  });
+}
+
+/**
+ * Dismisses any currently focused text input/contentEditable (e.g. mobile search bar)
+ * so opening a conversation on mobile starts with the virtual keyboard closed.
+ */
+export function blurActiveTextInput(): void {
+  if (typeof document === "undefined") return;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) return;
+  const tag = active.tagName;
+  if (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    active.isContentEditable
+  ) {
+    active.blur();
+  }
+}
+

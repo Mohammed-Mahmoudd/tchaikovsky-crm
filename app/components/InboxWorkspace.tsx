@@ -64,6 +64,10 @@ import { ChatMessageRow } from "./ChatMessageRow";
 import { fetchWithApiFallback } from "../utils/apiBase";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 import { useMobileKeyboardViewport } from "../hooks/useMobileKeyboardViewport";
+import {
+  blurActiveTextInput,
+  canAutoFocusChatComposerInBrowser,
+} from "../utils/mobileViewport";
 
 const ChatInputBar = dynamic(
   () => import("./ChatInputBar").then((mod) => mod.ChatInputBar),
@@ -2130,6 +2134,9 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
 
   const handleSelectConv = useCallback(
     (id: string) => {
+      if (!canAutoFocusChatComposerInBrowser()) {
+        blurActiveTextInput();
+      }
       setActiveChatId(id);
       setMobileView("chat");
       setShowDetailsPanel(false);
