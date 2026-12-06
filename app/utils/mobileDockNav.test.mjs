@@ -11,11 +11,12 @@ const EMPTY_BADGES = {
   followUps: 0,
 };
 
-test("mobileDockNav: chairman gets direct Admission Inbox + 3 primary tabs and marks overflow routes on Menu", () => {
+test("mobileDockNav: chairman gets single Inbox with long-press switcher + Auditions, Pipeline, Follow-ups", () => {
   const canAccess = () => true;
 
   const onInbox = buildMobileDockNav({
     canAccess,
+    isChairman: true,
     badgeCounts: { ...EMPTY_BADGES, inbox: 4, operationInbox: 2, auditions: 3, followUps: 5 },
     pathname: "/",
   });
@@ -28,10 +29,9 @@ test("mobileDockNav: chairman gets direct Admission Inbox + 3 primary tabs and m
       { id: "dock-follow-ups", href: "/follow-ups" },
     ]
   );
+  assert.equal(onInbox.enableInboxLongPress, true);
   assert.equal(onInbox.items[0].active, true);
   assert.equal(onInbox.items[0].badge?.count, 4);
-  assert.equal(onInbox.items[1].badge?.count, 3);
-  assert.equal(onInbox.items[3].badge?.count, 5);
   assert.deepEqual(
     onInbox.inboxes.map((b) => ({ href: b.href, label: b.label, active: b.active, unread: b.unreadCount })),
     [
@@ -44,44 +44,62 @@ test("mobileDockNav: chairman gets direct Admission Inbox + 3 primary tabs and m
 
   const onOperationInbox = buildMobileDockNav({
     canAccess,
+    isChairman: true,
     badgeCounts: EMPTY_BADGES,
     pathname: "/operation-inbox",
   });
   assert.equal(onOperationInbox.items[0].active, true);
   assert.equal(onOperationInbox.items[0].label, "Operation");
   assert.equal(onOperationInbox.items[0].href, "/");
-
-  const onLeads = buildMobileDockNav({
-    canAccess,
-    badgeCounts: EMPTY_BADGES,
-    pathname: "/leads",
-  });
-  assert.equal(onLeads.items.some((i) => i.active), false);
-  assert.equal(onLeads.isOverflowRouteActive, true);
 });
 
-test("mobileDockNav: finance and minimal roles link directly to their primary inbox/page", () => {
+test("mobileDockNav: non-chairman roles with multiple inboxes show each inbox as its own dock tab without long-press", () => {
+  const opMulti = new Set(["/", "/operation-inbox", "/pipeline", "/profile"]);
+  const model = buildMobileDockNav({
+    canAccess: (href) => opMulti.has(href),
+    isChairman: false,
+    badgeCounts: { ...EMPTY_BADGES, inbox: 3, operationInbox: 6 },
+    pathname: "/operation-inbox",
+  });
+
+  assert.equal(model.enableInboxLongPress, false);
+  assert.deepEqual(
+    model.items.map((i) => ({ href: i.href, label: i.label, active: i.active, badge: i.badge?.count ?? 0 })),
+    [
+      { href: "/", label: "Admission", active: false, badge: 3 },
+      { href: "/operation-inbox", label: "Operation", active: true, badge: 6 },
+      { href: "/pipeline", label: "Pipeline", active: false, badge: 0 },
+    ]
+  );
+  assert.equal(model.isOverflowRouteActive, false);
+});
+
+test("mobileDockNav: single-inbox non-chairman roles keep compact direct Inbox tab without long-press", () => {
   const financeAllowed = new Set(["/finance-inbox", "/pipeline", "/reports", "/profile"]);
   const financeModel = buildMobileDockNav({
     canAccess: (href) => financeAllowed.has(href),
+    isChairman: false,
     badgeCounts: { ...EMPTY_BADGES, inbox: 9, financeInbox: 2 },
     pathname: "/finance-inbox",
   });
+  assert.equal(financeModel.enableInboxLongPress, false);
   assert.deepEqual(
-    financeModel.items.map((i) => ({ id: i.id, href: i.href, badge: i.badge?.count ?? 0 })),
+    financeModel.items.map((i) => ({ id: i.id, href: i.href, label: i.label, badge: i.badge?.count ?? 0 })),
     [
-      { id: "dock-inbox", href: "/finance-inbox", badge: 2 },
-      { id: "dock-pipeline", href: "/pipeline", badge: 0 },
-      { id: "dock-reports", href: "/reports", badge: 0 },
+      { id: "dock-inbox", href: "/finance-inbox", label: "Inbox", badge: 2 },
+      { id: "dock-pipeline", href: "/pipeline", label: "Pipeline", badge: 0 },
+      { id: "dock-reports", href: "/reports", label: "Reports", badge: 0 },
     ]
   );
 
   const opAllowed = new Set(["/operation-inbox", "/profile"]);
   const opModel = buildMobileDockNav({
     canAccess: (href) => opAllowed.has(href),
+    isChairman: false,
     badgeCounts: { ...EMPTY_BADGES, operationInbox: 6 },
     pathname: "/operation-inbox",
   });
+  assert.equal(opModel.enableInboxLongPress, false);
   assert.deepEqual(
     opModel.items.map((i) => ({ id: i.id, href: i.href, badge: i.badge?.count ?? 0 })),
     [

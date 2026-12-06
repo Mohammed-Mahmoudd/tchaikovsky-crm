@@ -15,7 +15,7 @@ import {
   User,
   Wallet,
 } from "lucide-react";
-import { useAuth, canAccessRoute } from "./AuthProvider";
+import { useAuth, canAccessRoute, normalizeRole } from "./AuthProvider";
 import { useCRM } from "../context/CRMContext";
 import { useSidebarLayout } from "./SidebarLayoutContext";
 import {
@@ -325,6 +325,7 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
     () =>
       buildMobileDockNav({
         canAccess: (href) => canAccessRoute(user, href),
+        isChairman: normalizeRole(user?.role) === "chairman",
         badgeCounts,
         pathname,
       }),
@@ -333,12 +334,12 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
 
   if (isMdUp) return null;
 
-  const hasMultipleInboxes = dockModel.inboxes.length > 1;
+  const hasLongPressInboxMenu = dockModel.enableInboxLongPress;
   const isMenuHighlighted = isMenuOpen || dockModel.isOverflowRouteActive;
   const menuLabel = dockModel.isOverflowRouteActive ? getOverflowPageTitle(pathname) : "Menu";
 
   const handleInboxPointerDown = (e: React.PointerEvent<HTMLAnchorElement>) => {
-    if (!hasMultipleInboxes) return;
+    if (!hasLongPressInboxMenu) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
     suppressNextInboxClickRef.current = false;
@@ -378,8 +379,8 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
       }}
     >
       <div ref={dockContainerRef} className="relative flex flex-col items-center max-w-full">
-        {/* Compact Multi-Inbox Menu Container anchored directly above the Inbox button */}
-        {isInboxMenuOpen && hasMultipleInboxes && (
+        {/* Compact Multi-Inbox Menu Container anchored directly above Inbox (Chairman only) */}
+        {isInboxMenuOpen && hasLongPressInboxMenu && (
           <div
             role="menu"
             aria-label="Choose inbox"
@@ -433,10 +434,10 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
           }}
         >
           {dockModel.items.map((item) => {
-            const isInboxItem = item.id === "dock-inbox";
+            const isInboxItem = item.id === "dock-inbox" && hasLongPressInboxMenu;
             const accessibleLabel = item.badge
-              ? `${item.label} (${item.badge.count})${isInboxItem && hasMultipleInboxes ? " — Hold to switch inbox" : ""}`
-              : `${item.label}${isInboxItem && hasMultipleInboxes ? " — Hold to switch inbox" : ""}`;
+              ? `${item.label} (${item.badge.count})${isInboxItem ? " — Hold to switch inbox" : ""}`
+              : `${item.label}${isInboxItem ? " — Hold to switch inbox" : ""}`;
             return (
               <Link
                 key={item.id}
@@ -451,7 +452,7 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
                 onPointerCancel={isInboxItem ? cancelLongPressTimer : undefined}
                 onPointerLeave={isInboxItem ? cancelLongPressTimer : undefined}
                 onContextMenu={
-                  isInboxItem && hasMultipleInboxes
+                  isInboxItem
                     ? (e) => {
                         e.preventDefault();
                       }
@@ -473,7 +474,7 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
                   setInboxMenuOpenPath(null);
                 }}
                 style={
-                  isInboxItem && hasMultipleInboxes
+                  isInboxItem
                     ? {
                         WebkitTouchCallout: "none",
                         WebkitUserSelect: "none",

@@ -25,8 +25,10 @@ export interface MobileDockItem {
 
 export interface MobileDockModel {
   items: MobileDockItem[];
-  /** Accessible inboxes for long-press quick switching (Admission, Operation, Finance). */
+  /** Accessible inboxes shown in the Chairman-only long-press inbox menu. */
   inboxes: MobileInboxOption[];
+  /** True only for Chairman when 2+ inboxes are accessible (long-press switcher enabled). */
+  enableInboxLongPress: boolean;
   /** True when the active route lives inside the Menu drawer rather than the primary dock pills. */
   isOverflowRouteActive: boolean;
 }
@@ -44,16 +46,21 @@ function positiveBadge(count: number, tone: SidebarBadgeTone): SidebarBadge | un
 
 /**
  * Builds the compact, role-aware primary route list (up to 4 direct links) for the
- * floating mobile bottom dock. The Inbox tab links directly to the user's primary inbox
- * (Admission `/` when accessible, else Operation or Finance); secondary inboxes and all
- * additional routes remain accessible in the Menu drawer.
+ * floating mobile bottom dock.
+ * - Chairman: collapses multiple inboxes into one Inbox tab (short tap -> Admission `/`,
+ *   long press -> vertical inbox switcher menu above Inbox) to keep Auditions, Pipeline,
+ *   and Follow-ups directly on the dock.
+ * - All other roles: renders each accessible inbox directly as its own dock tab alongside
+ *   Auditions, Pipeline, etc. (no long-press switcher).
  */
 export function buildMobileDockNav({
   canAccess,
+  isChairman,
   badgeCounts,
   pathname,
 }: {
   canAccess: (href: string) => boolean;
+  isChairman: boolean;
   badgeCounts: SidebarBadgeCounts;
   pathname: string;
 }): MobileDockModel {
@@ -101,50 +108,75 @@ export function buildMobileDockNav({
       active: isDockRouteActive(pathname, entry.href),
     }));
 
-  const hasAnyInbox = inboxes.length > 0;
+  const enableInboxLongPress = isChairman && inboxes.length > 1;
 
-  if (hasAnyInbox) {
-    const primaryInboxHref = canAdmissions
-      ? "/"
-      : canOperation
-        ? "/operation-inbox"
-        : "/finance-inbox";
+  if (inboxes.length > 0) {
+    if (enableInboxLongPress) {
+      const primaryInboxHref = canAdmissions
+        ? "/"
+        : canOperation
+          ? "/operation-inbox"
+          : "/finance-inbox";
 
-    const isOnAdmissions = canAdmissions && isDockRouteActive(pathname, "/");
-    const isOnOperation = canOperation && isDockRouteActive(pathname, "/operation-inbox");
-    const isOnFinance = canFinance && isDockRouteActive(pathname, "/finance-inbox");
-    const isInboxActive = isOnAdmissions || isOnOperation || isOnFinance;
+      const isOnAdmissions = canAdmissions && isDockRouteActive(pathname, "/");
+      const isOnOperation = canOperation && isDockRouteActive(pathname, "/operation-inbox");
+      const isOnFinance = canFinance && isDockRouteActive(pathname, "/finance-inbox");
+      const isInboxActive = isOnAdmissions || isOnOperation || isOnFinance;
 
-    const inboxUnread =
-      primaryInboxHref === "/"
-        ? Math.max(0, badgeCounts.inbox)
-        : primaryInboxHref === "/operation-inbox"
-          ? Math.max(0, badgeCounts.operationInbox)
-          : Math.max(0, badgeCounts.financeInbox ?? 0);
+      const inboxUnread =
+        primaryInboxHref === "/"
+          ? Math.max(0, badgeCounts.inbox)
+          : primaryInboxHref === "/operation-inbox"
+            ? Math.max(0, badgeCounts.operationInbox)
+            : Math.max(0, badgeCounts.financeInbox ?? 0);
 
-    const inboxLabel = isOnOperation
-      ? "Operation"
-      : isOnFinance
-        ? "Finance"
-        : "Inbox";
-    const inboxIcon: SidebarIconKey = isOnOperation
-      ? "operation-inbox"
-      : isOnFinance
-        ? "finance-inbox"
-        : primaryInboxHref === "/operation-inbox"
-          ? "operation-inbox"
-          : primaryInboxHref === "/finance-inbox"
-            ? "finance-inbox"
-            : "inbox";
+      const inboxLabel = isOnOperation
+        ? "Operation"
+        : isOnFinance
+          ? "Finance"
+          : "Inbox";
+      const inboxIcon: SidebarIconKey = isOnOperation
+        ? "operation-inbox"
+        : isOnFinance
+          ? "finance-inbox"
+          : primaryInboxHref === "/operation-inbox"
+            ? "operation-inbox"
+            : primaryInboxHref === "/finance-inbox"
+              ? "finance-inbox"
+              : "inbox";
 
-    items.push({
-      id: "dock-inbox",
-      href: primaryInboxHref,
-      label: inboxLabel,
-      icon: inboxIcon,
-      active: isInboxActive,
-      badge: positiveBadge(inboxUnread, "banner"),
-    });
+      items.push({
+        id: "dock-inbox",
+        href: primaryInboxHref,
+        label: inboxLabel,
+        icon: inboxIcon,
+        active: isInboxActive,
+        badge: positiveBadge(inboxUnread, "banner"),
+      });
+    } else if (inboxes.length === 1) {
+      const single = inboxes[0];
+      items.push({
+        id: "dock-inbox",
+        href: single.href,
+        label: "Inbox",
+        icon: single.icon,
+        active: single.active,
+        badge: positiveBadge(single.unreadCount, "banner"),
+      });
+    } else {
+      // Non-Chairman roles with multiple inboxes display each accessible inbox as a direct tab
+      for (const inbox of inboxes) {
+        if (items.length >= 4) break;
+        items.push({
+          id: `dock-${inbox.id}`,
+          href: inbox.href,
+          label: inbox.label,
+          icon: inbox.icon,
+          active: inbox.active,
+          badge: positiveBadge(inbox.unreadCount, "banner"),
+        });
+      }
+    }
   }
 
   const workCandidates: Array<{
@@ -221,6 +253,7 @@ export function buildMobileDockNav({
   return {
     items,
     inboxes,
+    enableInboxLongPress,
     isOverflowRouteActive,
   };
 }
