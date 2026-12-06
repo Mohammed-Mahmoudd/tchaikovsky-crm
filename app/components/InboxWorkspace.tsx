@@ -68,8 +68,6 @@ import {
   blurActiveTextInput,
   canAutoFocusChatComposerInBrowser,
 } from "../utils/mobileViewport";
-import { buildAccessibleInboxes } from "../utils/mobileDockNav";
-import { markTeamSidebarNavigation } from "../utils/teamAuditNav";
 
 const ChatInputBar = dynamic(
   () => import("./ChatInputBar").then((mod) => mod.ChatInputBar),
@@ -526,25 +524,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     whatsappStatuses,
     whatsappStatusLoaded,
     refreshWhatsAppStatuses,
-    badgeCounts,
   } = useCRM();
   const { searchQuery, setSearchQuery } = useCRMSearch();
-
-  const currentInboxPath =
-    inboxMode === "operation"
-      ? "/operation-inbox"
-      : inboxMode === "finance"
-      ? "/finance-inbox"
-      : "/";
-  const mobileInboxes = useMemo(
-    () =>
-      buildAccessibleInboxes({
-        canAccess: (href) => canAccessRoute(user, href),
-        badgeCounts,
-        pathname: currentInboxPath,
-      }),
-    [user, badgeCounts, currentInboxPath]
-  );
 
   const activeLabelScope = getLabelScopeForInbox(inboxMode);
   const labels = activeLabelScope === "finance" ? financeLabels : defaultLabels;
@@ -2580,8 +2561,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         style={{ background: "var(--bg-card)", borderRight: "1px solid var(--border-main)" }}
       >
         <div className="px-3 md:px-3.5 py-2 md:py-3 space-y-1.5 md:space-y-2 shrink-0" style={{ borderBottom: "1px solid var(--border-main)" }}>
-          {/* Row 1 (Desktop): Title, Count, and Primary Action */}
-          <div className={`${mobileInboxes.length > 1 ? "hidden md:flex" : "flex"} items-center justify-between gap-2`}>
+          {/* Row 1: Title, Count, and Primary Action (visible on both mobile & desktop) */}
+          <div className="flex items-center justify-between gap-2">
             <h1 className="text-[15px] font-bold flex items-center gap-1.5 min-w-0" style={{ color: "var(--text-primary)" }}>
               <span className="truncate">{inboxTitle}</span>
               <span
@@ -2625,81 +2606,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </button>
             )}
           </div>
-
-          {/* Row 1 (Mobile multi-inbox): Instant 1-tap Segmented Switcher (Admission | Operation | Finance) */}
-          {mobileInboxes.length > 1 && (
-            <div className="md:hidden flex items-center gap-1.5">
-              <div
-                role="tablist"
-                aria-label="Switch inbox"
-                className="flex-1 min-w-0 inline-flex items-center p-[2px] rounded-lg"
-                style={{
-                  background: "var(--bg-pill)",
-                  border: "1px solid var(--border-input)",
-                }}
-              >
-                {mobileInboxes.map((inbox) => (
-                  <Link
-                    key={inbox.id}
-                    href={inbox.href}
-                    role="tab"
-                    aria-selected={inbox.active}
-                    onClick={() => {
-                      markTeamSidebarNavigation();
-                    }}
-                    className={`flex-1 min-w-0 h-[28px] px-1.5 rounded-[6px] inline-flex items-center justify-center gap-1 text-[11.5px] transition-all select-none ${
-                      inbox.active ? "font-semibold shadow-xs" : "font-medium"
-                    }`}
-                    style={
-                      inbox.active
-                        ? { background: "var(--bg-card)", color: "var(--text-primary)" }
-                        : { color: "var(--text-secondary)" }
-                    }
-                  >
-                    <span className="truncate">{inbox.label}</span>
-                    {inbox.unreadCount > 0 && (
-                      <span
-                        className="inline-flex items-center justify-center min-w-[16px] h-[15px] px-1 text-[9px] font-bold leading-none tabular-nums rounded-full shrink-0"
-                        style={
-                          inbox.active
-                            ? { background: "var(--bg-banner)", color: "#ffffff" }
-                            : { background: "var(--bg-selected)", color: "var(--bg-banner)" }
-                        }
-                      >
-                        {inbox.unreadCount > 99 ? "99+" : inbox.unreadCount}
-                      </span>
-                    )}
-                  </Link>
-                ))}
-              </div>
-
-              {isDedicatedWaInbox && !isReadOnly && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpChatPhone("");
-                    setOpChatName("");
-                    setOpChatBranch("");
-                    setOpChatAgent(
-                      ((isOperationInbox && isOperation) || (isFinanceInbox && isFinance)) && user?.name
-                        ? user.name
-                        : "Unassigned"
-                    );
-                    setOpChatNotes("");
-                    setOpChatError(null);
-                    setShowNewOpChatModal(true);
-                  }}
-                  title={`Start new ${inboxAccountLabel} WhatsApp chat`}
-                  aria-label={`Start new ${inboxAccountLabel} WhatsApp chat`}
-                  className="h-[32px] px-2 rounded-lg text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90 cursor-pointer shrink-0"
-                  style={{ background: "var(--bg-banner)" }}
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>New</span>
-                </button>
-              )}
-            </div>
-          )}
 
           {/* Row 2: Mobile inline Search + Labels + Dates on one compact line; Desktop keeps full 2-column Labels + Dates */}
           <div className="relative flex items-center gap-1.5">
@@ -3515,7 +3421,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         <div
           ref={convListScrollRef}
           onScroll={handleConvListScroll}
-          className="flex-1 min-h-0 overflow-y-auto relative"
+          className="flex-1 min-h-0 overflow-y-auto relative mobile-dock-pad"
         >
           {filteredConversations.length === 0 ? (
             crmLoading && conversations.length === 0 ? (

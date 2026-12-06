@@ -2563,7 +2563,7 @@ function TeamActivitiesPageInner() {
       {/* ── MAIN PAGE (LEFT / CENTER): Selected Agent's Activities & Leads ── */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto"
+        className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto mobile-dock-pad"
         style={{ background: 'var(--bg-page)', color: 'var(--text-primary)', WebkitOverflowScrolling: 'touch' }}
       >
         {/* ── Space on Left, Right & Top Container ── */}
@@ -5248,7 +5248,7 @@ function TeamActivitiesPageInner() {
 
         {/* Scrollable Staff List */}
         <div
-          className="flex-1 min-h-0 overflow-y-auto"
+          className="flex-1 min-h-0 overflow-y-auto mobile-dock-pad"
           style={{ WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}
         >
           {/* Pinned Team-Wide Summary Row */}

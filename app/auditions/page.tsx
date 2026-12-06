@@ -2383,7 +2383,7 @@ function AuditionsPageInner() {
 
       {/* Calendar Views: Month (Weeks × Days) | Week | Day */}
       <div
-        className="flex-1 min-h-0 overflow-auto"
+        className="flex-1 min-h-0 overflow-auto mobile-dock-pad"
         style={{
           WebkitOverflowScrolling: 'touch',
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',

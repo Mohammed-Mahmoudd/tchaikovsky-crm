@@ -626,7 +626,7 @@ export default function ProfilePage() {
 
   return (
     <div
-      className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto"
+      className="flex-1 flex flex-col min-w-0 min-h-0 overflow-y-auto mobile-dock-pad"
       style={{
         background: "var(--bg-page)",
         color: "var(--text-primary)",

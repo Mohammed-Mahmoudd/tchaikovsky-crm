@@ -514,7 +514,7 @@ export default function FollowUpsPage() {
 
       {/* Main List */}
       <div
-        className="flex-1 min-h-0 overflow-y-auto px-4 md:px-6 py-4 space-y-6"
+        className="flex-1 min-h-0 overflow-y-auto px-4 md:px-6 py-4 space-y-6 mobile-dock-pad"
         style={{
           WebkitOverflowScrolling: 'touch',
           paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
