@@ -29,6 +29,7 @@ import {
 import { matchesAssignedBranch } from '../utils/branchScope';
 import { getTeamReturnBannerInfo, navigateBackToTeamActivities } from '../utils/teamAuditNav';
 import { useMobileBackLayer } from '../hooks/useMobileBackLayer';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import {
   buildRemoveAuditionPatch,
   collectSlotLocalKeys,
@@ -457,7 +458,7 @@ function BranchFilterPopover({
             return !prev;
           });
         }}
-        className="h-[34px] sm:h-[28px] px-2.5 text-[11px] font-medium rounded-[6px] flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:opacity-80"
+        className="h-[30px] sm:h-[28px] px-2.5 text-[11px] font-medium rounded-[6px] flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:opacity-80"
         style={{
           background: 'var(--bg-pill)',
           border: '1px solid var(--border-input)',
@@ -759,7 +760,7 @@ function AgentFilterPopover({
             return !prev;
           });
         }}
-        className="h-[34px] sm:h-[28px] px-2.5 text-[11px] font-medium rounded-[6px] flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:opacity-80"
+        className="h-[30px] sm:h-[28px] px-2.5 text-[11px] font-medium rounded-[6px] flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:opacity-80"
         style={{
           background: 'var(--bg-pill)',
           border: '1px solid var(--border-input)',
@@ -1077,24 +1078,29 @@ function AuditionsPageInner() {
     }
     return new Date();
   });
+  const isDesktopMdUp = useMediaQuery('(min-width: 768px)', true);
   const [viewMode, setViewMode] = useState<CalendarViewMode>(() => {
     if (typeof window === 'undefined') return 'week';
     const isNarrow = window.innerWidth < 768;
     try {
       const saved = localStorage.getItem(isNarrow ? 'audition_view_mode_mobile' : 'audition_view_mode');
-      if (saved === 'month' || saved === 'week' || saved === 'day') return saved;
+      if (saved === 'month' || saved === 'week' || (isNarrow && saved === 'day')) return saved;
     } catch {}
     return isNarrow ? 'day' : 'week';
   });
 
+  // Desktop (>= 768px) strictly supports Month | Week; Day view is mobile-only (< 768px).
+  const effectiveViewMode: CalendarViewMode =
+    isDesktopMdUp && viewMode === 'day' ? 'week' : viewMode;
+
   const handleSelectViewMode = useCallback((mode: CalendarViewMode) => {
     setViewMode(mode);
     try {
-      const key =
-        typeof window !== 'undefined' && window.innerWidth < 768
-          ? 'audition_view_mode_mobile'
-          : 'audition_view_mode';
-      localStorage.setItem(key, mode);
+      const isNarrow = typeof window !== 'undefined' && window.innerWidth < 768;
+      const key = isNarrow ? 'audition_view_mode_mobile' : 'audition_view_mode';
+      if (isNarrow || mode !== 'day') {
+        localStorage.setItem(key, mode);
+      }
     } catch {}
   }, []);
   const [selectedBranchState, setSelectedBranchState] = useState<string>(() => {
@@ -1593,10 +1599,10 @@ function AuditionsPageInner() {
   const monthDays = useMemo(() => getMonthDays(currentDate), [currentDate]);
 
   const activePeriodDays = useMemo(() => {
-    if (viewMode === 'month') return monthDays;
-    if (viewMode === 'day') return [currentDate];
+    if (effectiveViewMode === 'month') return monthDays;
+    if (effectiveViewMode === 'day') return [currentDate];
     return weekDays;
-  }, [viewMode, monthDays, weekDays, currentDate]);
+  }, [effectiveViewMode, monthDays, weekDays, currentDate]);
 
   const handledDeepLinkIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1645,37 +1651,37 @@ function AuditionsPageInner() {
 
   const handlePrev = useCallback(() => {
     setCurrentDate(d => {
-      if (viewMode === 'month') {
+      if (effectiveViewMode === 'month') {
         return new Date(d.getFullYear(), d.getMonth() - 1, 1);
       }
-      if (viewMode === 'day') {
+      if (effectiveViewMode === 'day') {
         return addDays(d, -1);
       }
       return addDays(d, -7);
     });
-  }, [viewMode]);
+  }, [effectiveViewMode]);
 
   const handleNext = useCallback(() => {
     setCurrentDate(d => {
-      if (viewMode === 'month') {
+      if (effectiveViewMode === 'month') {
         return new Date(d.getFullYear(), d.getMonth() + 1, 1);
       }
-      if (viewMode === 'day') {
+      if (effectiveViewMode === 'day') {
         return addDays(d, 1);
       }
       return addDays(d, 7);
     });
-  }, [viewMode]);
+  }, [effectiveViewMode]);
 
   const handleGoCurrent = useCallback(() => {
     setCurrentDate(new Date());
   }, []);
 
   const periodSubtitle = useMemo(() => {
-    if (viewMode === 'month') {
+    if (effectiveViewMode === 'month') {
       return currentDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     }
-    if (viewMode === 'day') {
+    if (effectiveViewMode === 'day') {
       return currentDate.toLocaleDateString('en-US', {
         weekday: 'long',
         month: 'short',
@@ -1684,14 +1690,14 @@ function AuditionsPageInner() {
       });
     }
     return formatRangeLabel(weekStart, weekEnd);
-  }, [viewMode, currentDate, weekStart, weekEnd]);
+  }, [effectiveViewMode, currentDate, weekStart, weekEnd]);
 
   const currentPeriodLabel =
-    viewMode === 'month' ? 'This Month' : viewMode === 'day' ? 'Today' : 'This Week';
+    effectiveViewMode === 'month' ? 'This Month' : effectiveViewMode === 'day' ? 'Today' : 'This Week';
   const prevPeriodLabel =
-    viewMode === 'month' ? 'Previous Month' : viewMode === 'day' ? 'Previous Day' : 'Previous Week';
+    effectiveViewMode === 'month' ? 'Previous Month' : effectiveViewMode === 'day' ? 'Previous Day' : 'Previous Week';
   const nextPeriodLabel =
-    viewMode === 'month' ? 'Next Month' : viewMode === 'day' ? 'Next Day' : 'Next Week';
+    effectiveViewMode === 'month' ? 'Next Month' : effectiveViewMode === 'day' ? 'Next Day' : 'Next Week';
 
   const confirmAddSlot = () => {
     if (!addingSlot) return;
@@ -2191,13 +2197,13 @@ function AuditionsPageInner() {
     <div className="flex flex-col h-full min-h-0 min-w-0 relative overflow-hidden" style={{ background: 'var(--bg-page)', color: 'var(--text-primary)' }}>
 
       {/* Header */}
-      <div className="px-4 md:px-6 py-4 flex flex-wrap items-center justify-between gap-2 shrink-0 relative z-30" style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-main)' }}>
-        <div className="flex items-center gap-3">
+      <div className="px-3 md:px-6 py-2 md:py-4 flex flex-wrap items-center justify-between gap-1.5 md:gap-2 shrink-0 relative z-30" style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-main)' }}>
+        <div className="flex items-center gap-2 md:gap-3">
           {fromSource === 'team-performance' && (
             <button
               type="button"
               onClick={() => navigateBackToTeamActivities(router)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-all hover:opacity-90 active:scale-[0.98] cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 md:px-3 py-1 md:py-1.5 rounded-lg text-[11px] md:text-[12px] font-semibold transition-all hover:opacity-90 active:scale-[0.98] cursor-pointer shrink-0"
               style={{
                 background: 'rgba(0, 102, 255, 0.1)',
                 color: '#0066FF',
@@ -2210,8 +2216,8 @@ function AuditionsPageInner() {
             </button>
           )}
           <div>
-            <h1 className="text-[15px] font-bold leading-none mb-0.5" style={{ color: 'var(--text-primary)' }}>Auditions Calendar</h1>
-            <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+            <h1 className="hidden md:block text-[15px] font-bold leading-none mb-0.5" style={{ color: 'var(--text-primary)' }}>Auditions Calendar</h1>
+            <p className="text-[11px] font-medium md:font-normal" style={{ color: 'var(--text-secondary)' }}>
               {periodSubtitle}
             </p>
           </div>
@@ -2222,11 +2228,11 @@ function AuditionsPageInner() {
             </span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
 
-          {/* View Mode Segmented Switcher: Day | Week | Month */}
+          {/* View Mode Segmented Switcher: Desktop shows Month | Week; Mobile adds Day */}
           <div
-            className="h-[34px] sm:h-[28px] p-0.5 rounded-[6px] inline-flex items-center gap-0.5"
+            className="h-[30px] md:h-[28px] p-0.5 rounded-[6px] inline-flex items-center gap-0.5"
             style={{
               background: 'var(--bg-pill)',
               border: '1px solid var(--border-input)',
@@ -2234,15 +2240,15 @@ function AuditionsPageInner() {
             role="group"
             aria-label="Calendar view mode"
           >
-            {(['day', 'week', 'month'] as const).map(mode => {
-              const isActive = viewMode === mode;
+            {(['month', 'week', 'day'] as const).map(mode => {
+              const isActive = effectiveViewMode === mode;
               const label = mode === 'month' ? 'Month' : mode === 'week' ? 'Week' : 'Day';
               return (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => handleSelectViewMode(mode)}
-                  className={`h-[28px] sm:h-[22px] px-2.5 text-[11px] rounded-[4px] transition-colors cursor-pointer ${
+                  className={`${mode === 'day' ? 'order-first md:hidden ' : ''}h-[24px] md:h-[22px] px-2 md:px-2.5 text-[11px] rounded-[4px] transition-colors cursor-pointer ${
                     isActive ? 'bg-[#0066FF] text-white font-semibold shadow-xs' : 'font-medium hover:opacity-80'
                   }`}
                   style={!isActive ? { color: 'var(--text-secondary)' } : undefined}
@@ -2380,7 +2386,7 @@ function AuditionsPageInner() {
           paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         }}
       >
-        {viewMode === 'day' && (() => {
+        {effectiveViewMode === 'day' && (() => {
           const activeDayKey = isoDate(currentDate);
           const isDayClosed = !!closedDays[activeDayKey];
           const isToday = activeDayKey === todayIso;
@@ -2389,10 +2395,10 @@ function AuditionsPageInner() {
           const orderedSlots = orderDaySlots(daySlots);
 
           return (
-            <div className="max-w-2xl mx-auto px-3 sm:px-5 py-3 flex flex-col gap-3">
+            <div className="max-w-2xl mx-auto px-3 py-2 flex flex-col gap-2">
               {/* Quick 7-day strip for single-tap day switching */}
               <div
-                className="grid grid-cols-7 gap-1 p-1.5 rounded-xl border"
+                className="grid grid-cols-7 gap-1 p-1 rounded-xl border"
                 style={{ background: 'var(--bg-card)', borderColor: 'var(--border-main)' }}
               >
                 {weekDays.map((day) => {
@@ -2406,7 +2412,7 @@ function AuditionsPageInner() {
                       key={key}
                       type="button"
                       onClick={() => setCurrentDate(new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12, 0, 0))}
-                      className="flex flex-col items-center justify-center py-2 px-1 rounded-lg min-h-[54px] transition-colors cursor-pointer"
+                      className="flex flex-col items-center justify-center py-1.5 px-1 rounded-lg min-h-[44px] transition-colors cursor-pointer"
                       style={{
                         background: isSelectedDay ? '#0066FF' : isDayToday ? 'var(--bg-today)' : 'transparent',
                         color: isSelectedDay ? '#ffffff' : closed ? '#EF4444' : 'var(--text-primary)',
@@ -2532,7 +2538,7 @@ function AuditionsPageInner() {
           );
         })()}
 
-        {viewMode === 'month' && (
+        {effectiveViewMode === 'month' && (
           <div className="min-w-[1120px] w-full flex flex-col">
             {/* Sticky 7-Day Column Headers (Sat - Fri) */}
             <div
@@ -2745,7 +2751,7 @@ function AuditionsPageInner() {
           </div>
         )}
 
-        {viewMode === 'week' && (
+        {effectiveViewMode === 'week' && (
           <div className="min-w-fit w-full flex flex-col">
             {/* Day headers */}
             <div className="grid sticky top-0 z-20" style={{ gridTemplateColumns: gridTemplate, background: 'var(--bg-card)', borderBottom: '1px solid var(--border-sidebar)' }}>

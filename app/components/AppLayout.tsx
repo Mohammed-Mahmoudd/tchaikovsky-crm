@@ -105,7 +105,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         <AvatarPromptAlert />
 
         <div className="flex flex-1 overflow-hidden relative flex-col md:flex-row min-h-0">
-          {/* Mobile Header — high z-index so nothing can cover the burger button */}
+          {/* Mobile Header — compact so pages retain maximum vertical room */}
           <div
             className="md:hidden flex items-center shrink-0"
             style={{
@@ -113,10 +113,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               zIndex: 30,
               background: "var(--bg-sidebar)",
               borderBottom: "1px solid var(--border-sidebar)",
-              paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.5rem)",
-              paddingBottom: "0.5rem",
-              paddingLeft: "1rem",
-              paddingRight: "1rem",
+              paddingTop: "calc(env(safe-area-inset-top, 0px) + 0.25rem)",
+              paddingBottom: "0.25rem",
+              paddingLeft: "0.75rem",
+              paddingRight: "0.75rem",
             }}
           >
             {/* Burger button */}
@@ -129,10 +129,10 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                minWidth: "44px",
-                minHeight: "44px",
-                marginLeft: "-8px",
-                marginRight: "8px",
+                minWidth: "40px",
+                minHeight: "36px",
+                marginLeft: "-6px",
+                marginRight: "6px",
                 padding: "0",
                 border: "none",
                 borderRadius: "8px",
@@ -150,8 +150,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               }}
             >
               <svg
-                width="22"
-                height="22"
+                width="20"
+                height="20"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -165,7 +165,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 <line x1="3" y1="18" x2="21" y2="18" />
               </svg>
             </button>
-            <span className="text-base font-bold tracking-tight truncate" style={{ color: "var(--text-primary)" }}>
+            <span className="text-[15px] font-bold tracking-tight truncate" style={{ color: "var(--text-primary)" }}>
               {mobileTitle}
             </span>
             {isReadOnly && (

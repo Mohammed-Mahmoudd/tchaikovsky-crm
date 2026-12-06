@@ -337,11 +337,11 @@ export default function FollowUpsPage() {
     <div className="flex flex-col h-full min-h-0" style={{ background: 'var(--bg-page)', color: 'var(--text-primary)' }}>
       {/* Header */}
       <div
-        className="px-4 md:px-6 py-3.5 flex flex-col gap-3 shrink-0"
+        className="px-3 md:px-6 py-2 md:py-3.5 flex flex-col gap-2 md:gap-3 shrink-0"
         style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-main)' }}
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3">
+          <div className="hidden md:block">
             <div className="flex items-center gap-2">
               <h1 className="text-[16px] font-bold" style={{ color: 'var(--text-primary)' }}>
                 Follow-ups
@@ -370,7 +370,7 @@ export default function FollowUpsPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search name, phone, label, notes..."
               aria-label="Search follow-ups by name, phone, label, or notes"
-              className="w-full min-h-[38px] sm:min-h-0 pl-8 pr-7 py-1.5 text-base sm:text-[11px] rounded-lg outline-none transition-colors border"
+              className="w-full h-[30px] md:h-auto pl-8 pr-7 py-1 md:py-1.5 text-[13px] md:text-[11px] rounded-lg outline-none transition-colors border"
               style={{
                 background: 'var(--bg-page)',
                 borderColor: 'var(--border-main)',

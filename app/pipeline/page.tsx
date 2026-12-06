@@ -1252,7 +1252,7 @@ function PipelinePageInner() {
     <div className="flex flex-col h-full min-h-0 min-w-0 relative overflow-hidden" style={{ background: 'var(--bg-page)', color: 'var(--text-primary)' }}>
 
       {/* Top bar: view switcher + lead count */}
-      <div className="px-4 md:px-6 py-2.5 flex items-center gap-2 flex-wrap shrink-0" style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-main)' }}>
+      <div className="px-3 md:px-6 py-1.5 md:py-2.5 flex items-center gap-1.5 md:gap-2 flex-wrap shrink-0" style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-main)' }}>
         {fromSource === "team-performance" && (
           <button
             type="button"
@@ -1341,7 +1341,7 @@ function PipelinePageInner() {
       ) : (
         <>
           {/* Stage summary pills (clean neutral/theme styling) + horizontal scroll controls */}
-          <div className="px-4 md:px-6 py-2 flex items-center gap-2 overflow-x-auto flex-nowrap shrink-0" style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-main)', WebkitOverflowScrolling: 'touch' }}>
+          <div className="px-3 md:px-6 py-1.5 md:py-2 flex items-center gap-1.5 md:gap-2 overflow-x-auto flex-nowrap shrink-0" style={{ background: 'var(--bg-card)', borderBottom: '1px solid var(--border-main)', WebkitOverflowScrolling: 'touch' }}>
             <span className="text-[10px] font-bold tracking-widest mr-2 uppercase shrink-0" style={{ color: 'var(--text-muted)' }}>STAGES</span>
             {STAGES.map(stage => {
               const isHidden = hiddenStages.has(stage);

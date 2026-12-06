@@ -1727,7 +1727,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
 
       {/* Mobile Compact Filter Trigger + Active Filter Chips (< md) */}
       <div
-        className="flex md:hidden px-4 py-2 items-center gap-2 overflow-x-auto flex-nowrap shrink-0"
+        className="flex md:hidden px-3 py-1.5 items-center gap-1.5 overflow-x-auto no-scrollbar flex-nowrap shrink-0"
         style={{
           background: "var(--bg-card)",
           borderBottom: "1px solid var(--border-main)",
@@ -1737,7 +1737,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
           type="button"
           onClick={() => setMobileSheetOpen(true)}
           aria-label="Open filters"
-          className="min-h-[44px] px-3 rounded-lg text-[13px] font-semibold inline-flex items-center gap-2 shrink-0 cursor-pointer"
+          className="h-[30px] px-2.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
           style={{
             background: activeCount > 0 ? "var(--bg-selected)" : "var(--bg-pill)",
             border:
@@ -1764,7 +1764,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             type="button"
             onClick={() => onChangeTime(DEFAULT_PIPELINE_TIME_FILTER)}
             aria-label={`Remove time filter: ${timeSummary.label}`}
-            className="min-h-[36px] px-2.5 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            className="h-[28px] px-2 rounded-full text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
             style={{
               background: "var(--bg-selected)",
               border: "1px solid var(--bg-banner)",
@@ -1772,7 +1772,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             }}
           >
             <span className="truncate max-w-[140px]">{timeSummary.label}</span>
-            <X className="w-3.5 h-3.5 shrink-0" />
+            <X className="w-3 h-3 shrink-0" />
           </button>
         )}
 
@@ -1781,7 +1781,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             type="button"
             onClick={() => onChangeCampaigns([])}
             aria-label={`Remove campaign filter: ${campaignSummary.label}`}
-            className="min-h-[36px] px-2.5 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            className="h-[28px] px-2 rounded-full text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
             style={{
               background: "var(--bg-selected)",
               border: "1px solid var(--bg-banner)",
@@ -1789,7 +1789,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             }}
           >
             <span className="truncate max-w-[140px]">{campaignSummary.label}</span>
-            <X className="w-3.5 h-3.5 shrink-0" />
+            <X className="w-3 h-3 shrink-0" />
           </button>
         )}
 
@@ -1798,7 +1798,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             type="button"
             onClick={() => onChangeStages([])}
             aria-label={`Remove stage filter: ${stageSummary.label}`}
-            className="min-h-[36px] px-2.5 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            className="h-[28px] px-2 rounded-full text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
             style={{
               background: "var(--bg-selected)",
               border: "1px solid var(--bg-banner)",
@@ -1806,7 +1806,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             }}
           >
             <span className="truncate max-w-[140px]">{stageSummary.label}</span>
-            <X className="w-3.5 h-3.5 shrink-0" />
+            <X className="w-3 h-3 shrink-0" />
           </button>
         )}
 
@@ -1815,7 +1815,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             type="button"
             onClick={() => onChangeAgent("Everyone")}
             aria-label={`Remove agent filter: ${filterState.agent}`}
-            className="min-h-[36px] px-2.5 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            className="h-[28px] px-2 rounded-full text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
             style={{
               background: "var(--bg-selected)",
               border: "1px solid var(--bg-banner)",
@@ -1823,7 +1823,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             }}
           >
             <span>{filterState.agent}</span>
-            <X className="w-3.5 h-3.5 shrink-0" />
+            <X className="w-3 h-3 shrink-0" />
           </button>
         )}
 
@@ -1832,7 +1832,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             type="button"
             onClick={() => onChangeSource("All sources")}
             aria-label={`Remove source filter: ${filterState.source}`}
-            className="min-h-[36px] px-2.5 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            className="h-[28px] px-2 rounded-full text-[11px] font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer"
             style={{
               background: "var(--bg-selected)",
               border: "1px solid var(--bg-banner)",
@@ -1840,7 +1840,7 @@ export const PipelineFilterBar = React.memo(function PipelineFilterBar({
             }}
           >
             <span>{filterState.source}</span>
-            <X className="w-3.5 h-3.5 shrink-0" />
+            <X className="w-3 h-3 shrink-0" />
           </button>
         )}
       </div>

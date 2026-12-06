@@ -1751,11 +1751,10 @@ export const ChatInputBar = React.memo(function ChatInputBar({
 
   return (
     <div
-      className="chat-composer-shell px-4 md:px-6 py-3.5 shrink-0 relative"
+      className="chat-composer-shell px-2.5 sm:px-4 md:px-6 pt-2 md:pt-3.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] md:pb-3.5 shrink-0 relative"
       style={{
         background: "var(--bg-card)",
         borderTop: "1px solid var(--border-main)",
-        paddingBottom: "max(0.875rem, env(safe-area-inset-bottom, 0px))",
       }}
     >
       {/* Hidden File Inputs */}

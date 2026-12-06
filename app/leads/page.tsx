@@ -1113,11 +1113,11 @@ export default function LeadsPage() {
     >
       {/* Header */}
       <div
-        className="px-4 md:px-6 py-4 shrink-0"
+        className="px-3 md:px-6 py-2 md:py-4 shrink-0"
         style={{ background: "var(--bg-card)", borderBottom: "1px solid var(--border-main)" }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-2 md:gap-3 mb-2 md:mb-3">
+          <div className="hidden md:block">
             <h1 className="text-[15px] font-bold mb-0.5" style={{ color: "var(--text-primary)" }}>
               Leads
             </h1>
@@ -1125,7 +1125,7 @@ export default function LeadsPage() {
               Every live lead from Meta and manual WhatsApp referrals — newest first.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between md:justify-end gap-1.5 md:gap-2 w-full md:w-auto">
             {pageToast && (
               <span
                 role="status"
@@ -1164,7 +1164,7 @@ export default function LeadsPage() {
               <button
                 type="button"
                 onClick={() => handleOpenAddModal()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] text-[12px] font-semibold rounded-lg text-white bg-[#0066FF] hover:bg-[#0055D6] transition-colors cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 md:px-3 py-1 md:py-1.5 h-[30px] md:h-auto md:min-h-[34px] text-[11.5px] md:text-[12px] font-semibold rounded-lg text-white bg-[#0066FF] hover:bg-[#0055D6] transition-colors cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add lead
@@ -1180,7 +1180,7 @@ export default function LeadsPage() {
         >
           <div className="flex items-center justify-between gap-2 md:contents">
             <div
-              className="relative flex items-center h-[36px] md:h-[28px] flex-1 min-w-0 max-w-full sm:max-w-[240px] md:flex-none md:w-[175px] xl:w-[205px] px-2 rounded-[6px] shrink-0 md:order-1"
+              className="relative flex items-center h-[30px] md:h-[28px] flex-1 min-w-0 max-w-full sm:max-w-[240px] md:flex-none md:w-[175px] xl:w-[205px] px-2 rounded-[6px] shrink-0 md:order-1"
               style={{ background: "var(--bg-input)", border: "1px solid var(--border-input)" }}
             >
               <Search className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
@@ -1190,7 +1190,7 @@ export default function LeadsPage() {
                 onChange={(e) => setLocalSearch(e.target.value)}
                 placeholder="Filter name, phone, or label…"
                 aria-label="Filter leads by name, phone, or label"
-                className="flex-1 min-w-0 w-full h-full px-1.5 text-[16px] md:text-[12px] bg-transparent outline-none"
+                className="flex-1 min-w-0 w-full h-full px-1.5 text-[13px] md:text-[12px] leading-none bg-transparent outline-none"
                 style={{ color: "var(--text-primary)" }}
               />
               {localSearch && (
