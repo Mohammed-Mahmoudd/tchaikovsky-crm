@@ -7,7 +7,6 @@ import {
   Activity,
   BarChart2,
   Calendar,
-  ChevronUp,
   Download,
   Inbox,
   LayoutGrid,
@@ -59,16 +58,6 @@ function isEditableKeyboardTarget(el: Element | null): boolean {
     return !NON_KEYBOARD_INPUT_TYPES.has(type);
   }
   return false;
-}
-
-function getOverflowShortLabel(pathname: string): string {
-  if (pathname.startsWith("/leads")) return "Leads";
-  if (pathname.startsWith("/reports")) return "Reports";
-  if (pathname.startsWith("/team-performance")) return "Team";
-  if (pathname.startsWith("/agent") || pathname.startsWith("/claude-leads")) return "Agent";
-  if (pathname.startsWith("/settings")) return "Settings";
-  if (pathname.startsWith("/profile")) return "Profile";
-  return "Menu";
 }
 
 const DOCK_BADGE_STYLES: Record<SidebarBadgeTone, React.CSSProperties> = {
@@ -350,9 +339,6 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
   if (isMdUp) return null;
 
   const isMenuHighlighted = isMenuOpen || dockModel.isOverflowRouteActive;
-  const menuActiveLabel = dockModel.isOverflowRouteActive
-    ? getOverflowShortLabel(pathname)
-    : "Menu";
 
   return (
     <div
@@ -403,10 +389,10 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
           </div>
         )}
 
-        {/* Ultra-Slim Floating White Glass Dock Capsule */}
+        {/* Compact Icon-Only Floating White Glass Dock Capsule */}
         <nav
           aria-label="Mobile navigation"
-          className={`mobile-glass-dock inline-flex items-center gap-0.5 p-[3px] rounded-full max-w-full ${
+          className={`mobile-glass-dock inline-flex items-center gap-1 p-1 rounded-full max-w-full ${
             isHidden ? "pointer-events-none" : "pointer-events-auto"
           }`}
           style={{
@@ -428,30 +414,15 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
                     setInboxSwitcherOpenPath((prev) => (prev === pathname ? null : pathname))
                   }
                   aria-label={accessibleLabel}
+                  title={accessibleLabel}
                   aria-haspopup="menu"
                   aria-expanded={isInboxSwitcherOpen}
-                  className={`relative inline-flex items-center justify-center h-9 rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-                    highlighted
-                      ? "mobile-dock-item-active px-2.5 gap-1.5 font-semibold"
-                      : "mobile-dock-item w-9 font-medium"
+                  className={`relative inline-flex items-center justify-center w-[38px] h-[38px] rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
+                    highlighted ? "mobile-dock-item-active" : "mobile-dock-item"
                   }`}
                 >
                   {renderDockIcon(item.icon, highlighted)}
-                  {highlighted ? (
-                    <>
-                      <span className="text-[11.5px] leading-none whitespace-nowrap">
-                        {item.label}
-                      </span>
-                      {item.badge && <InlinePillBadge badge={item.badge} />}
-                      <ChevronUp
-                        className={`w-3 h-3 opacity-75 shrink-0 transition-transform duration-150 ${
-                          isInboxSwitcherOpen ? "rotate-180" : ""
-                        }`}
-                      />
-                    </>
-                  ) : (
-                    item.badge && <CornerDotBadge badge={item.badge} />
-                  )}
+                  {item.badge && <CornerDotBadge badge={item.badge} />}
                 </button>
               );
             }
@@ -464,28 +435,18 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
                 key={item.id}
                 href={item.href}
                 aria-label={accessibleLabel}
+                title={accessibleLabel}
                 aria-current={item.active ? "page" : undefined}
                 onClick={() => {
                   markTeamSidebarNavigation();
                   setInboxSwitcherOpenPath(null);
                 }}
-                className={`relative inline-flex items-center justify-center h-9 rounded-full transition-all duration-150 active:scale-95 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-                  item.active
-                    ? "mobile-dock-item-active px-3 gap-1.5 font-semibold"
-                    : "mobile-dock-item w-9 font-medium"
+                className={`relative inline-flex items-center justify-center w-[38px] h-[38px] rounded-full transition-all duration-150 active:scale-95 select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
+                  item.active ? "mobile-dock-item-active" : "mobile-dock-item"
                 }`}
               >
                 {renderDockIcon(item.icon, item.active)}
-                {item.active ? (
-                  <>
-                    <span className="text-[11.5px] leading-none whitespace-nowrap">
-                      {item.label}
-                    </span>
-                    {item.badge && <InlinePillBadge badge={item.badge} />}
-                  </>
-                ) : (
-                  item.badge && <CornerDotBadge badge={item.badge} />
-                )}
+                {item.badge && <CornerDotBadge badge={item.badge} />}
               </Link>
             );
           })}
@@ -504,22 +465,16 @@ export function MobileBottomDock({ isMenuOpen, onOpenMenu }: MobileBottomDockPro
               onOpenMenu();
             }}
             aria-label="Open full navigation menu"
+            title="Menu"
             aria-expanded={isMenuOpen}
-            className={`relative inline-flex items-center justify-center h-9 rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
-              isMenuHighlighted
-                ? "mobile-dock-item-active px-3 gap-1.5 font-semibold"
-                : "mobile-dock-item w-9 font-medium"
+            className={`relative inline-flex items-center justify-center w-[38px] h-[38px] rounded-full transition-all duration-150 active:scale-95 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0066FF] ${
+              isMenuHighlighted ? "mobile-dock-item-active" : "mobile-dock-item"
             }`}
           >
             <LayoutGrid
               className="w-[17px] h-[17px] shrink-0"
               strokeWidth={isMenuHighlighted ? 2.15 : 1.85}
             />
-            {isMenuHighlighted && (
-              <span className="text-[11.5px] leading-none whitespace-nowrap">
-                {menuActiveLabel}
-              </span>
-            )}
           </button>
         </nav>
       </div>
