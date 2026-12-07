@@ -86,6 +86,7 @@ export interface TeamMetricsPayload {
     startMs: number;
     endMs: number;
   };
+  responseMetricsReady?: boolean;
   fastReplyThresholdMs: number;
   trackingStartedAt: number;
   team: TeamPerformanceSummary;

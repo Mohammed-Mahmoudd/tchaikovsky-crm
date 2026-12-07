@@ -117,8 +117,9 @@ export function useTeamPerformanceMetrics({
         }
 
         const payload = json.data as TeamMetricsPayload;
+        const isWarmingResponse = payload.responseMetricsReady === false;
         const cacheKey = getScopedCacheKey(keyForRun);
-        if (cacheKey) {
+        if (cacheKey && !isWarmingResponse) {
           writeCachedTeamMetrics(cacheKey, payload);
         }
 
@@ -259,6 +260,21 @@ export function useTeamPerformanceMetrics({
       }
     };
   }, [requestKey, runFetch]);
+
+  // If the server returned instant live presence while cold response times are still warming up,
+  // poll gently every 5s (in addition to team_metrics_ready SSE) until response times arrive.
+  const isResponseWarming = metrics?.responseMetricsReady === false;
+  useEffect(() => {
+    if (!requestKey || !isResponseWarming) return;
+    const timer = setTimeout(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        dirtyWhileHiddenRef.current = true;
+        return;
+      }
+      void runFetch({ keyForRun: requestKey, silent: true });
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [requestKey, isResponseWarming, runFetch]);
 
   const refresh = useCallback(async () => {
     if (!requestKey) return;

@@ -4582,6 +4582,10 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                   new CustomEvent("crm:presence-updated", { detail: payload.data })
                 );
               }
+            } else if (payload.type === "team_metrics_ready") {
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("crm:metrics-dirty"));
+              }
             } else if (payload.type === "claude_activity_updated" && payload.data) {
               if (typeof window !== "undefined") {
                 window.dispatchEvent(
