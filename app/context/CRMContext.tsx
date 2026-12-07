@@ -1881,13 +1881,25 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
   const deletedIdsRef = useRef<Set<string>>(new Set());
   const fetchConversationsInflightRef = useRef<Promise<void> | null>(null);
   const fetchConversationsQueuedRef = useRef<boolean>(false);
+  const initialLoadRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const initialLoadRetryCountRef = useRef<number>(0);
   const runFetchConversationsRef = useRef<((options?: { forceFull?: boolean }) => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (initialLoadRetryTimerRef.current) {
+        clearTimeout(initialLoadRetryTimerRef.current);
+        initialLoadRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // ── Slim bulk / incremental delta fetch — metadata only, never touches messages ──
   const runFetchConversations = useCallback(async (options?: { forceFull?: boolean }) => {
     // Fix B: skip this poll cycle if a drag is in progress or we're in the post-drop quiet window
     if (pollPausedRef.current || !tokenRef.current) return;
     let fullFetchFinished = false;
+    let fetchSucceeded = false;
     try {
       const canUseDeltaRev =
         !options?.forceFull &&
@@ -1969,7 +1981,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       let res = await authFetch(`${API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}`, {
         cache: "no-store",
       }).catch(() => null);
-      if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
+      if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 504)) {
         res = await authFetch(
           `${DIRECT_API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}`,
           {
@@ -1980,6 +1992,14 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       if (!res || !res.ok) return;
       const json = await res.json().catch(() => null);
       fullFetchFinished = true;
+      if (json?.unchanged === true || json?.success === true) {
+        fetchSucceeded = true;
+        initialLoadRetryCountRef.current = 0;
+        if (initialLoadRetryTimerRef.current) {
+          clearTimeout(initialLoadRetryTimerRef.current);
+          initialLoadRetryTimerRef.current = null;
+        }
+      }
       if (json?.unchanged === true) {
         if (typeof json.rev === "number") lastServerRevRef.current = json.rev;
         if (typeof json.deltaSeq === "number") lastDeltaSeqRef.current = json.deltaSeq;
@@ -2516,8 +2536,29 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       console.warn("CRMContext: failed to fetch conversations", err);
     } finally {
       if (!initialLoadDone.current) {
-        initialLoadDone.current = true;
-        setLoading(false);
+        const shouldAutoRetryColdBoot =
+          !fetchSucceeded &&
+          Boolean(tokenRef.current) &&
+          conversationsRef.current.length === 0 &&
+          initialLoadRetryCountRef.current < 6;
+
+        if (shouldAutoRetryColdBoot) {
+          const attempt = initialLoadRetryCountRef.current;
+          initialLoadRetryCountRef.current = attempt + 1;
+          const retryDelayMs = Math.min(8000, 3000 + attempt * 1000);
+          if (initialLoadRetryTimerRef.current) {
+            clearTimeout(initialLoadRetryTimerRef.current);
+          }
+          initialLoadRetryTimerRef.current = setTimeout(() => {
+            initialLoadRetryTimerRef.current = null;
+            if (!initialLoadDone.current && tokenRef.current) {
+              void runFetchConversationsRef.current?.();
+            }
+          }, retryDelayMs);
+        } else {
+          initialLoadDone.current = true;
+          setLoading(false);
+        }
       }
     }
   }, [normalizeConversationMeta, isMetaReviewer, authFetch, resolveActiveUnreadGuard]);
