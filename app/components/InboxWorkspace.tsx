@@ -966,10 +966,13 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
 
   // Pre-warm the top 3 conversations in the visible inbox during browser idle time
   // so opening the newest chats feels instantaneous without competing with initial paint.
+  // Only inspect the top 4 slots (not the entire list) so loaded chats never cascade
+  // prefetching down through the rest of the inbox.
   const prewarmedTopChatsRef = useRef<Set<string>>(new Set());
   const topVisibleChatIdsKey = useMemo(() => {
     const ids: string[] = [];
-    for (let i = 0; i < filteredConversations.length && ids.length < 3; i += 1) {
+    const maxScan = Math.min(filteredConversations.length, 4);
+    for (let i = 0; i < maxScan && ids.length < 3; i += 1) {
       const c = filteredConversations[i];
       if (c && c.id && c.id !== activeChatId && c.messages.length === 0) {
         ids.push(c.id);
