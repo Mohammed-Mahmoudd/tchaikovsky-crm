@@ -72,6 +72,7 @@ import {
 import {
   QuickReply,
   FetchLike,
+  STORAGE_KEY_QUICK_REPLIES,
   getStoredQuickReplies,
   saveStoredQuickReplies,
   filterQuickReplies,
@@ -747,16 +748,25 @@ export const ChatInputBar = React.memo(function ChatInputBar({
       });
     };
 
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY_QUICK_REPLIES) return;
+      if (!isMounted) return;
+      const stored = getStoredQuickReplies();
+      if (stored.length > 0) {
+        setQuickReplies(stored);
+      }
+    };
+
     if (typeof window !== "undefined") {
       window.addEventListener("crm:quick-replies-updated", handleUpdated);
-      window.addEventListener("storage", handleUpdated);
+      window.addEventListener("storage", handleStorage);
     }
 
     return () => {
       isMounted = false;
       if (typeof window !== "undefined") {
         window.removeEventListener("crm:quick-replies-updated", handleUpdated);
-        window.removeEventListener("storage", handleUpdated);
+        window.removeEventListener("storage", handleStorage);
       }
     };
   }, [token, authFetch]);

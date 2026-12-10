@@ -767,8 +767,12 @@ function flushCacheSnapshotSync() {
   pendingCacheSnapshot = null;
   cancelScheduledCacheFlush();
   try {
-    localStorage.removeItem(LEGACY_CACHE_KEY);
-    localStorage.removeItem(V2_CACHE_KEY);
+    if (localStorage.getItem(LEGACY_CACHE_KEY) !== null) {
+      localStorage.removeItem(LEGACY_CACHE_KEY);
+    }
+    if (localStorage.getItem(V2_CACHE_KEY) !== null) {
+      localStorage.removeItem(V2_CACHE_KEY);
+    }
     // Keep localStorage small (~50KB) for sub-millisecond boot hydration;
     // the full untruncated dataset lives in IndexedDB below.
     const slimmed = slimConversationsForStorage(snapshot, LOCAL_STORAGE_HOT_BOOT_LIMIT);

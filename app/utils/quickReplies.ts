@@ -157,7 +157,11 @@ export function getStoredQuickReplies(): QuickReply[] {
 export function saveStoredQuickReplies(replies: QuickReply[]): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(STORAGE_KEY_QUICK_REPLIES, JSON.stringify(replies));
+    const serialized = JSON.stringify(replies);
+    if (localStorage.getItem(STORAGE_KEY_QUICK_REPLIES) === serialized) {
+      return;
+    }
+    localStorage.setItem(STORAGE_KEY_QUICK_REPLIES, serialized);
   } catch {}
 }
 
