@@ -178,32 +178,77 @@ async function dispatchRevokedIfUnauthorized(res: Response): Promise<void> {
   window.dispatchEvent(new CustomEvent("crm:session-revoked", { detail: { reason } }));
 }
 
+const REMOTE_QUICK_REPLIES_CACHE_TTL_MS = 60_000;
+let cachedRemoteQuickReplies: QuickReply[] | null = null;
+let cachedRemoteQuickRepliesAt = 0;
+let cachedRemoteQuickRepliesToken: string | null = null;
+let remoteQuickRepliesInFlight: Promise<QuickReply[]> | null = null;
+
+export function invalidateQuickRepliesClientCache(): void {
+  cachedRemoteQuickReplies = null;
+  cachedRemoteQuickRepliesAt = 0;
+  cachedRemoteQuickRepliesToken = null;
+}
+
 /**
  * Fetches quick replies from backend API and synchronizes local cache.
+ * Uses a 60s in-memory cache + in-flight deduplication so mounting/switching
+ * chat composers does not hammer `/crm-api/quick-replies`; pass `{ force: true }`
+ * on SSE invalidations or mutations to bypass the TTL immediately.
  */
 export async function fetchRemoteQuickReplies(
   token?: string | null,
-  fetchFn: FetchLike = fetch
+  fetchFn: FetchLike = fetch,
+  options?: { force?: boolean }
 ): Promise<QuickReply[]> {
-  try {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-    const res = await fetchFn("/crm-api/quick-replies", { headers, cache: "no-store" });
-    await dispatchRevokedIfUnauthorized(res);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-      saveStoredQuickReplies(json.data);
-      return json.data;
-    }
-  } catch {
-    // Gracefully fallback to localStorage
+  const force = Boolean(options?.force);
+  const tokenKey = token || null;
+  const now = Date.now();
+
+  if (
+    !force &&
+    cachedRemoteQuickReplies &&
+    cachedRemoteQuickRepliesToken === tokenKey &&
+    now - cachedRemoteQuickRepliesAt < REMOTE_QUICK_REPLIES_CACHE_TTL_MS
+  ) {
+    return cachedRemoteQuickReplies;
   }
-  return getStoredQuickReplies();
+
+  if (!force && remoteQuickRepliesInFlight && cachedRemoteQuickRepliesToken === tokenKey) {
+    return remoteQuickRepliesInFlight;
+  }
+
+  cachedRemoteQuickRepliesToken = tokenKey;
+  const requestPromise = (async () => {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+      const res = await fetchFn("/crm-api/quick-replies", { headers, cache: "no-store" });
+      await dispatchRevokedIfUnauthorized(res);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+        saveStoredQuickReplies(json.data);
+        cachedRemoteQuickReplies = json.data;
+        cachedRemoteQuickRepliesAt = Date.now();
+        return json.data;
+      }
+    } catch {
+      // Gracefully fallback to localStorage
+    }
+    return getStoredQuickReplies();
+  })().finally(() => {
+    if (remoteQuickRepliesInFlight === requestPromise) {
+      remoteQuickRepliesInFlight = null;
+    }
+  });
+
+  remoteQuickRepliesInFlight = requestPromise;
+  return requestPromise;
 }
 
 /**
@@ -229,6 +274,7 @@ export async function createRemoteQuickReply(
     await dispatchRevokedIfUnauthorized(res);
     const json = await res.json();
     if (json.success && json.data) {
+      invalidateQuickRepliesClientCache();
       return json.data;
     }
   } catch {}
@@ -259,6 +305,7 @@ export async function updateRemoteQuickReply(
     await dispatchRevokedIfUnauthorized(res);
     const json = await res.json();
     if (json.success && json.data) {
+      invalidateQuickRepliesClientCache();
       return json.data;
     }
   } catch {}
@@ -284,6 +331,9 @@ export async function deleteRemoteQuickReply(
     });
     await dispatchRevokedIfUnauthorized(res);
     const json = await res.json();
+    if (json.success) {
+      invalidateQuickRepliesClientCache();
+    }
     return Boolean(json.success);
   } catch {
     return false;

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   CONFIGURABLE_PAGE_KEYS,
   ROLE_OPTIONS,
+  TEAM_ACTIVITY_GROUP_OPTIONS,
   canAccessConversationInboxData,
   canAccessInbox,
   canAccessRoute,
@@ -14,6 +15,7 @@ import {
   getDefaultRouteForUser,
   getEffectivePagesForUser,
   getRoleDisplayName,
+  getTeamActivityGroupForRole,
   hasPageAccess,
   isAdmissionRole,
   isAssignableForInbox,
@@ -22,7 +24,9 @@ import {
   isFinanceRole,
   isOperationRole,
   isReadOnlyRole,
+  matchesTeamActivityGroup,
   normalizeRole,
+  normalizeTeamActivityGroup,
   organizeTeamMembersByRole,
   reconcileMemberPatchResponse,
   resolveEffectivePages,
@@ -385,6 +389,37 @@ describe("CRM roles & permissions", () => {
     assert.equal(chairRes.ok, true);
     assert.equal(chairRes.member.allowedPages, null);
     assert.deepEqual(chairRes.member.effectivePages, CONFIGURABLE_PAGE_KEYS);
+  });
+
+  it("partitions staff into Admissions (Chairman + Admissions), Operation, and Other Roles for Team Activities", () => {
+    assert.deepEqual(
+      TEAM_ACTIVITY_GROUP_OPTIONS.map((o) => o.id),
+      ["admissions", "operation", "other"]
+    );
+
+    assert.equal(getTeamActivityGroupForRole("chairman"), "admissions");
+    assert.equal(getTeamActivityGroupForRole("owner"), "admissions");
+    assert.equal(getTeamActivityGroupForRole("admission_officer"), "admissions");
+    assert.equal(getTeamActivityGroupForRole("admission_advanced"), "admissions");
+    assert.equal(getTeamActivityGroupForRole("agent"), "admissions");
+
+    assert.equal(getTeamActivityGroupForRole("operation"), "operation");
+    assert.equal(getTeamActivityGroupForRole("ops"), "operation");
+
+    assert.equal(getTeamActivityGroupForRole("enrollment_director"), "other");
+    assert.equal(getTeamActivityGroupForRole("finance"), "other");
+    assert.equal(getTeamActivityGroupForRole("analyst"), "other");
+    assert.equal(getTeamActivityGroupForRole("marketing"), "other");
+
+    assert.equal(matchesTeamActivityGroup("chairman", "admissions"), true);
+    assert.equal(matchesTeamActivityGroup("operation", "admissions"), false);
+    assert.equal(matchesTeamActivityGroup("operation", "operation"), true);
+    assert.equal(matchesTeamActivityGroup("finance", "other"), true);
+
+    assert.equal(normalizeTeamActivityGroup(undefined), "admissions");
+    assert.equal(normalizeTeamActivityGroup("operation"), "operation");
+    assert.equal(normalizeTeamActivityGroup("director"), "other");
+    assert.equal(normalizeTeamActivityGroup("finance"), "other");
   });
 });
 

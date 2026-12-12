@@ -53,6 +53,8 @@ interface FunnelAuditModalProps {
   target: FunnelAuditTarget;
   conversations: ReadonlyArray<AuditConversationInput>;
   selectedAgent: string;
+  allowedAgentNames?: ReadonlyArray<string> | null;
+  groupScopeLabel?: string | null;
   filterMode: "all" | "day" | "week" | "range";
   periodStartMs: number;
   periodEndMs: number;
@@ -302,6 +304,8 @@ export function FunnelAuditModal({
   target,
   conversations,
   selectedAgent,
+  allowedAgentNames = null,
+  groupScopeLabel = null,
   filterMode,
   periodStartMs,
   periodEndMs,
@@ -474,12 +478,14 @@ export function FunnelAuditModal({
       buildFunnelAuditReport(conversations, {
         target,
         selectedAgent,
+        allowedAgentNames,
+        groupScopeLabel,
         filterMode,
         periodStartMs,
         periodEndMs,
         periodDescription,
       }),
-    [conversations, target, selectedAgent, filterMode, periodStartMs, periodEndMs, periodDescription]
+    [conversations, target, selectedAgent, allowedAgentNames, groupScopeLabel, filterMode, periodStartMs, periodEndMs, periodDescription]
   );
 
   const effectiveViewMode: AuditViewMode =

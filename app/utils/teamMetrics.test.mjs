@@ -609,5 +609,41 @@ describe("teamMetrics", () => {
       }
     }
   });
+
+  it("scopes Funnel Audit report to allowedAgentNames when auditing a non-Admissions role group", () => {
+    const convs = [
+      { id: "c1", agent: "Mariam", pipeline: "Attended", attendedBy: "Hani Dir" },
+      { id: "c2", agent: "Mariam", pipeline: "Enrolled", enrolledBy: "Mariam", cashEntries: [{ id: "e1", amount: 1500, recordedBy: "Salma Fin", recordedAt: "2026-11-10T10:00:00Z" }] },
+      { id: "c3", agent: "Unassigned", pipeline: "Attended" },
+    ];
+
+    const otherAttended = buildFunnelAuditReport(convs, {
+      target: { metric: "attended" },
+      selectedAgent: "__all__",
+      allowedAgentNames: ["Hani Dir", "Salma Fin"],
+      groupScopeLabel: "All Other Roles",
+      filterMode: "all",
+      periodStartMs: 0,
+      periodEndMs: 0,
+      periodDescription: "All Time",
+    });
+    assert.equal(otherAttended.scopeLabel, "All Other Roles");
+    assert.equal(otherAttended.totalCount, 1);
+    assert.equal(otherAttended.rows[0].id, "c1");
+    assert.equal(otherAttended.excludedRows.length, 0);
+
+    const otherCash = buildFunnelAuditReport(convs, {
+      target: { metric: "cash" },
+      selectedAgent: "__all__",
+      allowedAgentNames: ["Hani Dir", "Salma Fin"],
+      groupScopeLabel: "All Other Roles",
+      filterMode: "all",
+      periodStartMs: 0,
+      periodEndMs: 0,
+      periodDescription: "All Time",
+    });
+    assert.equal(otherCash.totalCash, 1500);
+    assert.equal(otherCash.rows[0].attributedAgent, "Salma Fin");
+  });
 });
 

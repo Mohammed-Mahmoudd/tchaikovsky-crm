@@ -741,7 +741,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     });
 
     const handleUpdated = () => {
-      fetchRemoteQuickReplies(token, authFetch).then((data) => {
+      fetchRemoteQuickReplies(token, authFetch, { force: true }).then((data) => {
         if (isMounted && data && data.length > 0) {
           setQuickReplies(data);
         }

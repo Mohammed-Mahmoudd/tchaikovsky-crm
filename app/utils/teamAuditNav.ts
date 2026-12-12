@@ -3,6 +3,7 @@ import type {
   FunnelAuditMetric,
   FunnelAuditTarget,
 } from "./teamMetrics";
+import type { TeamActivityGroup } from "./roles";
 
 export interface LeadSourceTargetInput {
   id: string;
@@ -63,6 +64,7 @@ export interface TeamActivitiesSnapshot {
   activitySearch: string;
   agentSearch: string;
   agentRoleFilter: string;
+  activeRoleGroup?: TeamActivityGroup;
   leadsAgentFilter?: string;
   visibleTimelineCount: number;
   visibleLeadsCount: number;
@@ -227,6 +229,7 @@ export function saveTeamActivitiesSnapshot(
     activitySearch: snapshot.activitySearch,
     agentSearch: snapshot.agentSearch,
     agentRoleFilter: snapshot.agentRoleFilter,
+    activeRoleGroup: snapshot.activeRoleGroup,
     leadsAgentFilter: snapshot.leadsAgentFilter ?? "all",
     visibleTimelineCount: snapshot.visibleTimelineCount,
     visibleLeadsCount: snapshot.visibleLeadsCount,

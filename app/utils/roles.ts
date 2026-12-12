@@ -18,6 +18,32 @@ export type Role =
 
 export type InboxScope = "admissions" | "operation" | "finance";
 
+export type TeamActivityGroup = "admissions" | "operation" | "other";
+
+export interface TeamActivityGroupOption {
+  id: TeamActivityGroup;
+  label: string;
+  description: string;
+}
+
+export const TEAM_ACTIVITY_GROUP_OPTIONS: ReadonlyArray<TeamActivityGroupOption> = [
+  {
+    id: "admissions",
+    label: "Admissions",
+    description: "Chairman and Admissions staff (Admissions Inbox)",
+  },
+  {
+    id: "operation",
+    label: "Operation",
+    description: "Operation team CRM online time and screen activity",
+  },
+  {
+    id: "other",
+    label: "Other Roles",
+    description: "Enrollment Director, Finance, and Marketing",
+  },
+];
+
 export type PageAccessKey =
   | "inbox_admissions"
   | "inbox_operation"
@@ -370,6 +396,42 @@ export function isOperationRole(role?: string): boolean {
 export function isFinanceRole(role?: string): boolean {
   if (!role) return false;
   return normalizeRole(role) === "finance";
+}
+
+/** Normalizes any stored or query role-group string into a valid TeamActivityGroup, defaulting to `"admissions"`. */
+export function normalizeTeamActivityGroup(raw?: string | null): TeamActivityGroup {
+  if (typeof raw !== "string") return "admissions";
+  const clean = raw.toLowerCase().trim();
+  if (clean === "operation" || clean === "operations" || clean === "ops") return "operation";
+  if (clean === "other" || clean === "others" || clean === "other_roles" || clean === "director" || clean === "finance" || clean === "marketing") {
+    return "other";
+  }
+  return "admissions";
+}
+
+/**
+ * Maps a CRM staff role to its Team Activities navigation group:
+ * - `"admissions"`: Chairman, Admission (Advanced), Admission Officer (default view)
+ * - `"operation"`: Operation team
+ * - `"other"`: Enrollment Director, Finance, Marketing
+ */
+export function getTeamActivityGroupForRole(role?: string | null): TeamActivityGroup {
+  const norm = normalizeRole(role);
+  if (norm === "chairman" || norm === "admission_officer" || norm === "admission_advanced") {
+    return "admissions";
+  }
+  if (norm === "operation") {
+    return "operation";
+  }
+  return "other";
+}
+
+/** Returns true when a staff role belongs to the specified Team Activities group. */
+export function matchesTeamActivityGroup(
+  role: string | null | undefined,
+  group: TeamActivityGroup
+): boolean {
+  return getTeamActivityGroupForRole(role) === group;
 }
 
 /** Returns true if the user/role can view the specified inbox (`admissions`, `operation`, or `finance`). */

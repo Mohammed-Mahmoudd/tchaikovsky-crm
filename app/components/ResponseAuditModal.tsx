@@ -10,7 +10,8 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { useAuth } from "./AuthProvider";
+import { useAuth, type InboxScope } from "./AuthProvider";
+import type { TeamActivityGroup } from "../utils/roles";
 import { SlideOverChatDrawer, useSlideOverChatDrawer } from "./SlideOverChatDrawer";
 import {
   filterAndSortResponseAuditRows,
@@ -33,6 +34,8 @@ interface ResponseAuditModalProps {
   startMs: number;
   endMs: number;
   periodDescription: string;
+  inbox?: InboxScope | null;
+  roleGroup?: TeamActivityGroup | null;
   onChangeTarget: (next: ResponseAuditTarget) => void;
   onClose: () => void;
 }
@@ -127,6 +130,8 @@ export function ResponseAuditModal({
   startMs,
   endMs,
   periodDescription,
+  inbox = null,
+  roleGroup = null,
   onChangeTarget,
   onClose,
 }: ResponseAuditModalProps) {
@@ -157,7 +162,9 @@ export function ResponseAuditModal({
     handleAnimationEnd: handleDrawerAnimationEnd,
   } = useSlideOverChatDrawer();
 
-  const requestKey = `${target.kind}:${target.agentName || ""}:${effectiveScope}:${sortBy}:${Math.floor(startMs)}:${Math.floor(endMs)}:${retryNonce}`;
+  const cleanInbox = inbox || "";
+  const cleanGroup = roleGroup || "";
+  const requestKey = `${target.kind}:${target.agentName || ""}:${cleanInbox}:${cleanGroup}:${effectiveScope}:${sortBy}:${Math.floor(startMs)}:${Math.floor(endMs)}:${retryNonce}`;
   const loading = resolvedKey !== requestKey;
 
   useEffect(() => {
@@ -171,6 +178,8 @@ export function ResponseAuditModal({
     params.set("limit", "400");
     if (startMs > 0) params.set("startMs", String(Math.floor(startMs)));
     if (endMs > 0) params.set("endMs", String(Math.floor(endMs)));
+    if (cleanInbox) params.set("inbox", cleanInbox);
+    if (cleanGroup) params.set("group", cleanGroup);
     if (target.agentName && target.agentName.trim() && target.agentName !== "__all__") {
       params.set("agent", target.agentName.trim());
     }
@@ -215,7 +224,7 @@ export function ResponseAuditModal({
       cancelled = true;
       controller.abort();
     };
-  }, [authFetch, target.kind, target.agentName, effectiveScope, sortBy, startMs, endMs, requestKey]);
+  }, [authFetch, target.kind, target.agentName, cleanInbox, cleanGroup, effectiveScope, sortBy, startMs, endMs, requestKey]);
 
   const handleRetry = useCallback(() => {
     setError(null);

@@ -143,6 +143,10 @@ describe("agentMetrics", () => {
     assert.equal(screenRows[0].sharePct, 75);
     assert.equal(screenRows[1].sharePct, 25);
     assert.match(getScreenThemeMeta("inbox").dotVar, /^var\(--label-blue-/);
+    assert.equal(getScreenThemeMeta("operation_inbox").label, "Operation Inbox");
+    assert.match(getScreenThemeMeta("operation_inbox").dotVar, /^var\(--label-orange-/);
+    assert.equal(getScreenThemeMeta("finance_inbox").label, "Finance Inbox");
+    assert.match(getScreenThemeMeta("finance_inbox").dotVar, /^var\(--label-teal-/);
 
     const lookup = buildAgentMetricsLookup(updated?.agents);
     assert.equal(lookup.byNameLower.get("mariam")?.userId, "u1");

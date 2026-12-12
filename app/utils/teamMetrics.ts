@@ -325,6 +325,8 @@ export interface AuditConversationInput extends TeamConversationLike {
 export interface BuildFunnelAuditOptions {
   target: FunnelAuditTarget;
   selectedAgent?: string | null;
+  allowedAgentNames?: ReadonlyArray<string> | null;
+  groupScopeLabel?: string | null;
   filterMode: "all" | "day" | "week" | "range";
   periodStartMs: number;
   periodEndMs: number;
@@ -1028,13 +1030,30 @@ export function buildFunnelAuditReport(
   conversations: ReadonlyArray<AuditConversationInput>,
   options: BuildFunnelAuditOptions
 ): FunnelAuditReport {
-  const { target, selectedAgent, filterMode, periodStartMs, periodEndMs, periodDescription } = options;
+  const {
+    target,
+    selectedAgent,
+    allowedAgentNames = null,
+    groupScopeLabel = null,
+    filterMode,
+    periodStartMs,
+    periodEndMs,
+    periodDescription,
+  } = options;
   const isAllTime = filterMode === "all";
 
   const requestedAgent = (target.agentName !== undefined ? target.agentName : selectedAgent || "").trim();
   const isAllAgentsScope = !requestedAgent || requestedAgent === "__all__" || requestedAgent.toLowerCase() === "all";
   const agentFilterLower = isAllAgentsScope ? null : requestedAgent.toLowerCase();
-  const scopeLabel = isAllAgentsScope ? "All Agents" : requestedAgent;
+  const allowedAgentSet =
+    isAllAgentsScope && Array.isArray(allowedAgentNames)
+      ? new Set(
+          allowedAgentNames
+            .map((name) => (name || "").trim().toLowerCase())
+            .filter(Boolean)
+        )
+      : null;
+  const scopeLabel = isAllAgentsScope ? (groupScopeLabel || "All Agents") : requestedAgent;
 
   const inPeriod = (ts: number | null | undefined): boolean => {
     if (isAllTime) return true;
@@ -1043,8 +1062,13 @@ export function buildFunnelAuditReport(
   };
 
   const matchesScope = (actorName: string): boolean => {
-    if (agentFilterLower === null) return true;
-    return isRealAssignedAgent(actorName) && actorName.toLowerCase() === agentFilterLower;
+    if (agentFilterLower !== null) {
+      return isRealAssignedAgent(actorName) && actorName.toLowerCase() === agentFilterLower;
+    }
+    if (allowedAgentSet !== null) {
+      return isRealAssignedAgent(actorName) && allowedAgentSet.has(actorName.toLowerCase());
+    }
+    return true;
   };
 
   let cohortLeadsCount = 0;
@@ -1263,10 +1287,11 @@ export function buildFunnelAuditReport(
 
     if (!inMetricScope) {
       if (
-        target.metric === "leads" ||
-        target.metric === "booked" ||
-        target.metric === "attended" ||
-        target.metric === "enrolled"
+        allowedAgentSet === null &&
+        (target.metric === "leads" ||
+          target.metric === "booked" ||
+          target.metric === "attended" ||
+          target.metric === "enrolled")
       ) {
         const excluded = checkExcludedMilestone(target.metric, c, m, metricTarget, {
           isAllTime,

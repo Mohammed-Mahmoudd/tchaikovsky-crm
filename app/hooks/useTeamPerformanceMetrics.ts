@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { normalizeRole, useAuth } from "../components/AuthProvider";
+import { normalizeRole, useAuth, type InboxScope } from "../components/AuthProvider";
+import type { TeamActivityGroup } from "../utils/roles";
 import {
   applyLivePresenceToMetrics,
   type LivePresenceEntry,
@@ -20,6 +21,8 @@ export interface UseTeamPerformanceMetricsOptions {
   startMs: number;
   endMs: number;
   agent?: string | null;
+  inbox?: InboxScope | null;
+  group?: TeamActivityGroup | null;
   enabled?: boolean;
 }
 
@@ -35,6 +38,8 @@ export function useTeamPerformanceMetrics({
   startMs,
   endMs,
   agent = null,
+  inbox = null,
+  group = null,
   enabled = true,
 }: UseTeamPerformanceMetricsOptions): UseTeamPerformanceMetricsResult {
   const { token, user, authFetch } = useAuth();
@@ -57,8 +62,12 @@ export function useTeamPerformanceMetrics({
     agent && agent.trim() && agent.trim() !== "__all__" && agent.trim().toLowerCase() !== "all"
       ? agent.trim()
       : "";
+  const cleanInbox = inbox || "";
+  const cleanGroup = group || "";
   const requestKey =
-    enabled && token ? `${Math.floor(startMs)}:${Math.floor(endMs)}:${cleanAgent}` : "";
+    enabled && token
+      ? `${Math.floor(startMs)}:${Math.floor(endMs)}:${cleanAgent}:${cleanInbox}:${cleanGroup}`
+      : "";
 
   const getScopedCacheKey = useCallback((reqKey: string): string => {
     const activeUser = userRef.current;
@@ -82,6 +91,8 @@ export function useTeamPerformanceMetrics({
       if (startMs > 0) params.set("startMs", String(Math.floor(startMs)));
       if (endMs > 0) params.set("endMs", String(Math.floor(endMs)));
       if (cleanAgent) params.set("agent", cleanAgent);
+      if (cleanInbox) params.set("inbox", cleanInbox);
+      if (cleanGroup) params.set("group", cleanGroup);
       const qs = params.toString() ? `?${params.toString()}` : "";
 
       try {
@@ -136,7 +147,7 @@ export function useTeamPerformanceMetrics({
         }
       }
     },
-    [token, startMs, endMs, cleanAgent, authFetch, getScopedCacheKey]
+    [token, startMs, endMs, cleanAgent, cleanInbox, cleanGroup, authFetch, getScopedCacheKey]
   );
 
   useEffect(() => {
