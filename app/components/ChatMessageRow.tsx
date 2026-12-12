@@ -23,6 +23,8 @@ import { formatFileSize } from "../utils/attachmentTypes";
 import { WHATSAPP_QUICK_REACTIONS } from "../utils/emojiQuick";
 import { formatChatMessageTooltip } from "../utils/time";
 import { renderWhatsAppText } from "../utils/messageFormatting";
+import { findNormalizedMatchRanges } from "../utils/chatMessageSearch";
+import { renderHighlightedText, type SearchHighlightOptions } from "../utils/searchHighlight";
 import {
   getWhatsAppEditEligibility,
   getWhatsAppGhostDisplayMode,
@@ -94,6 +96,8 @@ export interface ChatMessageRowProps {
   onCopy: (messageId: string, text: string) => void;
   onScrollToMessage: (targetId: string) => void;
   onOpenLightbox: (img: { url: string; fileName: string }) => void;
+  searchHighlightQuery?: string;
+  isActiveSearchMatch?: boolean;
 }
 
 /**
@@ -130,7 +134,12 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
   onCopy,
   onScrollToMessage,
   onOpenLightbox,
+  searchHighlightQuery,
+  isActiveSearchMatch = false,
 }: ChatMessageRowProps) {
+  const searchHighlight: SearchHighlightOptions | undefined = searchHighlightQuery
+    ? { query: searchHighlightQuery, isActiveMatch: isActiveSearchMatch }
+    : undefined;
   const attachments = (msg.attachments || []) as MessageAttachmentRecord[];
   const timeTooltip = formatChatMessageTooltip(msg.timestamp, msg.time);
   const ghostMode = getWhatsAppGhostDisplayMode(msg, channel);
@@ -412,7 +421,13 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                 : "max-w-[85%] md:max-w-[460px] lg:max-w-[540px] px-4 py-3"
             } rounded-2xl transition-all ${
               msg.isIncoming ? "rounded-tl-sm" : "rounded-tr-sm"
-            } ${isEditingThis ? "ring-2 ring-[#0066FF]" : ""}`}
+            } ${
+              isEditingThis
+                ? "ring-2 ring-[#0066FF]"
+                : isActiveSearchMatch
+                ? "ring-2 ring-[var(--bg-banner)]"
+                : ""
+            }`}
             style={{
               background: msg.isIncoming ? "var(--bg-chat-incoming)" : "var(--bg-chat-outgoing)",
               border: msg.isIncoming ? "1px solid var(--border-main)" : "none",
@@ -504,47 +519,89 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                             )}`
                           : url;
 
+                      const hasMatchedMediaFileName = Boolean(
+                        searchHighlight &&
+                          fileName &&
+                          att.type !== "file" &&
+                          att.type !== "document" &&
+                          findNormalizedMatchRanges(fileName, searchHighlight.query).length > 0
+                      );
+
                       if (att.type === "image") {
                         if (url) {
                           return (
-                            <div
-                              key={idx}
-                              className="relative group/img overflow-hidden rounded-xl max-w-[300px]"
-                            >
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img
-                                src={url}
-                                alt={fileName || "Photo"}
-                                loading="lazy"
-                                decoding="async"
-                                onClick={() =>
-                                  onOpenLightbox({ url, fileName: fileName || "Photo.jpg" })
-                                }
-                                className="max-w-full rounded-xl max-h-72 object-cover cursor-zoom-in transition-transform duration-150 hover:scale-[1.01]"
-                              />
-                              <a
-                                href={downloadUrl}
-                                download={fileName || "Photo.jpg"}
-                                onClick={(e) => e.stopPropagation()}
-                                title="Download photo"
-                                className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition-opacity shadow-sm"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                              </a>
+                            <div key={idx} className="flex flex-col gap-1 max-w-[300px]">
+                              <div className="relative group/img overflow-hidden rounded-xl max-w-[300px]">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={url}
+                                  alt={fileName || "Photo"}
+                                  loading="lazy"
+                                  decoding="async"
+                                  onClick={() =>
+                                    onOpenLightbox({ url, fileName: fileName || "Photo.jpg" })
+                                  }
+                                  className="max-w-full rounded-xl max-h-72 object-cover cursor-zoom-in transition-transform duration-150 hover:scale-[1.01]"
+                                />
+                                <a
+                                  href={downloadUrl}
+                                  download={fileName || "Photo.jpg"}
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Download photo"
+                                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center opacity-0 group-hover/img:opacity-100 transition-opacity shadow-sm"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                </a>
+                              </div>
+                              {hasMatchedMediaFileName && fileName && (
+                                <p
+                                  className="text-[11px] font-medium truncate px-1"
+                                  style={{
+                                    color: msg.isIncoming
+                                      ? "var(--text-secondary)"
+                                      : "var(--text-chat-outgoing)",
+                                  }}
+                                  title={fileName}
+                                >
+                                  {renderHighlightedText(
+                                    fileName,
+                                    searchHighlight,
+                                    `img-fn-${msg.id}-${idx}`
+                                  )}
+                                </p>
+                              )}
                             </div>
                           );
                         }
                         return (
-                          <div
-                            key={idx}
-                            className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] font-medium border border-black/10 dark:border-white/10 ${
-                              msg.isIncoming
-                                ? "bg-[var(--bg-pill)] text-[var(--text-primary)]"
-                                : "bg-white/85 dark:bg-white/5 text-[var(--text-chat-outgoing)]"
-                            }`}
-                          >
-                            <ImageIcon className="w-4 h-4 shrink-0 opacity-80" />
-                            <span>Photo</span>
+                          <div key={idx} className="flex flex-col gap-1">
+                            <div
+                              className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[12px] font-medium border border-black/10 dark:border-white/10 ${
+                                msg.isIncoming
+                                  ? "bg-[var(--bg-pill)] text-[var(--text-primary)]"
+                                  : "bg-white/85 dark:bg-white/5 text-[var(--text-chat-outgoing)]"
+                              }`}
+                            >
+                              <ImageIcon className="w-4 h-4 shrink-0 opacity-80" />
+                              <span>Photo</span>
+                            </div>
+                            {hasMatchedMediaFileName && fileName && (
+                              <p
+                                className="text-[11px] font-medium truncate px-1"
+                                style={{
+                                  color: msg.isIncoming
+                                    ? "var(--text-secondary)"
+                                    : "var(--text-chat-outgoing)",
+                                }}
+                                title={fileName}
+                              >
+                                {renderHighlightedText(
+                                  fileName,
+                                  searchHighlight,
+                                  `img-fn-${msg.id}-${idx}`
+                                )}
+                              </p>
+                            )}
                           </div>
                         );
                       }
@@ -587,7 +644,13 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                                   }}
                                   title={displayFileName}
                                 >
-                                  {displayFileName}
+                                  {searchHighlight
+                                    ? renderHighlightedText(
+                                        displayFileName,
+                                        searchHighlight,
+                                        `doc-fn-${msg.id}-${idx}`
+                                      )
+                                    : displayFileName}
                                 </p>
                                 <p
                                   className="text-[10px] mt-0.5 opacity-80"
@@ -639,26 +702,62 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
 
                       if (att.type === "audio" && url) {
                         return (
-                          <VoiceNotePlayer
-                            key={idx}
-                            url={url}
-                            fileName={fileName}
-                            isIncoming={msg.isIncoming}
-                            channel={channel}
-                          />
+                          <div key={idx} className="flex flex-col gap-1">
+                            <VoiceNotePlayer
+                              url={url}
+                              fileName={fileName}
+                              isIncoming={msg.isIncoming}
+                              channel={channel}
+                            />
+                            {hasMatchedMediaFileName && fileName && (
+                              <p
+                                className="text-[11px] font-medium truncate px-1"
+                                style={{
+                                  color: msg.isIncoming
+                                    ? "var(--text-secondary)"
+                                    : "var(--text-chat-outgoing)",
+                                }}
+                                title={fileName}
+                              >
+                                {renderHighlightedText(
+                                  fileName,
+                                  searchHighlight,
+                                  `aud-fn-${msg.id}-${idx}`
+                                )}
+                              </p>
+                            )}
+                          </div>
                         );
                       }
                       if (att.type === "video" && url) {
                         return (
-                          <video
-                            key={idx}
-                            controls
-                            playsInline
-                            preload="metadata"
-                            className="max-w-full rounded-xl max-h-64 my-1"
-                          >
-                            <source src={url} />
-                          </video>
+                          <div key={idx} className="flex flex-col gap-1">
+                            <video
+                              controls
+                              playsInline
+                              preload="metadata"
+                              className="max-w-full rounded-xl max-h-64 my-1"
+                            >
+                              <source src={url} />
+                            </video>
+                            {hasMatchedMediaFileName && fileName && (
+                              <p
+                                className="text-[11px] font-medium truncate px-1"
+                                style={{
+                                  color: msg.isIncoming
+                                    ? "var(--text-secondary)"
+                                    : "var(--text-chat-outgoing)",
+                                }}
+                                title={fileName}
+                              >
+                                {renderHighlightedText(
+                                  fileName,
+                                  searchHighlight,
+                                  `vid-fn-${msg.id}-${idx}`
+                                )}
+                              </p>
+                            )}
+                          </div>
                         );
                       }
                       if (
@@ -721,8 +820,11 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                                   mentionAll: msg.mentionAll,
                                   participants: groupParticipants,
                                 }
-                              : undefined
+                              : undefined,
+                            searchHighlight
                           )
+                        : searchHighlight
+                        ? renderHighlightedText(msg.text, searchHighlight, `txt-${msg.id}`)
                         : msg.text}
                     </p>
                   </>

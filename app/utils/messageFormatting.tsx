@@ -5,6 +5,8 @@ import {
   type MentionSpan,
   type MessageMention,
 } from "./groupMentions";
+import { findNormalizedMatchRanges } from "./chatMessageSearch";
+import { renderHighlightedText, type SearchHighlightOptions } from "./searchHighlight";
 
 export interface RenderWhatsAppMentionOptions {
   mentions?: MessageMention[];
@@ -125,7 +127,11 @@ function restoreMaskedText(value: string, spans: MentionSpan[]): string {
   return value.replace(MENTION_TOKEN_RE, (full, idxStr) => spans[Number(idxStr)]?.text ?? full);
 }
 
-function renderMentionChip(span: MentionSpan, key: string): React.ReactNode {
+function renderMentionChip(
+  span: MentionSpan,
+  key: string,
+  highlight?: SearchHighlightOptions
+): React.ReactNode {
   const label = span.displayText || span.text;
   const chipStyle: React.CSSProperties =
     span.kind === "all"
@@ -153,7 +159,7 @@ function renderMentionChip(span: MentionSpan, key: string): React.ReactNode {
       className="inline-block font-semibold px-1 py-px rounded border text-[0.94em] leading-tight align-baseline"
       style={chipStyle}
     >
-      {label}
+      {highlight ? renderHighlightedText(label, highlight, `${key}-hl`) : label}
     </bdi>
   );
 }
@@ -161,9 +167,12 @@ function renderMentionChip(span: MentionSpan, key: string): React.ReactNode {
 function expandMentionTokensInText(
   value: string,
   spans: MentionSpan[],
-  keyPrefix: string
+  keyPrefix: string,
+  highlight?: SearchHighlightOptions
 ): React.ReactNode {
-  if (!spans.length || !value.includes("\uE000M")) return value;
+  if (!spans.length || !value.includes("\uE000M")) {
+    return highlight ? renderHighlightedText(value, highlight, `${keyPrefix}-hl`) : value;
+  }
   const out: React.ReactNode[] = [];
   let cursor = 0;
   MENTION_TOKEN_RE.lastIndex = 0;
@@ -171,47 +180,77 @@ function expandMentionTokensInText(
   let partIdx = 0;
   while ((m = MENTION_TOKEN_RE.exec(value)) !== null) {
     if (m.index > cursor) {
-      out.push(value.slice(cursor, m.index));
+      const seg = value.slice(cursor, m.index);
+      out.push(
+        highlight ? (
+          <React.Fragment key={`${keyPrefix}-t${partIdx}`}>
+            {renderHighlightedText(seg, highlight, `${keyPrefix}-t${partIdx}`)}
+          </React.Fragment>
+        ) : (
+          seg
+        )
+      );
     }
     const span = spans[Number(m[1])];
     if (span) {
-      out.push(renderMentionChip(span, `${keyPrefix}-bm${partIdx++}`));
+      out.push(renderMentionChip(span, `${keyPrefix}-bm${partIdx++}`, highlight));
     }
     cursor = m.index + m[0].length;
   }
   if (cursor < value.length) {
-    out.push(value.slice(cursor));
+    const tail = value.slice(cursor);
+    out.push(
+      highlight ? (
+        <React.Fragment key={`${keyPrefix}-tail`}>
+          {renderHighlightedText(tail, highlight, `${keyPrefix}-tail`)}
+        </React.Fragment>
+      ) : (
+        tail
+      )
+    );
   }
   return out;
 }
 
-function renderNodes(nodes: Node[], keyPrefix: string, activeSpans: MentionSpan[] = []): React.ReactNode[] {
+function renderNodes(
+  nodes: Node[],
+  keyPrefix: string,
+  activeSpans: MentionSpan[] = [],
+  highlight?: SearchHighlightOptions
+): React.ReactNode[] {
   return nodes.map((n, i) => {
     const key = `${keyPrefix}-${i}`;
     switch (n.t) {
       case "text":
         return (
           <React.Fragment key={key}>
-            {expandMentionTokensInText(n.v, activeSpans, key)}
+            {expandMentionTokensInText(n.v, activeSpans, key, highlight)}
           </React.Fragment>
         );
-      case "code":
+      case "code": {
+        const restored = restoreMaskedText(n.v, activeSpans);
         return (
           <code key={key} className="px-1 py-[1px] rounded bg-black/[0.07] dark:bg-white/10 font-mono text-[0.9em]">
-            {restoreMaskedText(n.v, activeSpans)}
+            {highlight ? renderHighlightedText(restored, highlight, `${key}-code`) : restored}
           </code>
         );
+      }
       case "b":
-        return <strong key={key} className="font-semibold">{renderNodes(n.c, key, activeSpans)}</strong>;
+        return <strong key={key} className="font-semibold">{renderNodes(n.c, key, activeSpans, highlight)}</strong>;
       case "i":
-        return <em key={key}>{renderNodes(n.c, key, activeSpans)}</em>;
+        return <em key={key}>{renderNodes(n.c, key, activeSpans, highlight)}</em>;
       case "s":
-        return <s key={key}>{renderNodes(n.c, key, activeSpans)}</s>;
+        return <s key={key}>{renderNodes(n.c, key, activeSpans, highlight)}</s>;
     }
   });
 }
 
-function renderLines(text: string, keyPrefix: string, activeSpans: MentionSpan[] = []): React.ReactNode[] {
+function renderLines(
+  text: string,
+  keyPrefix: string,
+  activeSpans: MentionSpan[] = [],
+  highlight?: SearchHighlightOptions
+): React.ReactNode[] {
   const lines = text.split("\n");
   const out: React.ReactNode[] = [];
   lines.forEach((line, i) => {
@@ -224,12 +263,12 @@ function renderLines(text: string, keyPrefix: string, activeSpans: MentionSpan[]
           className="block border-s-[3px] ps-2 my-0.5 opacity-80"
           style={{ borderColor: "currentColor" }}
         >
-          {renderNodes(parseInline(quote[1]), key, activeSpans)}
+          {renderNodes(parseInline(quote[1]), key, activeSpans, highlight)}
         </span>
       );
       return; // block element already breaks the line
     }
-    out.push(<React.Fragment key={key}>{renderNodes(parseInline(line), key, activeSpans)}</React.Fragment>);
+    out.push(<React.Fragment key={key}>{renderNodes(parseInline(line), key, activeSpans, highlight)}</React.Fragment>);
     // Quote lines are block elements, so no explicit newline is needed before them
     if (i < lines.length - 1 && !/^> /.test(lines[i + 1])) out.push("\n");
   });
@@ -239,12 +278,23 @@ function renderLines(text: string, keyPrefix: string, activeSpans: MentionSpan[]
 const renderCache = new Map<string, React.ReactNode>();
 const RENDER_CACHE_MAX = 600;
 
-/** Render a WhatsApp-formatted message with optional styled @mention chips as React nodes. */
+/** Render a WhatsApp-formatted message with optional styled @mention chips and search highlights as React nodes. */
 export function renderWhatsAppText(
   text: string,
-  mentionOptions?: RenderWhatsAppMentionOptions
+  mentionOptions?: RenderWhatsAppMentionOptions,
+  highlight?: SearchHighlightOptions
 ): React.ReactNode {
   if (!text) return text;
+
+  const hasHighlight = Boolean(highlight && highlight.query.trim());
+  const effectiveHighlight: SearchHighlightOptions | undefined = hasHighlight && highlight
+    ? {
+        ...highlight,
+        fallbackToTokens:
+          highlight.fallbackToTokens ??
+          findNormalizedMatchRanges(text, highlight.query).length === 0,
+      }
+    : undefined;
 
   const rawMentionSpans =
     text.includes("@") && mentionOptions ? extractMentionSpans(text, mentionOptions) : [];
@@ -252,28 +302,38 @@ export function renderWhatsAppText(
     rawMentionSpans.length > 0 ? maskMentionSpans(text, rawMentionSpans) : { masked: text, activeSpans: [] };
 
   const hasMarkup = /[*_~`>]/.test(masked);
-  if (!hasMarkup && activeSpans.length === 0) return text; // fast path: nothing to format
+  if (!hasMarkup && activeSpans.length === 0) {
+    return effectiveHighlight
+      ? renderHighlightedText(text, effectiveHighlight, "wa-plain")
+      : text;
+  }
 
-  if (activeSpans.length === 0) {
+  if (activeSpans.length === 0 && !effectiveHighlight) {
     const cached = renderCache.get(text);
     if (cached !== undefined) return cached;
   }
 
   const parts = masked.split(/```([\s\S]*?)```/g);
-  const nodes: React.ReactNode[] = parts.map((part, i) =>
-    i % 2 === 1 ? (
-      <code
-        key={`cb${i}`}
-        className="block my-1 px-2 py-1 rounded bg-black/[0.07] dark:bg-white/10 font-mono text-[0.88em] whitespace-pre-wrap"
-      >
-        {part.replace(/^\n|\n$/g, "")}
-      </code>
-    ) : (
-      <React.Fragment key={`p${i}`}>{renderLines(part, `p${i}`, activeSpans)}</React.Fragment>
-    )
-  );
+  const nodes: React.ReactNode[] = parts.map((part, i) => {
+    if (i % 2 === 1) {
+      const codeBody = part.replace(/^\n|\n$/g, "");
+      return (
+        <code
+          key={`cb${i}`}
+          className="block my-1 px-2 py-1 rounded bg-black/[0.07] dark:bg-white/10 font-mono text-[0.88em] whitespace-pre-wrap"
+        >
+          {effectiveHighlight ? renderHighlightedText(codeBody, effectiveHighlight, `cb${i}`) : codeBody}
+        </code>
+      );
+    }
+    return (
+      <React.Fragment key={`p${i}`}>
+        {renderLines(part, `p${i}`, activeSpans, effectiveHighlight)}
+      </React.Fragment>
+    );
+  });
 
-  if (activeSpans.length === 0) {
+  if (activeSpans.length === 0 && !effectiveHighlight) {
     if (renderCache.size >= RENDER_CACHE_MAX) {
       const firstKey = renderCache.keys().next().value;
       if (firstKey !== undefined) renderCache.delete(firstKey);

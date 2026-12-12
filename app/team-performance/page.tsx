@@ -8,8 +8,7 @@ import {
   formatRoleLabel,
   getTeamActivityGroupForRole,
   matchesTeamActivityGroup,
-  normalizeTeamActivityGroup,
-  TEAM_ACTIVITY_GROUP_OPTIONS,
+  normalizeRole,
   type TeamActivityGroup,
 } from '../utils/roles';
 import {
@@ -45,7 +44,9 @@ import { ScreenTimeAuditModal } from '../components/ScreenTimeAuditModal';
 import { ScreenTimeBreakdownCard } from '../components/ScreenTimeBreakdownCard';
 import { MetricsErrorBanner } from '../components/MetricsErrorBanner';
 import { SlideOverChatDrawer, useSlideOverChatDrawer } from '../components/SlideOverChatDrawer';
+import { useAuth } from '../components/AuthProvider';
 import { useTeamPerformanceMetrics } from '../hooks/useTeamPerformanceMetrics';
+import { fetchTeamMetricsEndpoint } from '../utils/teamMetricsClient';
 import {
   buildAgentMetricsLookup,
   formatOnlineDuration,
@@ -55,6 +56,7 @@ import {
   getResponseSpeedTone,
   pickHeadlineDurationMs,
   type AgentPerformanceStats,
+  type PresenceStatus,
 } from '../utils/agentMetrics';
 import {
   activateTeamAuditRestoreFromDraft,
@@ -1195,9 +1197,18 @@ const CompactEventRow = memo(function CompactEventRow({
   );
 });
 
+type SidebarLivePresence = {
+  userId: string;
+  name: string;
+  status: PresenceStatus;
+  currentScreenLabel: string | null;
+  lastSeenAt: number;
+};
+
 const StaffSidebarRow = memo(function StaffSidebarRow({
   st,
   perfStats,
+  livePresence,
   isSelected,
   isAllTime,
   isPresenceOnlyGroup = false,
@@ -1207,6 +1218,7 @@ const StaffSidebarRow = memo(function StaffSidebarRow({
 }: {
   st: StaffSummary;
   perfStats?: AgentPerformanceStats;
+  livePresence?: SidebarLivePresence;
   isSelected: boolean;
   isAllTime: boolean;
   isPresenceOnlyGroup?: boolean;
@@ -1214,13 +1226,22 @@ const StaffSidebarRow = memo(function StaffSidebarRow({
   todayStartMs: number;
   onSelect: (name: string) => void;
 }) {
+  const effectiveStatus = perfStats?.status ?? livePresence?.status;
+  const effectiveScreenLabel = perfStats?.currentScreenLabel ?? livePresence?.currentScreenLabel ?? null;
+  const presenceLastSeen = perfStats?.lastSeenAt || livePresence?.lastSeenAt || 0;
   const effectiveLastTs = isPresenceOnlyGroup
-    ? perfStats?.lastSeenAt || 0
-    : Math.max(st.lastActiveAt, perfStats?.lastSeenAt || 0);
+    ? presenceLastSeen
+    : Math.max(st.lastActiveAt, presenceLastSeen);
   const lastTimeStr = formatCompactRelativeTime(effectiveLastTs, todayStartMs);
-  const statusMeta = getPresenceStatusMeta(perfStats?.status);
+  const statusMeta = getPresenceStatusMeta(effectiveStatus);
   const leadCount = isAllTime ? st.totalLeadsAssigned : st.periodLeadsAssigned;
-  const activeTimeLabel = perfStats ? formatOnlineDuration(perfStats.activeMs) : '0m';
+  const presenceBadgeText = perfStats
+    ? formatOnlineDuration(perfStats.activeMs)
+    : effectiveStatus === 'online'
+      ? 'Online'
+      : effectiveStatus === 'away'
+        ? 'Away'
+        : null;
 
   return (
     <button
@@ -1247,15 +1268,15 @@ const StaffSidebarRow = memo(function StaffSidebarRow({
             className="w-9 h-9 rounded-xl object-cover shadow-xs"
             style={{ border: '1px solid var(--border-input)' }}
           />
-          {st.active && perfStats && perfStats.status !== 'offline' && (
+          {st.active && effectiveStatus && effectiveStatus !== 'offline' && (
             <span
               className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full"
               style={{
                 background: statusMeta.dotVar,
                 border: '2px solid var(--bg-panel)',
               }}
-              title={formatPresenceWithScreen(perfStats.status, perfStats.currentScreenLabel)}
-              aria-label={formatPresenceWithScreen(perfStats.status, perfStats.currentScreenLabel)}
+              title={formatPresenceWithScreen(effectiveStatus, effectiveScreenLabel)}
+              aria-label={formatPresenceWithScreen(effectiveStatus, effectiveScreenLabel)}
             />
           )}
         </div>
@@ -1273,27 +1294,33 @@ const StaffSidebarRow = memo(function StaffSidebarRow({
             {!st.active
               ? `Deactivated · ${formatRoleLabel(st.role)}`
               : isPresenceOnlyGroup
-                ? `${formatRoleLabel(st.role)} · ${formatPresenceWithScreen(perfStats?.status, perfStats?.currentScreenLabel)}`
+                ? effectiveStatus
+                  ? `${formatRoleLabel(st.role)} · ${formatPresenceWithScreen(effectiveStatus, effectiveScreenLabel)}`
+                  : formatRoleLabel(st.role)
                 : `${formatRoleLabel(st.role)} · ${leadCount} leads`}
           </span>
         </div>
       </div>
 
       <div className="flex flex-col items-end justify-between shrink-0 self-stretch gap-1">
-        <span
-          className="text-[9px] font-bold tracking-wide px-1.5 py-0.5 rounded tabular-nums"
-          style={{
-            background: isSelected ? 'var(--bg-card)' : 'var(--bg-pill)',
-            color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
-          }}
-          title={
-            isPresenceOnlyGroup
-              ? `${activeTimeLabel} active CRM time in ${periodDescription}`
-              : `${st.periodActivitiesCount} events in ${periodDescription}`
-          }
-        >
-          {isPresenceOnlyGroup ? activeTimeLabel : `${st.periodActivitiesCount} act`}
-        </span>
+        {(!isPresenceOnlyGroup || presenceBadgeText) && (
+          <span
+            className="text-[9px] font-bold tracking-wide px-1.5 py-0.5 rounded tabular-nums"
+            style={{
+              background: isSelected ? 'var(--bg-card)' : 'var(--bg-pill)',
+              color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
+            }}
+            title={
+              isPresenceOnlyGroup
+                ? perfStats
+                  ? `${formatOnlineDuration(perfStats.activeMs)} active CRM time in ${periodDescription}`
+                  : formatPresenceWithScreen(effectiveStatus, effectiveScreenLabel)
+                : `${st.periodActivitiesCount} events in ${periodDescription}`
+            }
+          >
+            {isPresenceOnlyGroup ? presenceBadgeText : `${st.periodActivitiesCount} act`}
+          </span>
+        )}
         {effectiveLastTs > 0 && (
           <span
             className="text-[9px] font-medium mt-auto"
@@ -1308,7 +1335,7 @@ const StaffSidebarRow = memo(function StaffSidebarRow({
 });
 
 const AllAgentsSidebarRow = memo(function AllAgentsSidebarRow({
-  label = 'All Agents',
+  label = 'Admissions Inbox',
   staffCount,
   activeStaffCount,
   onlineCount,
@@ -1424,6 +1451,7 @@ type TeamAggregateSummary = {
 
 function TeamActivitiesPageInner() {
   const { admissionsConversations: conversations, assignableAgents, teamMembers, loading, openChat } = useCRM();
+  const { token, authFetch } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlAgent = searchParams.get('agent') || searchParams.get('officer');
@@ -1481,33 +1509,18 @@ function TeamActivitiesPageInner() {
   // Activity category filter
   const [categoryFilter] = useState<ActivityCategory>('all');
 
-  // Search queries & active role group (defaults to Admissions: Chairman + Admissions staff)
+  // Search queries
   const [activitySearch, setActivitySearch] = useState<string>(
     () => initialMemorySnap?.activitySearch ?? ''
   );
   const [agentSearch, setAgentSearch] = useState<string>(
     () => initialMemorySnap?.agentSearch ?? ''
   );
-  const [userPickedGroup, setUserPickedGroup] = useState<{
-    group: TeamActivityGroup;
-    urlAtPick: string;
-  } | null>(() => {
-    if (initialMemorySnap?.activeRoleGroup) {
-      return {
-        group: normalizeTeamActivityGroup(initialMemorySnap.activeRoleGroup),
-        urlAtPick: cleanUrlAgent,
-      };
-    }
-    if (initialMemorySnap?.agentRoleFilter && initialMemorySnap.agentRoleFilter !== 'all') {
-      return {
-        group: normalizeTeamActivityGroup(initialMemorySnap.agentRoleFilter),
-        urlAtPick: cleanUrlAgent,
-      };
-    }
-    return null;
-  });
   const [leadsAgentFilter, setLeadsAgentFilter] = useState<string>(
     () => initialMemorySnap?.leadsAgentFilter ?? 'all'
+  );
+  const [livePresenceByLower, setLivePresenceByLower] = useState<Map<string, SidebarLivePresence>>(
+    () => new Map()
   );
 
   const deferredActivitySearch = useDeferredValue(activitySearch);
@@ -1833,56 +1846,97 @@ function TeamActivitiesPageInner() {
     });
   }, [conversations, assignableAgents, teamMembers, roleMap, filterMode, periodStartMs, periodEndMs]);
 
-  // Role-group counts & active group resolution (default: 'admissions' = Chairman + Admissions staff)
-  const groupCounts = useMemo<Record<TeamActivityGroup, number>>(() => {
-    const counts: Record<TeamActivityGroup, number> = {
-      admissions: 0,
-      operation: 0,
-      other: 0,
-    };
-    for (let i = 0; i < allStaffList.length; i++) {
-      counts[getTeamActivityGroupForRole(allStaffList[i].role)] += 1;
+  // Live presence snapshot for all sidebar staff (including Operation & Finance) so sidebar status
+  // dots remain accurate without mixing non-Admissions metrics into the default Admissions Inbox view.
+  useEffect(() => {
+    if (!token) {
+      queueMicrotask(() => setLivePresenceByLower(new Map()));
+      return;
     }
-    return counts;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetchTeamMetricsEndpoint('/presence/live', {
+          authFetch,
+          signal: controller.signal,
+        });
+        if (!res || !res.ok || controller.signal.aborted) return;
+        const json = await res.json().catch(() => null);
+        if (!json?.success || !Array.isArray(json.data) || controller.signal.aborted) return;
+        const next = new Map<string, SidebarLivePresence>();
+        for (const item of json.data) {
+          const name = String(item?.name || '').trim();
+          if (!name) continue;
+          next.set(name.toLowerCase(), {
+            userId: String(item.userId || ''),
+            name,
+            status: (item.status === 'online' || item.status === 'away' ? item.status : 'offline') as PresenceStatus,
+            currentScreenLabel: item.currentScreenLabel || null,
+            lastSeenAt: Number(item.lastSeenAt) || 0,
+          });
+        }
+        setLivePresenceByLower(next);
+      } catch {
+        // Presence endpoint unavailable; fall back cleanly to perfMetrics
+      }
+    })();
+
+    const handleLivePresenceUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        userId?: string;
+        userName?: string;
+        status?: PresenceStatus;
+        currentScreenLabel?: string | null;
+        lastSeenAt?: number;
+      }>)?.detail;
+      if (!detail?.status) return;
+      const cleanName = String(detail.userName || '').trim();
+      const targetUserId = String(detail.userId || '');
+      if (!cleanName && !targetUserId) return;
+      setLivePresenceByLower((prev) => {
+        const next = new Map(prev);
+        let key = cleanName.toLowerCase();
+        if (!key && targetUserId) {
+          prev.forEach((entry, k) => {
+            if (entry.userId === targetUserId) key = k;
+          });
+        }
+        if (!key) return prev;
+        const existing = next.get(key);
+        next.set(key, {
+          userId: targetUserId || existing?.userId || '',
+          name: cleanName || existing?.name || key,
+          status: detail.status!,
+          currentScreenLabel: detail.currentScreenLabel ?? existing?.currentScreenLabel ?? null,
+          lastSeenAt: Number(detail.lastSeenAt) || Date.now(),
+        });
+        return next;
+      });
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('crm:presence-updated', handleLivePresenceUpdate);
+    }
+    return () => {
+      controller.abort();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('crm:presence-updated', handleLivePresenceUpdate);
+      }
+    };
+  }, [token, authFetch]);
+
+  const allStaffByLower = useMemo(() => {
+    const map = new Map<string, StaffSummary>();
+    for (let i = 0; i < allStaffList.length; i++) {
+      map.set(allStaffList[i].name.toLowerCase(), allStaffList[i]);
+    }
+    return map;
   }, [allStaffList]);
 
-  const urlAgentGroup = useMemo<TeamActivityGroup | null>(() => {
-    if (!cleanUrlAgent) return null;
-    const clean = cleanUrlAgent.toLowerCase();
-    const matched =
-      allStaffList.find((s) => s.name.toLowerCase() === clean) ||
-      allStaffList.find((s) => {
-        const sName = s.name.toLowerCase();
-        return sName.includes(clean) || clean.includes(sName);
-      });
-    return matched ? getTeamActivityGroupForRole(matched.role) : null;
-  }, [cleanUrlAgent, allStaffList]);
-
-  const activeRoleGroup: TeamActivityGroup =
-    userPickedGroup && userPickedGroup.urlAtPick === cleanUrlAgent
-      ? userPickedGroup.group
-      : urlAgentGroup ?? 'admissions';
-
-  const isAdmissionsGroup = activeRoleGroup === 'admissions';
-  const isOperationGroup = activeRoleGroup === 'operation';
-  const effectiveMainTab: TeamActivitiesTab = isOperationGroup ? 'response' : mainTab;
-
-  const activeGroupMeta = useMemo(
-    () =>
-      TEAM_ACTIVITY_GROUP_OPTIONS.find((opt) => opt.id === activeRoleGroup) ||
-      TEAM_ACTIVITY_GROUP_OPTIONS[0],
-    [activeRoleGroup]
-  );
-
-  const activeGroupAllLabel = isAdmissionsGroup
-    ? 'All Agents'
-    : isOperationGroup
-      ? 'All Operation'
-      : 'All Other Roles';
-
+  // Default "Admissions Inbox" scope: strictly Chairman & Admissions staff
   const { staffList, staffByLower, teamAggregate } = useMemo(() => {
     const isAllTime = filterMode === 'all';
-    const scoped = allStaffList.filter((st) => matchesTeamActivityGroup(st.role, activeRoleGroup));
+    const scoped = allStaffList.filter((st) => matchesTeamActivityGroup(st.role, 'admissions'));
     const byLower = new Map<string, StaffSummary>();
     const aggregate: TeamAggregateSummary = {
       totalActivitiesCount: 0,
@@ -1913,9 +1967,46 @@ function TeamActivitiesPageInner() {
     }
 
     return { staffList: scoped, staffByLower: byLower, teamAggregate: aggregate };
-  }, [allStaffList, activeRoleGroup, filterMode]);
+  }, [allStaffList, filterMode]);
 
-  const groupStaffNames = useMemo(() => staffList.map((st) => st.name), [staffList]);
+  // Active agent resolution across ALL staff in the sidebar; defaults to Admissions Inbox (ALL_AGENTS_ID)
+  const effectiveAgent = useMemo(() => {
+    if (!selectedAgent) return ALL_AGENTS_ID;
+    const clean = selectedAgent.trim().toLowerCase();
+    if (!clean || clean === 'all' || clean === ALL_AGENTS_ID) {
+      return ALL_AGENTS_ID;
+    }
+    const exact = allStaffList.find((s) => s.name.toLowerCase() === clean);
+    if (exact) return exact.name;
+    const partial = allStaffList.find((s) => {
+      const sName = s.name.toLowerCase();
+      return sName.includes(clean) || clean.includes(sName);
+    });
+    if (partial) return partial.name;
+    if (allStaffList.length > 0) return ALL_AGENTS_ID;
+    return selectedAgent;
+  }, [selectedAgent, allStaffList]);
+
+  const isAllAgents = effectiveAgent === ALL_AGENTS_ID;
+
+  const selectedStaffObj = useMemo(() => {
+    if (isAllAgents || !effectiveAgent) return null;
+    const clean = effectiveAgent.trim().toLowerCase();
+    return (
+      allStaffByLower.get(clean) ||
+      allStaffList.find((s) => {
+        const sName = s.name.toLowerCase();
+        return sName.includes(clean) || clean.includes(sName);
+      }) ||
+      null
+    );
+  }, [isAllAgents, effectiveAgent, allStaffByLower, allStaffList]);
+
+  const selectedMetricsGroup: TeamActivityGroup = isAllAgents
+    ? 'admissions'
+    : getTeamActivityGroupForRole(selectedStaffObj?.role);
+  const isSelectedOperation = !isAllAgents && selectedMetricsGroup === 'operation';
+  const effectiveMainTab: TeamActivitiesTab = isSelectedOperation ? 'response' : mainTab;
 
   const {
     metrics: perfMetrics,
@@ -1927,7 +2018,7 @@ function TeamActivitiesPageInner() {
     startMs: periodStartMs,
     endMs: periodEndMs,
     inbox: 'admissions',
-    group: activeRoleGroup,
+    group: selectedMetricsGroup,
   });
 
   const { byNameLower: perfByNameLower } = useMemo(
@@ -1935,61 +2026,35 @@ function TeamActivitiesPageInner() {
     [perfMetrics]
   );
 
-  const groupLastSeenAt = useMemo(() => {
-    let maxTs = 0;
-    const agents = perfMetrics?.agents || [];
-    for (let i = 0; i < agents.length; i++) {
-      const ts = agents[i].lastSeenAt || 0;
-      if (ts > maxTs) maxTs = ts;
+  // Admissions Inbox online count (accurate even when currently inspecting an Operation/Finance user)
+  const admissionsOnlineCount = useMemo(() => {
+    if (selectedMetricsGroup === 'admissions' && perfMetrics) {
+      return perfMetrics.team.onlineCount;
     }
-    return maxTs;
-  }, [perfMetrics]);
+    let count = 0;
+    for (let i = 0; i < staffList.length; i++) {
+      const st = staffList[i];
+      if (!st.active) continue;
+      if (livePresenceByLower.get(st.name.toLowerCase())?.status === 'online') {
+        count += 1;
+      }
+    }
+    return count;
+  }, [selectedMetricsGroup, perfMetrics, staffList, livePresenceByLower]);
 
-  // Filter agents in the Right Sidebar (already scoped to activeRoleGroup)
-  const filteredStaff = useMemo(() => {
+  // Filter ALL staff in the Right Sidebar (Chairman & Admissions, Operation, Finance, Other Roles, Deactivated)
+  const filteredSidebarStaff = useMemo(() => {
     const q = deferredAgentSearch.toLowerCase().trim();
-    if (!q) return staffList;
-    return staffList.filter(
+    if (!q) return allStaffList;
+    return allStaffList.filter(
       (st) => st.name.toLowerCase().includes(q) || formatRoleLabel(st.role).toLowerCase().includes(q)
     );
-  }, [staffList, deferredAgentSearch]);
-
-  // Active agent resolution: defaults to ALL_AGENTS_ID unless URL or user specifies a staff member in active group
-  const effectiveAgent = useMemo(() => {
-    if (!selectedAgent) return ALL_AGENTS_ID;
-    const clean = selectedAgent.trim().toLowerCase();
-    if (!clean || clean === 'all' || clean === ALL_AGENTS_ID) {
-      return ALL_AGENTS_ID;
-    }
-    const exact = staffList.find((s) => s.name.toLowerCase() === clean);
-    if (exact) return exact.name;
-    const partial = staffList.find((s) => {
-      const sName = s.name.toLowerCase();
-      return sName.includes(clean) || clean.includes(sName);
-    });
-    if (partial) return partial.name;
-    return ALL_AGENTS_ID;
-  }, [selectedAgent, staffList]);
-
-  const isAllAgents = effectiveAgent === ALL_AGENTS_ID;
-
-  const selectedStaffObj = useMemo(() => {
-    if (isAllAgents || !effectiveAgent) return null;
-    const clean = effectiveAgent.trim().toLowerCase();
-    return (
-      staffByLower.get(clean) ||
-      staffList.find((s) => {
-        const sName = s.name.toLowerCase();
-        return sName.includes(clean) || clean.includes(sName);
-      }) ||
-      null
-    );
-  }, [isAllAgents, effectiveAgent, staffByLower, staffList]);
+  }, [allStaffList, deferredAgentSearch]);
 
   /* ── Conversion Funnel: Milestone-Date & Actor-Attributed (Admissions Inbox only) ──
-   * In the default Admissions group, team totals match Reports (including Enrollment Director
-   * attendance and Finance tuition recorded on Admissions leads). In Other Roles, totals
-   * sum strictly across that group's staff.
+   * Default Admissions Inbox team totals match Reports (including Enrollment Director
+   * attendance and Finance tuition recorded on Admissions leads), while individual views
+   * show that specific staff member's Admissions Inbox milestones.
    */
   const funnelCohort = useMemo(
     () =>
@@ -2001,11 +2066,10 @@ function TeamActivitiesPageInner() {
     [conversations, filterMode, periodStartMs, periodEndMs]
   );
 
-  // Sum of Admissions funnel milestones credited to staff outside the active Admissions group
+  // Sum of Admissions funnel milestones credited to staff outside Chairman & Admissions
   // (e.g., Enrollment Director attendance or Finance tuition recorded on Admissions leads)
   const otherRolesFunnel = useMemo<FunnelCounts>(() => {
     const sums: FunnelCounts = { leads: 0, booked: 0, attended: 0, enrolled: 0, cash: 0 };
-    if (!isAdmissionsGroup) return sums;
     funnelCohort.byAgent.forEach((counts, agentLower) => {
       if (staffByLower.has(agentLower)) return;
       sums.leads += counts.leads;
@@ -2015,34 +2079,18 @@ function TeamActivitiesPageInner() {
       sums.cash = Math.round((sums.cash + counts.cash) * 100) / 100;
     });
     return sums;
-  }, [isAdmissionsGroup, funnelCohort, staffByLower]);
+  }, [funnelCohort, staffByLower]);
 
   const selectedMetrics = useMemo(() => {
-    let counts: FunnelCounts;
-    if (isAllAgents) {
-      if (isAdmissionsGroup) {
-        counts = funnelCohort.team;
-      } else {
-        counts = { leads: 0, booked: 0, attended: 0, enrolled: 0, cash: 0 };
-        staffByLower.forEach((_st, agentLower) => {
-          const c = funnelCohort.byAgent.get(agentLower);
-          if (!c) return;
-          counts.leads += c.leads;
-          counts.booked += c.booked;
-          counts.attended += c.attended;
-          counts.enrolled += c.enrolled;
-          counts.cash = Math.round((counts.cash + c.cash) * 100) / 100;
-        });
-      }
-    } else {
-      counts = funnelCohort.byAgent.get(effectiveAgent.trim().toLowerCase()) || {
-        leads: 0,
-        booked: 0,
-        attended: 0,
-        enrolled: 0,
-        cash: 0,
-      };
-    }
+    const counts: FunnelCounts = isAllAgents
+      ? funnelCohort.team
+      : funnelCohort.byAgent.get(effectiveAgent.trim().toLowerCase()) || {
+          leads: 0,
+          booked: 0,
+          attended: 0,
+          enrolled: 0,
+          cash: 0,
+        };
     return {
       totalLeads: counts.leads,
       totalBooked: counts.booked,
@@ -2050,7 +2098,7 @@ function TeamActivitiesPageInner() {
       totalEnrolled: counts.enrolled,
       totalCash: counts.cash,
     };
-  }, [isAllAgents, isAdmissionsGroup, effectiveAgent, funnelCohort, staffByLower]);
+  }, [isAllAgents, effectiveAgent, funnelCohort]);
 
   // Funnel calculations derived from selectedMetrics
   const funnelCalcs = useMemo(() => {
@@ -2102,6 +2150,10 @@ function TeamActivitiesPageInner() {
     () => (isAllAgents || !effectiveAgentLower ? null : perfByNameLower.get(effectiveAgentLower) || null),
     [isAllAgents, effectiveAgentLower, perfByNameLower]
   );
+  const selectedLivePresence = useMemo(
+    () => (isAllAgents || !effectiveAgentLower ? null : livePresenceByLower.get(effectiveAgentLower) || null),
+    [isAllAgents, effectiveAgentLower, livePresenceByLower]
+  );
   const matchedActorName =
     selectedStaffObj && selectedStaffObj.name.toLowerCase() === effectiveAgentLower
       ? selectedStaffObj.name
@@ -2112,7 +2164,7 @@ function TeamActivitiesPageInner() {
       : roleMap.get(effectiveAgentLower) || 'admission_officer';
 
   const timelineRefs = useMemo(() => {
-    if (isOperationGroup) return [];
+    if (isSelectedOperation) return [];
     const isAllTime = filterMode === 'all';
     const startMs = isAllTime ? 0 : periodStartMs;
     const endMs = isAllTime ? 0 : periodEndMs;
@@ -2160,7 +2212,7 @@ function TeamActivitiesPageInner() {
     list.sort((a, b) => b.ev.timestamp - a.ev.timestamp);
     return list;
   }, [
-    isOperationGroup,
+    isSelectedOperation,
     conversations,
     isAllAgents,
     effectiveAgentLower,
@@ -2286,7 +2338,7 @@ function TeamActivitiesPageInner() {
   const selectedLeadsAgentValue = effectiveLeadsAgentFilter;
 
   const agentAssignedLeads = useMemo(() => {
-    if (isOperationGroup) return [];
+    if (isSelectedOperation) return [];
     if (!isAllAgents && !effectiveAgentLower) return [];
     const q = deferredActivitySearch.toLowerCase().trim();
     const res: Conversation[] = [];
@@ -2316,7 +2368,7 @@ function TeamActivitiesPageInner() {
       res.push(c);
     }
     return res;
-  }, [conversations, isOperationGroup, isAllAgents, staffByLower, effectiveAgentLower, effectiveLeadsAgentFilter, filterMode, periodStartMs, periodEndMs, deferredActivitySearch]);
+  }, [conversations, isSelectedOperation, isAllAgents, staffByLower, effectiveAgentLower, effectiveLeadsAgentFilter, filterMode, periodStartMs, periodEndMs, deferredActivitySearch]);
 
   const displayedLeads = useMemo(() => {
     if (effectiveMainTab !== 'leads') return [];
@@ -2344,7 +2396,6 @@ function TeamActivitiesPageInner() {
       const p = getParsedConversationData(c);
       if (isAllAgents) {
         if (!isRealAssignedAgent(p.assignedAgent)) continue;
-        if (!isAdmissionsGroup && !staffByLower.has(p.assignedAgentLower)) continue;
       } else if (p.assignedAgentLower !== effectiveAgentLower) {
         continue;
       }
@@ -2385,7 +2436,7 @@ function TeamActivitiesPageInner() {
     }));
 
     return { stages, channels, total };
-  }, [effectiveMainTab, conversations, isAllAgents, isAdmissionsGroup, staffByLower, effectiveAgentLower, filterMode, periodStartMs, periodEndMs]);
+  }, [effectiveMainTab, conversations, isAllAgents, effectiveAgentLower, filterMode, periodStartMs, periodEndMs]);
 
   // Incremental loading via IntersectionObserver for Timeline and Leads tabs
   useEffect(() => {
@@ -2424,32 +2475,13 @@ function TeamActivitiesPageInner() {
     return () => observer.disconnect();
   }, [effectiveMainTab, hasMoreLeads, agentAssignedLeads.length]);
 
-  const handleSelectRoleGroup = useCallback(
-    (group: TeamActivityGroup) => {
-      if (group === activeRoleGroup) return;
-      setUserPickedGroup({ group, urlAtPick: cleanUrlAgent });
-      setUserPickedAgent({ agent: ALL_AGENTS_ID, urlAtPick: cleanUrlAgent });
-      setLeadsAgentFilter('all');
-      setAgentSearch('');
-      setAuditTarget(null);
-      setResponseAuditTarget(null);
-      setScreenAuditTarget(null);
-      setRestoredAuditModal(null);
-      funnelModalDraftRef.current = null;
-      resetLeadsDrawer();
-      setVisibleTimelineCount(TIMELINE_BATCH_SIZE);
-      setVisibleLeadsCount(LEADS_BATCH_SIZE);
-      scrollContainerRef.current?.scrollTo({ top: 0 });
-    },
-    [activeRoleGroup, cleanUrlAgent, resetLeadsDrawer]
-  );
-
   const handleSelectAgent = useCallback((name: string) => {
     setUserPickedAgent({ agent: name, urlAtPick: cleanUrlAgent });
     setLeadsAgentFilter('all');
     setMobileAgentsOpen(false);
     setAuditTarget(null);
     setResponseAuditTarget(null);
+    setScreenAuditTarget(null);
     setRestoredAuditModal(null);
     funnelModalDraftRef.current = null;
     resetLeadsDrawer();
@@ -2491,8 +2523,8 @@ function TeamActivitiesPageInner() {
       feedViewStyle,
       activitySearch,
       agentSearch,
-      agentRoleFilter: activeRoleGroup,
-      activeRoleGroup,
+      agentRoleFilter: 'all',
+      activeRoleGroup: selectedMetricsGroup,
       leadsAgentFilter: effectiveLeadsAgentFilter,
       visibleTimelineCount,
       visibleLeadsCount,
@@ -2514,7 +2546,7 @@ function TeamActivitiesPageInner() {
       feedViewStyle,
       activitySearch,
       agentSearch,
-      activeRoleGroup,
+      selectedMetricsGroup,
       effectiveLeadsAgentFilter,
       visibleTimelineCount,
       visibleLeadsCount,
@@ -2551,14 +2583,6 @@ function TeamActivitiesPageInner() {
       setFeedViewStyle(stored.feedViewStyle);
       setActivitySearch(stored.activitySearch);
       setAgentSearch(stored.agentSearch);
-      const restoredGroup = stored.activeRoleGroup
-        ? normalizeTeamActivityGroup(stored.activeRoleGroup)
-        : stored.agentRoleFilter && stored.agentRoleFilter !== 'all'
-          ? normalizeTeamActivityGroup(stored.agentRoleFilter)
-          : null;
-      if (restoredGroup) {
-        setUserPickedGroup({ group: restoredGroup, urlAtPick: cleanUrlAgent });
-      }
       setLeadsAgentFilter(stored.leadsAgentFilter ?? 'all');
       setVisibleTimelineCount(stored.visibleTimelineCount);
       setVisibleLeadsCount(stored.visibleLeadsCount);
@@ -2714,67 +2738,7 @@ function TeamActivitiesPageInner() {
         style={{ background: 'var(--bg-page)', color: 'var(--text-primary)', WebkitOverflowScrolling: 'touch' }}
       >
         {/* ── Space on Left, Right & Top Container ── */}
-        <div className="px-5 sm:px-7 lg:px-8 pt-4 sm:pt-5 shrink-0 space-y-3">
-          {/* ── Role Group Switcher (Admissions default | Operation | Other Roles) ── */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="tablist"
-              aria-label="Team Activities role groups"
-              className="inline-flex items-center gap-1 p-1 rounded-xl max-w-full overflow-x-auto"
-              style={{
-                background: 'var(--bg-card)',
-                border: '1px solid var(--border-main)',
-                WebkitOverflowScrolling: 'touch',
-              }}
-            >
-              {TEAM_ACTIVITY_GROUP_OPTIONS.map((opt) => {
-                const active = activeRoleGroup === opt.id;
-                const count = groupCounts[opt.id];
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleSelectRoleGroup(opt.id)}
-                    className="min-h-[38px] sm:min-h-0 sm:h-[30px] px-3 text-[12px] font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
-                    style={
-                      active
-                        ? { background: 'var(--text-primary)', color: 'var(--bg-card)' }
-                        : { background: 'transparent', color: 'var(--text-secondary)' }
-                    }
-                    title={opt.description}
-                  >
-                    <span>{opt.label}</span>
-                    <span
-                      className="text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums"
-                      style={
-                        active
-                          ? { background: 'var(--bg-card)', color: 'var(--text-primary)' }
-                          : { background: 'var(--bg-pill)', color: 'var(--text-secondary)' }
-                      }
-                    >
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <span
-              className="text-[11px] font-medium px-2.5 py-1 rounded-lg"
-              style={{
-                background: 'var(--bg-card)',
-                border: '1px solid var(--border-main)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              {isOperationGroup
-                ? 'CRM online & screen time only'
-                : 'Admissions Inbox data only'}
-            </span>
-          </div>
-
+        <div className="px-5 sm:px-7 lg:px-8 pt-5 sm:pt-6 shrink-0">
           {/* ── AGENT DETAILS & PROFILE CARD (Clean White Container with Space on Top, Left & Right) ── */}
           <div
             className="w-full rounded-2xl p-6 sm:p-7 transition-all shadow-xs"
@@ -2816,7 +2780,7 @@ function TeamActivitiesPageInner() {
                 <div className="min-w-0 flex-1 flex flex-col justify-center gap-1 sm:gap-1.5">
                   <div className="flex items-center gap-2.5 flex-wrap">
                     <h1 className="text-[22px] sm:text-[24px] font-bold tracking-tight text-[var(--text-primary)] leading-tight">
-                      {isAllAgents ? activeGroupAllLabel : selectedStaffObj?.name || effectiveAgent}
+                      {isAllAgents ? 'Admissions Inbox' : selectedStaffObj?.name || effectiveAgent}
                     </h1>
                     {!isAllAgents && selectedStaffObj && !selectedStaffObj.active && (
                       <span
@@ -2830,8 +2794,14 @@ function TeamActivitiesPageInner() {
                         Deactivated
                       </span>
                     )}
-                    {!isAllAgents && selectedStaffObj?.active !== false && selectedPerfStats && (() => {
-                      const statusMeta = getPresenceStatusMeta(selectedPerfStats.status);
+                    {!isAllAgents && selectedStaffObj?.active !== false && (() => {
+                      const headerStatus = selectedPerfStats?.status ?? selectedLivePresence?.status;
+                      if (!headerStatus) return null;
+                      const headerScreen =
+                        selectedPerfStats?.currentScreenLabel ??
+                        selectedLivePresence?.currentScreenLabel ??
+                        null;
+                      const statusMeta = getPresenceStatusMeta(headerStatus);
                       return (
                         <span
                           className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
@@ -2841,16 +2811,13 @@ function TeamActivitiesPageInner() {
                             border: `1px solid ${statusMeta.borderVar}`,
                           }}
                         >
-                          {selectedPerfStats.status !== 'offline' && (
+                          {headerStatus !== 'offline' && (
                             <span
                               className="w-1.5 h-1.5 rounded-full"
                               style={{ background: statusMeta.dotVar }}
                             />
                           )}
-                          {formatPresenceWithScreen(
-                            selectedPerfStats.status,
-                            selectedPerfStats.currentScreenLabel
-                          )}
+                          {formatPresenceWithScreen(headerStatus, headerScreen)}
                         </span>
                       );
                     })()}
@@ -2861,14 +2828,9 @@ function TeamActivitiesPageInner() {
                       className="text-[13px] font-medium leading-none"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      {isAdmissionsGroup
-                        ? 'Chairman & Admissions'
-                        : isOperationGroup
-                          ? 'Operation Team'
-                          : 'Enrollment Director, Finance & Marketing'}{' '}
-                      · {staffList.length} staff
-                      {perfMetrics && perfMetrics.team.onlineCount > 0 && (
-                        <span> · {perfMetrics.team.onlineCount} online</span>
+                      Chairman &amp; Admissions · {staffList.length} staff
+                      {admissionsOnlineCount > 0 && (
+                        <span> · {admissionsOnlineCount} online</span>
                       )}
                     </p>
                   ) : (
@@ -2884,43 +2846,21 @@ function TeamActivitiesPageInner() {
 
                   <div className="flex items-center gap-3 text-[12px] flex-wrap mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                     {isAllAgents ? (
-                      isOperationGroup ? (
-                        <>
-                          <span className="inline-flex items-center gap-1.5">
-                            <Activity className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                            <span>
-                              {perfMetrics
-                                ? `${formatOnlineDuration(perfMetrics.team.activeMs)} active in ${periodDescription}`
-                                : `Tracking CRM presence (${periodDescription})`}
-                            </span>
+                      <>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                          <span>{teamAggregate.activeStaffCount} active in {periodDescription}</span>
+                        </span>
+                        <span style={{ color: 'var(--border-input)' }}>•</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                          <span>
+                            {teamAggregate.lastActiveAt > 0
+                              ? `Last active ${formatCompactRelativeTime(teamAggregate.lastActiveAt, todayStartMs)}`
+                              : 'No recent activity'}
                           </span>
-                          <span style={{ color: 'var(--border-input)' }}>•</span>
-                          <span className="inline-flex items-center gap-1.5">
-                            <Users className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                            <span>
-                              {perfMetrics
-                                ? `${perfMetrics.team.onlineCount} online · ${perfMetrics.team.awayCount} away`
-                                : 'Live status loading'}
-                            </span>
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="inline-flex items-center gap-1.5">
-                            <Users className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                            <span>{teamAggregate.activeStaffCount} active in {periodDescription}</span>
-                          </span>
-                          <span style={{ color: 'var(--border-input)' }}>•</span>
-                          <span className="inline-flex items-center gap-1.5">
-                            <Clock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                            <span>
-                              {teamAggregate.lastActiveAt > 0
-                                ? `Last active ${formatCompactRelativeTime(teamAggregate.lastActiveAt, todayStartMs)}`
-                                : 'No recent activity'}
-                            </span>
-                          </span>
-                        </>
-                      )
+                        </span>
+                      </>
                     ) : (
                       <>
                         {selectedStaffObj?.email && (
@@ -2941,12 +2881,15 @@ function TeamActivitiesPageInner() {
                         <span className="inline-flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                           <span>
-                            {Math.max(isOperationGroup ? 0 : selectedStaffObj?.lastActiveAt || 0, selectedPerfStats?.lastSeenAt || 0) > 0
-                              ? `Last seen ${formatCompactRelativeTime(
-                                  Math.max(isOperationGroup ? 0 : selectedStaffObj?.lastActiveAt || 0, selectedPerfStats?.lastSeenAt || 0),
-                                  todayStartMs
-                                )}`
-                              : 'No recent activity'}
+                            {(() => {
+                              const seenTs = Math.max(
+                                isSelectedOperation ? 0 : selectedStaffObj?.lastActiveAt || 0,
+                                selectedPerfStats?.lastSeenAt || selectedLivePresence?.lastSeenAt || 0
+                              );
+                              return seenTs > 0
+                                ? `Last seen ${formatCompactRelativeTime(seenTs, todayStartMs)}`
+                                : 'No recent activity';
+                            })()}
                           </span>
                         </span>
                       </>
@@ -2963,7 +2906,7 @@ function TeamActivitiesPageInner() {
                 style={{ background: 'var(--bg-pill)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
               >
                 <Users className="w-3.5 h-3.5" />
-                {activeGroupMeta.label} ({staffList.length})
+                Staff ({allStaffList.length})
               </button>
             </div>
 
@@ -3141,23 +3084,18 @@ function TeamActivitiesPageInner() {
             borderBottom: '1px solid var(--border-main)',
           }}
         >
-          {/* Left: Navigation Tabs (Operation focuses strictly on CRM Online & Screen Time) */}
-          {isOperationGroup ? (
-            <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-              <div
-                className="inline-flex items-center gap-2 min-h-[34px] sm:h-[32px] px-3.5 text-[12px] font-semibold rounded-xl shrink-0"
-                style={{
-                  background: 'var(--bg-card)',
-                  color: 'var(--text-primary)',
-                  border: '1px solid var(--border-input)',
-                }}
-              >
-                <Activity className="w-3.5 h-3.5 shrink-0" />
-                <span>CRM Online &amp; Screen Time</span>
-              </div>
-              <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                Operation Inbox chats are excluded from Team Activities.
-              </span>
+          {/* Left: Navigation Tabs (Operation users focus strictly on CRM Online & Screen Time) */}
+          {isSelectedOperation ? (
+            <div
+              className="inline-flex items-center gap-2 min-h-[34px] sm:h-[32px] px-3.5 text-[12px] font-semibold rounded-xl shrink-0"
+              style={{
+                background: 'var(--bg-card)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-input)',
+              }}
+            >
+              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <span>CRM Online &amp; Screen Time</span>
             </div>
           ) : (
           <div
@@ -4109,10 +4047,10 @@ function TeamActivitiesPageInner() {
                         >
                           <div>
                             <h3 className="text-[13px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                              {isAdmissionsGroup ? 'Admissions Performance Breakdown' : 'Other Roles Breakdown'}
+                              Admissions Performance Breakdown
                             </h3>
                             <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                              Comparing {staffList.length} {isAdmissionsGroup ? 'Chairman & Admissions' : 'Other Roles'} staff ({periodDescription})
+                              Comparing {staffList.length} Chairman &amp; Admissions staff ({periodDescription})
                             </p>
                           </div>
                           <span
@@ -4219,25 +4157,22 @@ function TeamActivitiesPageInner() {
                               </div>
                             );
                           })}
-                          {isAdmissionsGroup &&
-                            (otherRolesFunnel.leads > 0 ||
-                              otherRolesFunnel.booked > 0 ||
-                              otherRolesFunnel.attended > 0 ||
-                              otherRolesFunnel.enrolled > 0 ||
-                              otherRolesFunnel.cash > 0) && (
+                          {(otherRolesFunnel.leads > 0 ||
+                            otherRolesFunnel.booked > 0 ||
+                            otherRolesFunnel.attended > 0 ||
+                            otherRolesFunnel.enrolled > 0 ||
+                            otherRolesFunnel.cash > 0) && (
                             <div className="p-3.5 space-y-1.5" style={{ background: 'var(--bg-table-alt)' }}>
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[13px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
                                   Other Roles (Director / Finance)
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleSelectRoleGroup('other')}
-                                  className="text-[10px] font-semibold px-2 py-0.5 rounded-full cursor-pointer hover:underline"
-                                  style={{ background: 'var(--bg-pill)', color: 'var(--text-primary)' }}
+                                <span
+                                  className="text-[10px] font-medium px-2 py-0.5 rounded-full"
+                                  style={{ background: 'var(--bg-pill)', color: 'var(--text-muted)' }}
                                 >
-                                  View group
-                                </button>
+                                  Non-Admissions actor
+                                </span>
                               </div>
                               <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                                 <span>
@@ -4249,12 +4184,11 @@ function TeamActivitiesPageInner() {
                               </div>
                             </div>
                           )}
-                          {isAdmissionsGroup &&
-                            (funnelCohort.unassigned.leads > 0 ||
-                              funnelCohort.unassigned.booked > 0 ||
-                              funnelCohort.unassigned.attended > 0 ||
-                              funnelCohort.unassigned.enrolled > 0 ||
-                              funnelCohort.unassigned.cash > 0) && (
+                          {(funnelCohort.unassigned.leads > 0 ||
+                            funnelCohort.unassigned.booked > 0 ||
+                            funnelCohort.unassigned.attended > 0 ||
+                            funnelCohort.unassigned.enrolled > 0 ||
+                            funnelCohort.unassigned.cash > 0) && (
                             <div className="p-3.5 space-y-1.5" style={{ background: 'var(--bg-table-alt)' }}>
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[13px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
@@ -4485,12 +4419,11 @@ function TeamActivitiesPageInner() {
                                   </tr>
                                 );
                               })}
-                              {isAdmissionsGroup &&
-                                (otherRolesFunnel.leads > 0 ||
-                                  otherRolesFunnel.booked > 0 ||
-                                  otherRolesFunnel.attended > 0 ||
-                                  otherRolesFunnel.enrolled > 0 ||
-                                  otherRolesFunnel.cash > 0) && (
+                              {(otherRolesFunnel.leads > 0 ||
+                                otherRolesFunnel.booked > 0 ||
+                                otherRolesFunnel.attended > 0 ||
+                                otherRolesFunnel.enrolled > 0 ||
+                                otherRolesFunnel.cash > 0) && (
                                 <tr
                                   style={{
                                     borderBottom: '1px solid var(--border-main)',
@@ -4498,19 +4431,9 @@ function TeamActivitiesPageInner() {
                                   }}
                                 >
                                   <td className="py-2.5 px-4">
-                                    <div className="flex items-center gap-2">
-                                      <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
-                                        Other Roles (Director / Finance)
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleSelectRoleGroup('other')}
-                                        className="text-[10px] font-semibold px-2 py-0.5 rounded-full cursor-pointer hover:underline"
-                                        style={{ background: 'var(--bg-pill)', color: 'var(--text-primary)' }}
-                                      >
-                                        View
-                                      </button>
-                                    </div>
+                                    <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                      Other Roles (Director / Finance)
+                                    </span>
                                   </td>
                                   <td className="py-2.5 px-3">
                                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>—</span>
@@ -4536,12 +4459,11 @@ function TeamActivitiesPageInner() {
                                   </td>
                                 </tr>
                               )}
-                              {isAdmissionsGroup &&
-                                (funnelCohort.unassigned.leads > 0 ||
-                                  funnelCohort.unassigned.booked > 0 ||
-                                  funnelCohort.unassigned.attended > 0 ||
-                                  funnelCohort.unassigned.enrolled > 0 ||
-                                  funnelCohort.unassigned.cash > 0) && (
+                              {(funnelCohort.unassigned.leads > 0 ||
+                                funnelCohort.unassigned.booked > 0 ||
+                                funnelCohort.unassigned.attended > 0 ||
+                                funnelCohort.unassigned.enrolled > 0 ||
+                                funnelCohort.unassigned.cash > 0) && (
                                 <tr
                                   style={{
                                     borderBottom: '1px solid var(--border-main)',
@@ -4588,7 +4510,7 @@ function TeamActivitiesPageInner() {
                             >
                               <tr>
                                 <td className="py-2.5 px-4" colSpan={2}>
-                                  {isAdmissionsGroup ? `Admissions Total (${staffList.length} staff)` : `Other Roles Total (${staffList.length} staff)`}
+                                  Admissions Inbox Total ({staffList.length} staff)
                                 </td>
                                 <td className="py-2.5 px-3 text-right tabular-nums">
                                   <button
@@ -4726,10 +4648,10 @@ function TeamActivitiesPageInner() {
                     {/* Responsiveness & CRM Online Time Strip */}
                     {perfLoading && !perfMetrics ? (
                       <div
-                        className={`grid grid-cols-2 ${isOperationGroup ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-3 sm:gap-3.5`}
+                        className={`grid grid-cols-2 ${isSelectedOperation ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-3 sm:gap-3.5`}
                         aria-busy="true"
                       >
-                        {(isOperationGroup ? [0, 1, 2] : [0, 1, 2, 3]).map((idx) => (
+                        {(isSelectedOperation ? [0, 1, 2] : [0, 1, 2, 3]).map((idx) => (
                           <div
                             key={idx}
                             className="p-4 rounded-xl h-28 animate-pulse"
@@ -4737,7 +4659,7 @@ function TeamActivitiesPageInner() {
                           />
                         ))}
                       </div>
-                    ) : isOperationGroup ? (
+                    ) : isSelectedOperation ? (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-3.5">
                         {/* CRM Online Time */}
                         <button
@@ -4780,27 +4702,25 @@ function TeamActivitiesPageInner() {
                         </button>
 
                         {/* Live Presence Status */}
-                        <div
-                          className="p-4 rounded-xl text-left w-full shadow-xs flex flex-col justify-between"
-                          style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}
-                        >
-                          <div>
-                            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                              <span className="uppercase tracking-wider truncate">Live Presence</span>
-                              <Users className="w-3.5 h-3.5 shrink-0" />
-                            </div>
-                            {isAllAgents ? (
-                              <div className="flex items-baseline gap-2 mt-1.5 flex-wrap">
-                                <span className="text-[24px] font-bold tracking-tight tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                                  {perfMetrics?.team.onlineCount || 0}
-                                </span>
-                                <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                                  of {staffList.length} online
-                                </span>
-                              </div>
-                            ) : (() => {
-                              const stMeta = getPresenceStatusMeta(selectedPerfStats?.status);
-                              return (
+                        {(() => {
+                          const opStatus = selectedPerfStats?.status ?? selectedLivePresence?.status;
+                          const opScreen =
+                            selectedPerfStats?.currentScreenLabel ??
+                            selectedLivePresence?.currentScreenLabel ??
+                            null;
+                          const opLastSeen =
+                            selectedPerfStats?.lastSeenAt || selectedLivePresence?.lastSeenAt || 0;
+                          const stMeta = getPresenceStatusMeta(opStatus);
+                          return (
+                            <div
+                              className="p-4 rounded-xl text-left w-full shadow-xs flex flex-col justify-between"
+                              style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                                  <span className="uppercase tracking-wider truncate">Live Presence</span>
+                                  <Users className="w-3.5 h-3.5 shrink-0" />
+                                </div>
                                 <div className="mt-2">
                                   <span
                                     className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-2.5 py-1 rounded-full"
@@ -4810,26 +4730,21 @@ function TeamActivitiesPageInner() {
                                       border: `1px solid ${stMeta.borderVar}`,
                                     }}
                                   >
-                                    {selectedPerfStats && selectedPerfStats.status !== 'offline' && (
+                                    {opStatus && opStatus !== 'offline' && (
                                       <span className="w-1.5 h-1.5 rounded-full" style={{ background: stMeta.dotVar }} />
                                     )}
-                                    {formatPresenceWithScreen(
-                                      selectedPerfStats?.status,
-                                      selectedPerfStats?.currentScreenLabel
-                                    )}
+                                    {formatPresenceWithScreen(opStatus, opScreen)}
                                   </span>
                                 </div>
-                              );
-                            })()}
-                          </div>
-                          <p className="text-[11px] truncate mt-2" style={{ color: 'var(--text-secondary)' }}>
-                            {isAllAgents
-                              ? `${perfMetrics?.team.awayCount || 0} away · ${Math.max(0, staffList.length - (perfMetrics?.team.onlineCount || 0) - (perfMetrics?.team.awayCount || 0))} offline`
-                              : selectedPerfStats?.lastSeenAt
-                                ? `Last seen ${formatCompactRelativeTime(selectedPerfStats.lastSeenAt, todayStartMs)}`
-                                : 'No recorded sessions'}
-                          </p>
-                        </div>
+                              </div>
+                              <p className="text-[11px] truncate mt-2" style={{ color: 'var(--text-secondary)' }}>
+                                {opLastSeen
+                                  ? `Last seen ${formatCompactRelativeTime(opLastSeen, todayStartMs)}`
+                                  : 'No recorded sessions'}
+                              </p>
+                            </div>
+                          );
+                        })()}
 
                         {/* Top Screen */}
                         {(() => {
@@ -5046,20 +4961,7 @@ function TeamActivitiesPageInner() {
                       />
                     )}
 
-                    {/* Focused Staff Response & Screen Comparison (All Agents) */}
-                    {isAllAgents && staffList.length === 0 && isOperationGroup && (
-                      <div
-                        className="rounded-xl p-10 text-center shadow-xs"
-                        style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}
-                      >
-                        <p className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                          No Operation staff configured
-                        </p>
-                        <p className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>
-                          Add or assign staff with the Operation role in Settings to view their CRM online and screen time here.
-                        </p>
-                      </div>
-                    )}
+                    {/* Focused Staff Response & Screen Comparison (Admissions Inbox) */}
                     {isAllAgents && staffList.length > 0 && (
                       <div
                         className="rounded-xl overflow-hidden shadow-xs"
@@ -5071,12 +4973,10 @@ function TeamActivitiesPageInner() {
                         >
                           <div>
                             <h3 className="text-[13px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                              {isOperationGroup ? 'Operation Staff Online & Screen Time' : 'Staff Response & Screen Time'}
+                              Staff Response &amp; Screen Time
                             </h3>
                             <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                              {isOperationGroup
-                                ? `Active CRM time and visited screens for Operation staff (${periodDescription})`
-                                : `Verified Admissions Inbox response speed and active screen time (${periodDescription})`}
+                              Verified Admissions Inbox response speed and active screen time ({periodDescription})
                             </p>
                           </div>
                           <span
@@ -5100,7 +5000,6 @@ function TeamActivitiesPageInner() {
                               stPerf?.medianReplyMs,
                               stPerf?.avgReplyMs
                             );
-                            const topScreen = stPerf?.screens?.[0];
                             return (
                               <div key={`${st.name}_resp_m`} className="p-4 space-y-2.5">
                                 <div className="flex items-center justify-between gap-2">
@@ -5135,68 +5034,41 @@ function TeamActivitiesPageInner() {
                                     </span>
                                   )}
                                 </div>
-                                {isOperationGroup ? (
-                                  <div className="grid grid-cols-2 gap-2 text-xs">
-                                    <button
-                                      type="button"
-                                      onClick={() => setScreenAuditTarget({ agentName: st.name })}
-                                      className="p-2 rounded-lg text-left"
-                                      style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-main)' }}
-                                    >
-                                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>CRM Online</div>
-                                      <div className="font-bold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                                        {stPerf ? formatOnlineDuration(stPerf.activeMs) : '—'}
-                                      </div>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setScreenAuditTarget({ agentName: st.name })}
-                                      className="p-2 rounded-lg text-left"
-                                      style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-main)' }}
-                                    >
-                                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Top Screen</div>
-                                      <div className="font-bold truncate mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                                        {topScreen ? topScreen.label : '—'}
-                                      </div>
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <div className="grid grid-cols-3 gap-2 text-xs">
-                                    <button
-                                      type="button"
-                                      onClick={() => setResponseAuditTarget({ kind: 'first', agentName: st.name })}
-                                      className="p-2 rounded-lg text-left"
-                                      style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-main)' }}
-                                    >
-                                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>First Reply</div>
-                                      <div className="font-bold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                                        {formatResponseDuration(stFirstMs)}
-                                      </div>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setResponseAuditTarget({ kind: 'all', agentName: st.name })}
-                                      className="p-2 rounded-lg text-left"
-                                      style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-main)' }}
-                                    >
-                                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Median Reply</div>
-                                      <div className="font-bold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                                        {formatResponseDuration(stReplyMs)}
-                                      </div>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setScreenAuditTarget({ agentName: st.name })}
-                                      className="p-2 rounded-lg text-left"
-                                      style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-main)' }}
-                                    >
-                                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>CRM Online</div>
-                                      <div className="font-bold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                                        {stPerf ? formatOnlineDuration(stPerf.activeMs) : '—'}
-                                      </div>
-                                    </button>
-                                  </div>
-                                )}
+                                <div className="grid grid-cols-3 gap-2 text-xs">
+                                  <button
+                                    type="button"
+                                    onClick={() => setResponseAuditTarget({ kind: 'first', agentName: st.name })}
+                                    className="p-2 rounded-lg text-left"
+                                    style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-main)' }}
+                                  >
+                                    <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>First Reply</div>
+                                    <div className="font-bold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                                      {formatResponseDuration(stFirstMs)}
+                                    </div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setResponseAuditTarget({ kind: 'all', agentName: st.name })}
+                                    className="p-2 rounded-lg text-left"
+                                    style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-main)' }}
+                                  >
+                                    <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Median Reply</div>
+                                    <div className="font-bold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                                      {formatResponseDuration(stReplyMs)}
+                                    </div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setScreenAuditTarget({ agentName: st.name })}
+                                    className="p-2 rounded-lg text-left"
+                                    style={{ background: 'var(--bg-panel)', border: '1px solid var(--border-main)' }}
+                                  >
+                                    <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>CRM Online</div>
+                                    <div className="font-bold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                                      {stPerf ? formatOnlineDuration(stPerf.activeMs) : '—'}
+                                    </div>
+                                  </button>
+                                </div>
                               </div>
                             );
                           })}
@@ -5204,7 +5076,7 @@ function TeamActivitiesPageInner() {
 
                         {/* Desktop Table */}
                         <div className="hidden sm:block overflow-x-auto w-full" style={{ WebkitOverflowScrolling: 'touch' }}>
-                          <table className={`w-full text-left border-collapse ${isOperationGroup ? 'min-w-[560px]' : 'min-w-[720px]'}`}>
+                          <table className="w-full text-left border-collapse min-w-[720px]">
                             <thead
                               className="text-[10px] uppercase tracking-widest font-bold"
                               style={{ background: 'var(--bg-table-header)', color: 'var(--text-secondary)' }}
@@ -5213,18 +5085,9 @@ function TeamActivitiesPageInner() {
                                 <th className="py-2.5 px-4">Staff Member</th>
                                 <th className="py-2.5 px-3">Status</th>
                                 <th className="py-2.5 px-3 text-right">CRM Online</th>
-                                {isOperationGroup ? (
-                                  <>
-                                    <th className="py-2.5 px-3 text-right">Open Time</th>
-                                    <th className="py-2.5 px-3 text-right">Active Days</th>
-                                  </>
-                                ) : (
-                                  <>
-                                    <th className="py-2.5 px-3 text-right">First Response</th>
-                                    <th className="py-2.5 px-3 text-right">Median Reply</th>
-                                    <th className="py-2.5 px-3 text-right">Within 15m</th>
-                                  </>
-                                )}
+                                <th className="py-2.5 px-3 text-right">First Response</th>
+                                <th className="py-2.5 px-3 text-right">Median Reply</th>
+                                <th className="py-2.5 px-3 text-right">Within 15m</th>
                                 <th className="py-2.5 px-4 text-right">Top Screen</th>
                               </tr>
                             </thead>
@@ -5293,63 +5156,50 @@ function TeamActivitiesPageInner() {
                                         <span className={stPerf && !perfUnsupported ? 'font-semibold underline decoration-dotted underline-offset-2' : 'font-semibold'}>
                                           {stPerf ? formatOnlineDuration(stPerf.activeMs) : '—'}
                                         </span>
-                                        {!isOperationGroup && stPerf && stPerf.connectedMs > 0 && (
+                                        {stPerf && stPerf.connectedMs > 0 && (
                                           <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                                             {formatOnlineDuration(stPerf.connectedMs)} open
                                           </span>
                                         )}
                                       </button>
                                     </td>
-                                    {isOperationGroup ? (
-                                      <>
-                                        <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                          {stPerf ? formatOnlineDuration(stPerf.connectedMs) : '—'}
-                                        </td>
-                                        <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                          {stPerf?.daysActiveCount ? `${stPerf.daysActiveCount}d` : '—'}
-                                        </td>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <td className="py-2.5 px-3 text-right tabular-nums">
-                                          <button
-                                            type="button"
-                                            disabled={!stPerf || stPerf.firstResponseCount === 0}
-                                            onClick={() => setResponseAuditTarget({ kind: 'first', agentName: st.name })}
-                                            className="inline-flex flex-col items-end px-2 py-1 rounded-md hover:bg-[var(--bg-pill)] disabled:hover:bg-transparent disabled:cursor-default cursor-pointer"
-                                          >
-                                            <span className={stPerf && stPerf.firstResponseCount > 0 ? 'font-semibold underline decoration-dotted underline-offset-2' : 'font-semibold'}>
-                                              {formatResponseDuration(stFirstMs)}
-                                            </span>
-                                            {stPerf && stPerf.firstResponseCount > 0 && (
-                                              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                                avg {formatResponseDuration(stPerf.firstResponseAvgMs)}
-                                              </span>
-                                            )}
-                                          </button>
-                                        </td>
-                                        <td className="py-2.5 px-3 text-right tabular-nums">
-                                          <button
-                                            type="button"
-                                            disabled={!stPerf || stPerf.replyTurnsCount === 0}
-                                            onClick={() => setResponseAuditTarget({ kind: 'all', agentName: st.name })}
-                                            className="inline-flex flex-col items-end px-2 py-1 rounded-md hover:bg-[var(--bg-pill)] disabled:hover:bg-transparent disabled:cursor-default cursor-pointer"
-                                          >
-                                            <span className={stPerf && stPerf.replyTurnsCount > 0 ? 'font-semibold underline decoration-dotted underline-offset-2' : 'font-semibold'}>
-                                              {formatResponseDuration(stReplyMs)}
-                                            </span>
-                                            {stPerf && stPerf.replyTurnsCount > 0 && (
-                                              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                                {stPerf.replyTurnsCount} replies
-                                              </span>
-                                            )}
-                                          </button>
-                                        </td>
-                                        <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
-                                          {stPerf && stPerf.replyTurnsCount > 0 ? `${stPerf.fastReply15mPct}%` : '—'}
-                                        </td>
-                                      </>
-                                    )}
+                                    <td className="py-2.5 px-3 text-right tabular-nums">
+                                      <button
+                                        type="button"
+                                        disabled={!stPerf || stPerf.firstResponseCount === 0}
+                                        onClick={() => setResponseAuditTarget({ kind: 'first', agentName: st.name })}
+                                        className="inline-flex flex-col items-end px-2 py-1 rounded-md hover:bg-[var(--bg-pill)] disabled:hover:bg-transparent disabled:cursor-default cursor-pointer"
+                                      >
+                                        <span className={stPerf && stPerf.firstResponseCount > 0 ? 'font-semibold underline decoration-dotted underline-offset-2' : 'font-semibold'}>
+                                          {formatResponseDuration(stFirstMs)}
+                                        </span>
+                                        {stPerf && stPerf.firstResponseCount > 0 && (
+                                          <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                            avg {formatResponseDuration(stPerf.firstResponseAvgMs)}
+                                          </span>
+                                        )}
+                                      </button>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums">
+                                      <button
+                                        type="button"
+                                        disabled={!stPerf || stPerf.replyTurnsCount === 0}
+                                        onClick={() => setResponseAuditTarget({ kind: 'all', agentName: st.name })}
+                                        className="inline-flex flex-col items-end px-2 py-1 rounded-md hover:bg-[var(--bg-pill)] disabled:hover:bg-transparent disabled:cursor-default cursor-pointer"
+                                      >
+                                        <span className={stPerf && stPerf.replyTurnsCount > 0 ? 'font-semibold underline decoration-dotted underline-offset-2' : 'font-semibold'}>
+                                          {formatResponseDuration(stReplyMs)}
+                                        </span>
+                                        {stPerf && stPerf.replyTurnsCount > 0 && (
+                                          <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                            {stPerf.replyTurnsCount} replies
+                                          </span>
+                                        )}
+                                      </button>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
+                                      {stPerf && stPerf.replyTurnsCount > 0 ? `${stPerf.fastReply15mPct}%` : '—'}
+                                    </td>
                                     <td className="py-2.5 px-4 text-right tabular-nums">
                                       {topScreen ? (
                                         <button
@@ -5714,7 +5564,7 @@ function TeamActivitiesPageInner() {
         >
           <div className="flex items-center justify-between mb-2">
             <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: 'var(--text-secondary)' }}>
-              {activeGroupMeta.label} ({staffList.length})
+              Team &amp; Staff ({allStaffList.length})
             </span>
             <button
               type="button"
@@ -5727,31 +5577,6 @@ function TeamActivitiesPageInner() {
             </button>
           </div>
 
-          {/* Mobile Drawer Group Switcher (Desktop uses the top group switcher) */}
-          <div
-            className="flex md:hidden items-center gap-1 overflow-x-auto flex-nowrap pb-2 mb-2"
-            style={{ WebkitOverflowScrolling: 'touch', borderBottom: '1px solid var(--border-main)' }}
-          >
-            {TEAM_ACTIVITY_GROUP_OPTIONS.map((opt) => {
-              const active = activeRoleGroup === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => handleSelectRoleGroup(opt.id)}
-                  className="text-[11px] font-semibold px-2.5 py-1 rounded-full shrink-0 transition-colors cursor-pointer"
-                  style={
-                    active
-                      ? { background: 'var(--text-primary)', color: 'var(--bg-card)' }
-                      : { background: 'var(--bg-pill)', color: 'var(--text-secondary)' }
-                  }
-                >
-                  {opt.label} ({groupCounts[opt.id]})
-                </button>
-              );
-            })}
-          </div>
-
           {/* Compact Agent Search */}
           <div className="relative">
             <Search
@@ -5762,7 +5587,7 @@ function TeamActivitiesPageInner() {
               type="text"
               value={agentSearch}
               onChange={(e) => setAgentSearch(e.target.value)}
-              placeholder={`Filter ${activeGroupMeta.label.toLowerCase()}...`}
+              placeholder="Filter staff..."
               className="w-full h-[28px] pl-7 pr-6 text-[11px] rounded-[6px] outline-none"
               style={{
                 background: 'var(--bg-input)',
@@ -5789,74 +5614,125 @@ function TeamActivitiesPageInner() {
           className="flex-1 min-h-0 overflow-y-auto mobile-dock-pad"
           style={{ WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}
         >
-          {/* Pinned Group Summary Row */}
+          {/* Pinned Default Overview: Admissions Inbox (Chairman & Admissions only) */}
           <AllAgentsSidebarRow
-            label={activeGroupAllLabel}
+            label="Admissions Inbox"
             staffCount={staffList.length}
             activeStaffCount={teamAggregate.activeStaffCount}
-            onlineCount={perfMetrics?.team.onlineCount}
+            onlineCount={admissionsOnlineCount}
             totalActivitiesCount={teamAggregate.totalActivitiesCount}
-            activeOnlineLabel={perfMetrics ? formatOnlineDuration(perfMetrics.team.activeMs) : '0m'}
-            isPresenceOnlyGroup={isOperationGroup}
-            lastActiveAt={isOperationGroup ? groupLastSeenAt : teamAggregate.lastActiveAt}
+            lastActiveAt={teamAggregate.lastActiveAt}
             isSelected={isAllAgents}
             periodDescription={periodDescription}
             todayStartMs={todayStartMs}
             onSelect={handleSelectAgent}
           />
 
-          {/* Individual Staff Rows */}
-          {filteredStaff.length === 0 ? (
+          {/* Individual Staff Rows organized by section */}
+          {filteredSidebarStaff.length === 0 ? (
             <div className="p-6 text-center">
               <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                {staffList.length === 0
-                  ? `No ${activeGroupMeta.label.toLowerCase()} staff configured`
-                  : 'No staff match filter'}
+                {allStaffList.length === 0 ? 'No staff configured' : 'No staff match filter'}
               </p>
             </div>
           ) : (() => {
-            const activeFiltered = filteredStaff.filter((s) => s.active);
-            const deactivatedFiltered = filteredStaff.filter((s) => !s.active);
+            const activeAdmissions: StaffSummary[] = [];
+            const activeOperation: StaffSummary[] = [];
+            const activeFinance: StaffSummary[] = [];
+            const activeOtherRoles: StaffSummary[] = [];
+            const deactivatedFiltered: StaffSummary[] = [];
+
+            for (let i = 0; i < filteredSidebarStaff.length; i++) {
+              const s = filteredSidebarStaff[i];
+              if (!s.active) {
+                deactivatedFiltered.push(s);
+                continue;
+              }
+              const grp = getTeamActivityGroupForRole(s.role);
+              if (grp === 'admissions') {
+                activeAdmissions.push(s);
+              } else if (grp === 'operation') {
+                activeOperation.push(s);
+              } else if (normalizeRole(s.role) === 'finance') {
+                activeFinance.push(s);
+              } else {
+                activeOtherRoles.push(s);
+              }
+            }
+
+            const renderStaffRow = (st: StaffSummary) => {
+              const lower = st.name.toLowerCase();
+              return (
+                <StaffSidebarRow
+                  key={st.name}
+                  st={st}
+                  perfStats={perfByNameLower.get(lower)}
+                  livePresence={livePresenceByLower.get(lower)}
+                  isSelected={!isAllAgents && effectiveAgentLower === lower}
+                  isAllTime={filterMode === 'all'}
+                  isPresenceOnlyGroup={matchesTeamActivityGroup(st.role, 'operation')}
+                  periodDescription={periodDescription}
+                  todayStartMs={todayStartMs}
+                  onSelect={handleSelectAgent}
+                />
+              );
+            };
+
+            const sectionHeaderStyle = {
+              background: 'var(--bg-table-header)',
+              color: 'var(--text-muted)',
+              borderBottom: '1px solid var(--border-main)',
+            } as const;
+
             return (
               <>
-                {activeFiltered.map((st) => (
-                  <StaffSidebarRow
-                    key={st.name}
-                    st={st}
-                    perfStats={perfByNameLower.get(st.name.toLowerCase())}
-                    isSelected={!isAllAgents && effectiveAgentLower === st.name.toLowerCase()}
-                    isAllTime={filterMode === 'all'}
-                    isPresenceOnlyGroup={isOperationGroup}
-                    periodDescription={periodDescription}
-                    todayStartMs={todayStartMs}
-                    onSelect={handleSelectAgent}
-                  />
-                ))}
+                {activeAdmissions.map(renderStaffRow)}
+
+                {activeOperation.length > 0 && (
+                  <>
+                    <div
+                      className="px-3 py-1.5 text-[9px] font-bold uppercase tracking-widest"
+                      style={sectionHeaderStyle}
+                    >
+                      Operation ({activeOperation.length})
+                    </div>
+                    {activeOperation.map(renderStaffRow)}
+                  </>
+                )}
+
+                {activeFinance.length > 0 && (
+                  <>
+                    <div
+                      className="px-3 py-1.5 text-[9px] font-bold uppercase tracking-widest"
+                      style={sectionHeaderStyle}
+                    >
+                      Finance ({activeFinance.length})
+                    </div>
+                    {activeFinance.map(renderStaffRow)}
+                  </>
+                )}
+
+                {activeOtherRoles.length > 0 && (
+                  <>
+                    <div
+                      className="px-3 py-1.5 text-[9px] font-bold uppercase tracking-widest"
+                      style={sectionHeaderStyle}
+                    >
+                      Other Roles ({activeOtherRoles.length})
+                    </div>
+                    {activeOtherRoles.map(renderStaffRow)}
+                  </>
+                )}
+
                 {deactivatedFiltered.length > 0 && (
                   <>
                     <div
                       className="px-3 py-1.5 text-[9px] font-bold uppercase tracking-widest"
-                      style={{
-                        background: 'var(--bg-table-header)',
-                        color: 'var(--text-muted)',
-                        borderBottom: '1px solid var(--border-main)',
-                      }}
+                      style={sectionHeaderStyle}
                     >
                       Deactivated Accounts ({deactivatedFiltered.length})
                     </div>
-                    {deactivatedFiltered.map((st) => (
-                      <StaffSidebarRow
-                        key={st.name}
-                        st={st}
-                        perfStats={perfByNameLower.get(st.name.toLowerCase())}
-                        isSelected={!isAllAgents && effectiveAgentLower === st.name.toLowerCase()}
-                        isAllTime={filterMode === 'all'}
-                        isPresenceOnlyGroup={isOperationGroup}
-                        periodDescription={periodDescription}
-                        todayStartMs={todayStartMs}
-                        onSelect={handleSelectAgent}
-                      />
-                    ))}
+                    {deactivatedFiltered.map(renderStaffRow)}
                   </>
                 )}
               </>
@@ -5894,7 +5770,7 @@ function TeamActivitiesPageInner() {
           endMs={periodEndMs}
           periodDescription={periodDescription}
           inbox="admissions"
-          roleGroup={activeRoleGroup}
+          roleGroup={selectedMetricsGroup}
           onChangeTarget={setResponseAuditTarget}
           onClose={() => setResponseAuditTarget(null)}
         />
@@ -5905,8 +5781,8 @@ function TeamActivitiesPageInner() {
           target={auditTarget}
           conversations={conversations}
           selectedAgent={effectiveAgent}
-          allowedAgentNames={isAdmissionsGroup ? null : groupStaffNames}
-          groupScopeLabel={activeGroupAllLabel}
+          allowedAgentNames={null}
+          groupScopeLabel="Admissions Inbox"
           filterMode={filterMode}
           periodStartMs={periodStartMs}
           periodEndMs={periodEndMs}

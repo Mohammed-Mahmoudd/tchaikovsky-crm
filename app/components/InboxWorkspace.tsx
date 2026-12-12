@@ -61,7 +61,9 @@ import {
 import type { GroupParticipant, MessageMention } from "../utils/groupMentions";
 import { recordRecentEmoji } from "../utils/emojiQuick";
 import { ChatMessageRow } from "./ChatMessageRow";
+import { ChatSearchBar } from "./ChatSearchBar";
 import { fetchWithApiFallback } from "../utils/apiBase";
+import { useChatMessageSearch } from "../hooks/useChatMessageSearch";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 import { useMobileKeyboardViewport } from "../hooks/useMobileKeyboardViewport";
 import {
@@ -1387,7 +1389,9 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         return;
       }
       const delta = eRect.top - cRect.top - (cRect.height - eRect.height) / 2;
-      container.scrollBy({ top: delta, behavior });
+      const effectiveBehavior: ScrollBehavior =
+        behavior === "smooth" && Math.abs(delta) > cRect.height * 3 ? "auto" : behavior;
+      container.scrollBy({ top: delta, behavior: effectiveBehavior });
     },
     []
   );
@@ -1409,7 +1413,29 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         }
       };
 
-      const el = document.getElementById(`msg-${targetId}`);
+      const findMessageEl = (id: string): HTMLElement | null => {
+        const container = chatScrollContainerRef.current;
+        if (container && typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+          const scoped = container.querySelector<HTMLElement>(`#msg-${CSS.escape(id)}`);
+          if (scoped) return scoped;
+        }
+        return document.getElementById(`msg-${id}`);
+      };
+
+      const waitAndHighlight = (id: string, attemptsLeft = 12) => {
+        requestAnimationFrame(() => {
+          const targetEl = findMessageEl(id);
+          if (targetEl) {
+            highlightEl(targetEl);
+            return;
+          }
+          if (attemptsLeft > 1) {
+            waitAndHighlight(id, attemptsLeft - 1);
+          }
+        });
+      };
+
+      const el = findMessageEl(targetId);
       if (el) {
         highlightEl(el);
         return;
@@ -1427,12 +1453,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             neededLimit
           ),
         }));
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            const expandedEl = document.getElementById(`msg-${targetId}`);
-            if (expandedEl) highlightEl(expandedEl);
-          });
-        });
+        waitAndHighlight(targetId);
         return;
       }
 
@@ -1445,16 +1466,20 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           chatId: originChatId,
           limit: Number.MAX_SAFE_INTEGER,
         });
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            const expandedEl = document.getElementById(`msg-${targetId}`);
-            if (expandedEl) highlightEl(expandedEl);
-          });
-        });
+        waitAndHighlight(targetId);
       }
     },
     [activeChatId, fetchFullChatMessages, hasMoreServerMessages, scrollChildIntoChatContainer]
   );
+
+  const chatSearch = useChatMessageSearch({
+    conversationId: activeConv?.id ?? null,
+    messages: visibleActiveMessages,
+    channel: activeConv?.channel,
+    hasMoreServerMessages,
+    fetchFullHistory: fetchFullChatMessages,
+    onJumpToMessage: scrollToMessage,
+  });
 
   // Compute clamped fixed coordinates so reaction bars & emoji pickers NEVER clip under the header or edges
   const computeReactionBarStyle = useCallback((anchorRect: DOMRect, isIncoming: boolean): React.CSSProperties => {
@@ -2523,6 +2548,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       setShowDetailsPanel(false);
     },
     scope: "mobile",
+  });
+  useMobileBackLayer({
+    id: `inbox-chat-search-${inboxMode}`,
+    active: chatSearch.isOpen,
+    onBack: chatSearch.closeSearch,
+    scope: "overlay",
   });
   useMobileBackLayer({
     id: `inbox-lightbox-${inboxMode}`,
@@ -3911,42 +3942,42 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   </select>
                 </div>
 
-                {/* Conversation Actions Dropdown (Mark as done, Archive, Save, Download) */}
-                {(!isReadOnly || canDownloadChat) && (
-                  <InboxBucketActions
-                    conversationId={activeConv.id}
-                    isDone={isConversationDone(activeConv)}
-                    isArchived={isConversationArchived(activeConv)}
-                    isSaved={Boolean(activeConv.savedForAgent)}
-                    savedCount={savedConvCount}
-                    canManageBuckets={!isReadOnly}
-                    canMarkUnseen={
-                      isDedicatedWaInbox &&
-                      !isReadOnly &&
-                      !isConversationDone(activeConv) &&
-                      !isConversationArchived(activeConv) &&
-                      (Number(activeConv.unreadCount) || 0) === 0
-                    }
-                    canDownload={canDownloadChat}
-                    isDownloading={downloadingConvId === activeConv.id}
-                    isBatchDownloading={isBatchDownloading}
-                    onAction={(action) => applyInboxBucketChange(activeConv.id, action)}
-                    onMarkUnseen={() => void handleMarkAsUnread(activeConv.id)}
-                    onToggleSaved={
-                      canDownloadChat && !isReadOnly
-                        ? () => void handleToggleSavedSingle(activeConv)
-                        : undefined
-                    }
-                    onDownload={() => void handleDownloadConversation(activeConv)}
-                    onDownloadSaved={(fmt) =>
-                      void handleDownloadBatchConversations({
-                        savedOnly: true,
-                        format: fmt,
-                        prefix: `${inboxMode}-saved-conversations`,
-                      })
-                    }
-                  />
-                )}
+                {/* Conversation Actions Dropdown (Search, Mark as done, Archive, Save, Download) */}
+                <InboxBucketActions
+                  conversationId={activeConv.id}
+                  isDone={isConversationDone(activeConv)}
+                  isArchived={isConversationArchived(activeConv)}
+                  isSaved={Boolean(activeConv.savedForAgent)}
+                  savedCount={savedConvCount}
+                  canManageBuckets={!isReadOnly}
+                  canMarkUnseen={
+                    isDedicatedWaInbox &&
+                    !isReadOnly &&
+                    !isConversationDone(activeConv) &&
+                    !isConversationArchived(activeConv) &&
+                    (Number(activeConv.unreadCount) || 0) === 0
+                  }
+                  canDownload={canDownloadChat}
+                  isDownloading={downloadingConvId === activeConv.id}
+                  isBatchDownloading={isBatchDownloading}
+                  isSearchOpen={chatSearch.isOpen}
+                  onSearch={chatSearch.toggleSearch}
+                  onAction={(action) => applyInboxBucketChange(activeConv.id, action)}
+                  onMarkUnseen={() => void handleMarkAsUnread(activeConv.id)}
+                  onToggleSaved={
+                    canDownloadChat && !isReadOnly
+                      ? () => void handleToggleSavedSingle(activeConv)
+                      : undefined
+                  }
+                  onDownload={() => void handleDownloadConversation(activeConv)}
+                  onDownloadSaved={(fmt) =>
+                    void handleDownloadBatchConversations({
+                      savedOnly: true,
+                      format: fmt,
+                      prefix: `${inboxMode}-saved-conversations`,
+                    })
+                  }
+                />
 
                 {/* Details panel toggle button — phones only (md+ uses the right rail / panel header control) */}
                 <button
@@ -4017,6 +4048,31 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   </button>
                 )}
               </div>
+            )}
+
+            {/* In-Chat Search Bar & Expandable Results List */}
+            {chatSearch.isOpen && (
+              <ChatSearchBar
+                query={chatSearch.query}
+                activeQuery={chatSearch.activeQuery}
+                matches={chatSearch.matches}
+                activeIndex={chatSearch.activeIndex}
+                isResultsListOpen={chatSearch.isResultsListOpen}
+                isLoadingFullHistory={chatSearch.isLoadingFullHistory}
+                hasFullHistoryError={chatSearch.hasFullHistoryError}
+                isGroup={Boolean(activeConv.isGroup)}
+                contactLabel={activeConv.leadName || activeConv.profileName || activeConv.name || "Customer"}
+                currentUserName={user?.name}
+                onQueryChange={chatSearch.setQuery}
+                onClearQuery={chatSearch.clearQuery}
+                onSubmitEnter={chatSearch.handleSubmitEnter}
+                onStepOlder={chatSearch.stepOlder}
+                onStepNewer={chatSearch.stepNewer}
+                onSelectMatch={chatSearch.selectMatch}
+                onToggleResultsList={chatSearch.toggleResultsList}
+                onRetryFullHistory={chatSearch.retryFullHistory}
+                onClose={chatSearch.closeSearch}
+              />
             )}
 
             {/* Chat Messages */}
@@ -4125,7 +4181,10 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   </button>
                 </div>
               )}
-              {renderedActiveMessages.map((msg, msgIdx) => (
+              {renderedActiveMessages.map((msg, msgIdx) => {
+                const isSearchMatch =
+                  chatSearch.isOpen && chatSearch.matchedMessageIds.has(msg.id);
+                return (
                 <ChatMessageRow
                   key={msg.id}
                   msg={msg}
@@ -4151,6 +4210,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   fullEmojiMenuStyle={
                     fullEmojiMenu?.msgId === msg.id ? fullEmojiMenu.style : null
                   }
+                  searchHighlightQuery={isSearchMatch ? chatSearch.activeQuery : undefined}
+                  isActiveSearchMatch={isSearchMatch && chatSearch.activeMessageId === msg.id}
                   onStartReply={handleStartReply}
                   onReact={handleReactToMessage}
                   onToggleReactionMenu={handleToggleReactionMenu}
@@ -4162,7 +4223,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   onScrollToMessage={scrollToMessage}
                   onOpenLightbox={handleOpenLightbox}
                 />
-              ))}
+                );
+              })}
               {activeTimelineDraft && (
                 <DraftMessageBubble
                   agent={activeTimelineDraft.agent}

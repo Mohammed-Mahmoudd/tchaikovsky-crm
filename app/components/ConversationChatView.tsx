@@ -20,6 +20,7 @@ import {
   SmilePlus,
   Users,
   ChevronRight,
+  Search,
 } from "lucide-react";
 import { useCRM, Message, Conversation } from "../context/CRMContext";
 import {
@@ -32,6 +33,7 @@ import {
 } from "./AuthProvider";
 import { resolveConvInboxMode } from "../utils/inboxFilters";
 import { ChatInputBar, OutgoingAttachmentPayload, formatFileSize } from "./ChatInputBar";
+import { ChatSearchBar } from "./ChatSearchBar";
 import { DraftMessageBubble } from "./DraftMessageBubble";
 import { GroupInfoPanel } from "./GroupInfoPanel";
 import {
@@ -40,9 +42,12 @@ import {
   resolveChatDraftState,
 } from "../utils/composerAgent";
 import { renderWhatsAppText } from "../utils/messageFormatting";
+import { findNormalizedMatchRanges } from "../utils/chatMessageSearch";
+import { renderHighlightedText, type SearchHighlightOptions } from "../utils/searchHighlight";
 import type { MessageMention } from "../utils/groupMentions";
 import { EmojiPicker, WHATSAPP_QUICK_REACTIONS, recordRecentEmoji } from "./EmojiPicker";
 import { formatMetaErrorMessage, ParsedMetaError } from "../utils/errorParser";
+import { useChatMessageSearch } from "../hooks/useChatMessageSearch";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 import MessageTemplate, { parseTemplateAttachment } from "./MessageTemplate";
 import InstagramMedia from "./InstagramMedia";
@@ -153,6 +158,8 @@ export const ConversationChatView = React.memo(function ConversationChatView({
     financeConversations,
     setActiveChatId,
     fetchChatMessages,
+    fetchFullChatMessages,
+    chatPaginationById,
     patchConversation,
     refresh,
     editMessage,
@@ -298,23 +305,111 @@ export const ConversationChatView = React.memo(function ConversationChatView({
     });
   }, [activeConv, dismissedServerDraft, isStrictChairman, localTimelineDraft]);
 
-  // Smooth-scroll viewport to referenced original message
-  const scrollToMessage = useCallback((targetId: string) => {
-    if (!targetId) return;
-    const el = document.getElementById(`msg-${targetId}`);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      const bubble = (el.querySelector("[data-msg-bubble]") || el) as HTMLElement;
-      if (bubble) {
-        bubble.classList.remove("msg-jump-highlight");
-        void bubble.offsetWidth;
-        bubble.classList.add("msg-jump-highlight");
-        setTimeout(() => {
-          bubble.classList.remove("msg-jump-highlight");
-        }, 1500);
-      }
+  const activeServerPagination = activeConv ? chatPaginationById[activeConv.id] : undefined;
+  const hasMoreServerMessages = Boolean(activeServerPagination?.hasMore);
+
+  const visibleMessages = useMemo(() => {
+    if (!activeConv || !Array.isArray(activeConv.messages) || activeConv.messages.length === 0) {
+      return [];
     }
-  }, []);
+    return activeConv.messages.filter(
+      (m) => getWhatsAppGhostDisplayMode(m, activeConv.channel) !== "hide"
+    );
+  }, [activeConv]);
+
+  const dateDividerLabels = useMemo(
+    () => buildChatDateDividerLabels(visibleMessages),
+    [visibleMessages]
+  );
+
+  // Scroll only the inner chat container so outer modal/drawer/page containers never jump
+  const scrollChildIntoChatContainer = useCallback(
+    (el: HTMLElement, behavior: ScrollBehavior = "smooth") => {
+      const container = chatScrollContainerRef.current;
+      if (!container) {
+        el.scrollIntoView({ behavior, block: "center" });
+        return;
+      }
+      const cRect = container.getBoundingClientRect();
+      const eRect = el.getBoundingClientRect();
+      const delta = eRect.top - cRect.top - (cRect.height - eRect.height) / 2;
+      const effectiveBehavior: ScrollBehavior =
+        behavior === "smooth" && Math.abs(delta) > cRect.height * 3 ? "auto" : behavior;
+      container.scrollBy({ top: delta, behavior: effectiveBehavior });
+    },
+    []
+  );
+
+  // Smooth-scroll viewport to referenced original message (fetching older history on demand)
+  const scrollToMessage = useCallback(
+    async (targetId: string) => {
+      if (!targetId) return;
+      const highlightEl = (el: HTMLElement) => {
+        scrollChildIntoChatContainer(el, "smooth");
+        const bubble = (el.querySelector("[data-msg-bubble]") || el) as HTMLElement;
+        if (bubble) {
+          bubble.classList.remove("msg-jump-highlight");
+          void bubble.offsetWidth;
+          bubble.classList.add("msg-jump-highlight");
+          setTimeout(() => {
+            bubble.classList.remove("msg-jump-highlight");
+          }, 1500);
+        }
+      };
+
+      const findMessageEl = (id: string): HTMLElement | null => {
+        const container = chatScrollContainerRef.current;
+        if (container && typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+          const scoped = container.querySelector<HTMLElement>(`#msg-${CSS.escape(id)}`);
+          if (scoped) return scoped;
+        }
+        return document.getElementById(`msg-${id}`);
+      };
+
+      const waitAndHighlight = (id: string, attemptsLeft = 12) => {
+        requestAnimationFrame(() => {
+          const targetEl = findMessageEl(id);
+          if (targetEl) {
+            highlightEl(targetEl);
+            return;
+          }
+          if (attemptsLeft > 1) {
+            waitAndHighlight(id, attemptsLeft - 1);
+          }
+        });
+      };
+
+      const el = findMessageEl(targetId);
+      if (el) {
+        highlightEl(el);
+        return;
+      }
+
+      if (conversationId && hasMoreServerMessages) {
+        const originChatId = conversationId;
+        await fetchFullChatMessages(originChatId);
+        if (activeChatIdRef.current !== originChatId) return;
+        waitAndHighlight(targetId);
+      }
+    },
+    [conversationId, fetchFullChatMessages, hasMoreServerMessages, scrollChildIntoChatContainer]
+  );
+
+  const chatSearch = useChatMessageSearch({
+    conversationId: activeConv?.id ?? null,
+    messages: visibleMessages,
+    channel: activeConv?.channel,
+    hasMoreServerMessages,
+    fetchFullHistory: fetchFullChatMessages,
+    onJumpToMessage: scrollToMessage,
+  });
+
+  useMobileBackLayer({
+    id: "chat-view-search",
+    active: chatSearch.isOpen,
+    onBack: chatSearch.closeSearch,
+    scope: "overlay",
+  });
 
   // Compute clamped fixed coordinates for reaction bars
   const computeReactionBarStyle = useCallback((anchorRect: DOMRect, isIncoming: boolean): React.CSSProperties => {
@@ -374,7 +469,6 @@ export const ConversationChatView = React.memo(function ConversationChatView({
     setDroppedFilesForInput(null);
     setIsDraggingOverChat(false);
     dragDepthRef.current = 0;
-    prevMsgCountRef.current = 0;
   }, [conversationId]);
 
   // Activate chat in CRM context & load message history
@@ -423,16 +517,27 @@ export const ConversationChatView = React.memo(function ConversationChatView({
     container.scrollTo({ top: container.scrollHeight, behavior });
   }, []);
 
-  const prevMsgCountRef = useRef(0);
+  // Scroll to bottom only on chat switch or when a new message arrives at the tail —
+  // never when older paginated messages are prepended at the top (e.g. during search).
+  const lastActiveMsgId =
+    activeConv?.messages && activeConv.messages.length > 0
+      ? activeConv.messages[activeConv.messages.length - 1].id
+      : null;
+  const prevChatScrollSigRef = useRef<{ chatId: string | null; lastMsgId: string | null }>({
+    chatId: null,
+    lastMsgId: null,
+  });
   useEffect(() => {
-    if (activeConv?.messages) {
-      const currentCount = activeConv.messages.length;
-      if (currentCount !== prevMsgCountRef.current) {
-        prevMsgCountRef.current = currentCount;
-        scrollToBottom("auto");
-      }
+    if (!conversationId || !lastActiveMsgId) {
+      prevChatScrollSigRef.current = { chatId: conversationId || null, lastMsgId: null };
+      return;
     }
-  }, [activeConv?.messages, scrollToBottom]);
+    const prev = prevChatScrollSigRef.current;
+    if (prev.chatId !== conversationId || prev.lastMsgId !== lastActiveMsgId) {
+      prevChatScrollSigRef.current = { chatId: conversationId, lastMsgId: lastActiveMsgId };
+      scrollToBottom("auto");
+    }
+  }, [conversationId, lastActiveMsgId, scrollToBottom]);
 
   const isNearBottomRef = useRef(true);
 
@@ -1026,6 +1131,23 @@ export const ConversationChatView = React.memo(function ConversationChatView({
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {extraHeaderActions}
 
+          {/* In-chat Search Toggle Button */}
+          <button
+            type="button"
+            onClick={chatSearch.toggleSearch}
+            aria-label={chatSearch.isOpen ? "Close search in conversation" : "Search in conversation"}
+            aria-expanded={chatSearch.isOpen}
+            title={chatSearch.isOpen ? "Close search" : "Search in conversation"}
+            className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] flex items-center justify-center p-1.5 rounded-md transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+            style={
+              chatSearch.isOpen
+                ? { color: "var(--bg-banner)", background: "var(--bg-selected)" }
+                : { color: "var(--text-secondary)" }
+            }
+          >
+            <Search className="w-4 h-4" aria-hidden="true" />
+          </button>
+
           {/* Optional Open in full inbox link (hidden for roles without Inbox access) */}
           {canOpenFullInbox && (
             <button
@@ -1053,6 +1175,31 @@ export const ConversationChatView = React.memo(function ConversationChatView({
           )}
         </div>
       </div>
+
+      {/* In-Chat Search Bar & Expandable Results List */}
+      {chatSearch.isOpen && (
+        <ChatSearchBar
+          query={chatSearch.query}
+          activeQuery={chatSearch.activeQuery}
+          matches={chatSearch.matches}
+          activeIndex={chatSearch.activeIndex}
+          isResultsListOpen={chatSearch.isResultsListOpen}
+          isLoadingFullHistory={chatSearch.isLoadingFullHistory}
+          hasFullHistoryError={chatSearch.hasFullHistoryError}
+          isGroup={Boolean(activeConv.isGroup)}
+          contactLabel={activeConv.leadName || activeConv.profileName || activeConv.name || "Customer"}
+          currentUserName={user?.name}
+          onQueryChange={chatSearch.setQuery}
+          onClearQuery={chatSearch.clearQuery}
+          onSubmitEnter={chatSearch.handleSubmitEnter}
+          onStepOlder={chatSearch.stepOlder}
+          onStepNewer={chatSearch.stepNewer}
+          onSelectMatch={chatSearch.selectMatch}
+          onToggleResultsList={chatSearch.toggleResultsList}
+          onRetryFullHistory={chatSearch.retryFullHistory}
+          onClose={chatSearch.closeSearch}
+        />
+      )}
 
       {/* Message History Container */}
       <div
@@ -1093,18 +1240,19 @@ export const ConversationChatView = React.memo(function ConversationChatView({
           </div>
         ) : null}
 
-        {(() => {
-          const visibleMessages = activeConv.messages.filter(
-            (m) => getWhatsAppGhostDisplayMode(m, activeConv.channel) !== "hide"
-          );
-          const dateDividerLabels = buildChatDateDividerLabels(visibleMessages);
-          return (
-            <>
-              {visibleMessages.length > 0 && (
-                <div className="flex-1 min-h-0 md:hidden" aria-hidden="true" />
-              )}
-              {visibleMessages.map((msg, msgIdx) => {
+        {visibleMessages.length > 0 && (
+          <div className="flex-1 min-h-0 md:hidden" aria-hidden="true" />
+        )}
+        {visibleMessages.map((msg, msgIdx) => {
             const dateDividerLabel = dateDividerLabels[msgIdx];
+            const isSearchMatch =
+              chatSearch.isOpen && chatSearch.matchedMessageIds.has(msg.id);
+            const isActiveSearchMatch =
+              isSearchMatch && chatSearch.activeMessageId === msg.id;
+            const searchHighlight: SearchHighlightOptions | undefined =
+              isSearchMatch && chatSearch.activeQuery
+                ? { query: chatSearch.activeQuery, isActiveMatch: isActiveSearchMatch }
+                : undefined;
             const timeTooltip = formatChatMessageTooltip(msg.timestamp, msg.time);
           const ghostMode = getWhatsAppGhostDisplayMode(msg, activeConv.channel);
           const msgAttachments = (msg.attachments || []) as AttachmentItem[];
@@ -1315,7 +1463,13 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                       : "max-w-[85%] md:max-w-[460px] lg:max-w-[540px] px-3.5 py-2.5 sm:px-4 sm:py-3"
                   } rounded-2xl transition-all ${
                     msg.isIncoming ? "rounded-tl-sm" : "rounded-tr-sm"
-                  } ${isEditingThis ? "ring-2 ring-[#0066FF]" : ""}`}
+                  } ${
+                    isEditingThis
+                      ? "ring-2 ring-[#0066FF]"
+                      : isActiveSearchMatch
+                      ? "ring-2 ring-[var(--bg-banner)]"
+                      : ""
+                  }`}
                   style={{
                     background: msg.isIncoming ? "var(--bg-chat-incoming)" : "var(--bg-chat-outgoing)",
                     border: msg.isIncoming ? "1px solid var(--border-main)" : "none",
@@ -1431,30 +1585,54 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                                   )}`
                                 : url;
 
+                            const hasMatchedMediaFileName = Boolean(
+                              searchHighlight &&
+                                fileName &&
+                                att.type !== "file" &&
+                                att.type !== "document" &&
+                                findNormalizedMatchRanges(fileName, searchHighlight.query).length > 0
+                            );
+
                             if (att.type === "image") {
                               if (url) {
                                 return (
-                                  <div
-                                    key={idx}
-                                    className="relative group/img overflow-hidden rounded-xl max-w-[300px]"
-                                  >
-                                    <img
-                                      src={url}
-                                      alt={fileName || "Photo"}
-                                      onClick={() => setLightboxImage({ url, fileName })}
-                                      className="max-h-[260px] w-auto object-cover rounded-xl cursor-pointer hover:opacity-95 transition-opacity"
-                                      loading="lazy"
-                                    />
-                                    {downloadUrl && (
-                                      <a
-                                        href={downloadUrl}
-                                        download={fileName || "photo.jpg"}
-                                        onClick={(e) => e.stopPropagation()}
-                                        title="Download photo"
-                                        className="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 hover:bg-black/80 text-white opacity-0 group-hover/img:opacity-100 transition-opacity cursor-pointer shadow-md"
+                                  <div key={idx} className="flex flex-col gap-1 max-w-[300px]">
+                                    <div className="relative group/img overflow-hidden rounded-xl max-w-[300px]">
+                                      <img
+                                        src={url}
+                                        alt={fileName || "Photo"}
+                                        onClick={() => setLightboxImage({ url, fileName })}
+                                        className="max-h-[260px] w-auto object-cover rounded-xl cursor-pointer hover:opacity-95 transition-opacity"
+                                        loading="lazy"
+                                      />
+                                      {downloadUrl && (
+                                        <a
+                                          href={downloadUrl}
+                                          download={fileName || "photo.jpg"}
+                                          onClick={(e) => e.stopPropagation()}
+                                          title="Download photo"
+                                          className="absolute top-2 right-2 p-1.5 rounded-full bg-black/60 hover:bg-black/80 text-white opacity-0 group-hover/img:opacity-100 transition-opacity cursor-pointer shadow-md"
+                                        >
+                                          <Download className="w-3.5 h-3.5" />
+                                        </a>
+                                      )}
+                                    </div>
+                                    {hasMatchedMediaFileName && fileName && (
+                                      <p
+                                        className="text-[11px] font-medium truncate px-1"
+                                        style={{
+                                          color: msg.isIncoming
+                                            ? "var(--text-secondary)"
+                                            : "var(--text-chat-outgoing)",
+                                        }}
+                                        title={fileName}
                                       >
-                                        <Download className="w-3.5 h-3.5" />
-                                      </a>
+                                        {renderHighlightedText(
+                                          fileName,
+                                          searchHighlight,
+                                          `cv-img-fn-${msg.id}-${idx}`
+                                        )}
+                                      </p>
                                     )}
                                   </div>
                                 );
@@ -1463,26 +1641,63 @@ export const ConversationChatView = React.memo(function ConversationChatView({
 
                             if (att.type === "audio" && url) {
                               return (
-                                <VoiceNotePlayer
-                                  key={idx}
-                                  url={url}
-                                  fileName={fileName}
-                                  isIncoming={msg.isIncoming}
-                                  channel={activeConv.channel}
-                                />
+                                <div key={idx} className="flex flex-col gap-1">
+                                  <VoiceNotePlayer
+                                    url={url}
+                                    fileName={fileName}
+                                    isIncoming={msg.isIncoming}
+                                    channel={activeConv.channel}
+                                  />
+                                  {hasMatchedMediaFileName && fileName && (
+                                    <p
+                                      className="text-[11px] font-medium truncate px-1"
+                                      style={{
+                                        color: msg.isIncoming
+                                          ? "var(--text-secondary)"
+                                          : "var(--text-chat-outgoing)",
+                                      }}
+                                      title={fileName}
+                                    >
+                                      {renderHighlightedText(
+                                        fileName,
+                                        searchHighlight,
+                                        `cv-aud-fn-${msg.id}-${idx}`
+                                      )}
+                                    </p>
+                                  )}
+                                </div>
                               );
                             }
 
                             if (att.type === "video") {
                               return (
-                                <div key={idx} className="rounded-xl overflow-hidden max-w-[300px] border border-black/10">
-                                  <video
-                                    src={url}
-                                    controls
-                                    playsInline
-                                    preload="metadata"
-                                    className="w-full max-h-[260px] bg-black rounded-xl"
-                                  />
+                                <div key={idx} className="flex flex-col gap-1 max-w-[300px]">
+                                  <div className="rounded-xl overflow-hidden max-w-[300px] border border-black/10">
+                                    <video
+                                      src={url}
+                                      controls
+                                      playsInline
+                                      preload="metadata"
+                                      className="w-full max-h-[260px] bg-black rounded-xl"
+                                    />
+                                  </div>
+                                  {hasMatchedMediaFileName && fileName && (
+                                    <p
+                                      className="text-[11px] font-medium truncate px-1"
+                                      style={{
+                                        color: msg.isIncoming
+                                          ? "var(--text-secondary)"
+                                          : "var(--text-chat-outgoing)",
+                                      }}
+                                      title={fileName}
+                                    >
+                                      {renderHighlightedText(
+                                        fileName,
+                                        searchHighlight,
+                                        `cv-vid-fn-${msg.id}-${idx}`
+                                      )}
+                                    </p>
+                                  )}
                                 </div>
                               );
                             }
@@ -1525,7 +1740,13 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                                         color: msg.isIncoming ? "var(--text-primary)" : "var(--text-chat-outgoing)",
                                       }}
                                     >
-                                      {fileName || "Document"}
+                                      {searchHighlight
+                                        ? renderHighlightedText(
+                                            fileName || "Document",
+                                            searchHighlight,
+                                            `cv-doc-fn-${msg.id}-${idx}`
+                                          )
+                                        : fileName || "Document"}
                                     </p>
                                     {fileSizeStr && (
                                       <p
@@ -1633,8 +1854,11 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                                         mentionAll: msg.mentionAll,
                                         participants: activeConv.groupParticipants,
                                       }
-                                    : undefined
+                                    : undefined,
+                                  searchHighlight
                                 )
+                              : searchHighlight
+                              ? renderHighlightedText(msg.text, searchHighlight, `cv-txt-${msg.id}`)
                               : msg.text}
                           </p>
                         </>
@@ -1859,9 +2083,6 @@ export const ConversationChatView = React.memo(function ConversationChatView({
             </React.Fragment>
           );
         })}
-            </>
-          );
-        })()}
         {activeTimelineDraft && (
           <DraftMessageBubble
             agent={activeTimelineDraft.agent}

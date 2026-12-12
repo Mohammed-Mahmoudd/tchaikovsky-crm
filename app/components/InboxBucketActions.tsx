@@ -12,6 +12,7 @@ import {
   Loader2,
   Mail,
   RotateCcw,
+  Search,
 } from "lucide-react";
 
 export type InboxBucketAction = "done" | "reopen" | "archive" | "unarchive";
@@ -27,6 +28,8 @@ interface InboxBucketActionsProps {
   canDownload?: boolean;
   isDownloading?: boolean;
   isBatchDownloading?: boolean;
+  isSearchOpen?: boolean;
+  onSearch?: () => void;
   onAction: (action: InboxBucketAction) => void;
   onMarkUnseen?: () => void;
   onToggleSaved?: () => void;
@@ -53,6 +56,8 @@ function InboxBucketActionsInner({
   canDownload = true,
   isDownloading = false,
   isBatchDownloading = false,
+  isSearchOpen = false,
+  onSearch,
   onAction,
   onMarkUnseen,
   onToggleSaved,
@@ -60,10 +65,18 @@ function InboxBucketActionsInner({
   onDownloadSaved,
 }: InboxBucketActionsProps) {
   const [open, setOpen] = useState(false);
+  const [downloadExpanded, setDownloadExpanded] = useState(false);
   const menuId = useId();
+  const downloadGroupId = useId();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const downloadToggleRef = useRef<HTMLButtonElement | null>(null);
+
+  const closeMenu = () => {
+    setOpen(false);
+    setDownloadExpanded(false);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -71,6 +84,7 @@ function InboxBucketActionsInner({
     const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
+        setDownloadExpanded(false);
       }
     };
 
@@ -78,6 +92,7 @@ function InboxBucketActionsInner({
       if (e.key === "Escape") {
         e.preventDefault();
         setOpen(false);
+        setDownloadExpanded(false);
         triggerRef.current?.focus();
       }
     };
@@ -138,31 +153,63 @@ function InboxBucketActionsInner({
     }
   };
 
+  const handleSearchSelect = () => {
+    closeMenu();
+    onSearch?.();
+  };
+
   const handleBucketSelect = (action: InboxBucketAction) => {
-    setOpen(false);
+    closeMenu();
     onAction(action);
   };
 
   const handleMarkUnseenSelect = () => {
-    setOpen(false);
+    closeMenu();
     onMarkUnseen?.();
   };
 
   const handleSavedToggleSelect = () => {
-    setOpen(false);
+    closeMenu();
     onToggleSaved?.();
   };
 
   const handleDownloadSelect = () => {
     if (isDownloading) return;
-    setOpen(false);
+    closeMenu();
     onDownload();
   };
 
   const handleDownloadSavedSelect = (format: "txt" | "zip") => {
     if (isBatchDownloading || savedCount <= 0 || !onDownloadSaved) return;
-    setOpen(false);
+    closeMenu();
     onDownloadSaved(format);
+  };
+
+  const handleDownloadToggleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "ArrowRight" && !downloadExpanded) {
+      e.preventDefault();
+      e.stopPropagation();
+      setDownloadExpanded(true);
+      requestAnimationFrame(() => {
+        const firstSub = menuRef.current?.querySelector<HTMLButtonElement>(
+          `#${CSS.escape(downloadGroupId)} [role="menuitem"]:not(:disabled)`
+        );
+        firstSub?.focus();
+      });
+    } else if (e.key === "ArrowLeft" && downloadExpanded) {
+      e.preventDefault();
+      e.stopPropagation();
+      setDownloadExpanded(false);
+    }
+  };
+
+  const handleDownloadSubItemKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      e.stopPropagation();
+      setDownloadExpanded(false);
+      downloadToggleRef.current?.focus();
+    }
   };
 
   const menuItemClass =
@@ -176,7 +223,13 @@ function InboxBucketActionsInner({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          if (open) {
+            closeMenu();
+          } else {
+            setOpen(true);
+          }
+        }}
         onKeyDown={handleTriggerKeyDown}
         title="Conversation actions"
         className="min-h-[44px] sm:min-h-[27px] px-2.5 py-1 rounded-[6px] text-[12px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bg-banner)]"
@@ -209,6 +262,38 @@ function InboxBucketActionsInner({
             border: "1px solid var(--border-main)",
           }}
         >
+          {onSearch && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleSearchSelect}
+                className={menuItemClass}
+                style={{
+                  color: isSearchOpen ? "var(--bg-banner)" : "var(--text-primary)",
+                }}
+                title={isSearchOpen ? "Close search in conversation" : "Search messages in this conversation"}
+              >
+                <Search
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{
+                    color: isSearchOpen ? "var(--bg-banner)" : "var(--text-secondary)",
+                  }}
+                />
+                <span className="truncate">
+                  {isSearchOpen ? "Close search" : "Search in conversation"}
+                </span>
+              </button>
+              {(canManageBuckets || canDownload) && (
+                <div
+                  role="separator"
+                  className="my-1 border-t"
+                  style={{ borderColor: "var(--border-main)" }}
+                />
+              )}
+            </>
+          )}
+
           {canManageBuckets && (
             <>
               {canMarkUnseen && onMarkUnseen && (
@@ -330,7 +415,7 @@ function InboxBucketActionsInner({
             </button>
           )}
 
-          {canDownload && (
+          {canDownload && !onDownloadSaved && (
             <button
               type="button"
               role="menuitem"
@@ -346,45 +431,34 @@ function InboxBucketActionsInner({
                   style={{ color: "var(--bg-banner)" }}
                 />
               ) : (
-                <FileText
+                <Download
                   className="w-3.5 h-3.5 shrink-0"
                   style={{ color: "var(--text-secondary)" }}
                 />
               )}
               <span className="truncate">
-                {isDownloading ? "Downloading..." : "Download conversation (.txt)"}
+                {isDownloading ? "Downloading..." : "Download (.txt)"}
               </span>
             </button>
           )}
 
           {canDownload && onDownloadSaved && (
-            <>
-              <div
-                role="separator"
-                className="my-1 border-t"
-                style={{ borderColor: "var(--border-main)" }}
-              />
-              <div
-                className="px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider flex items-center justify-between"
-                style={{ color: "var(--text-muted)" }}
-              >
-                <span>Saved exports</span>
-                <span>{savedCount}</span>
-              </div>
+            <div>
               <button
+                ref={downloadToggleRef}
                 type="button"
                 role="menuitem"
-                disabled={savedCount <= 0 || isBatchDownloading}
-                onClick={() => handleDownloadSavedSelect("txt")}
+                aria-expanded={downloadExpanded}
+                aria-controls={downloadGroupId}
+                onClick={() => setDownloadExpanded((prev) => !prev)}
+                onKeyDown={handleDownloadToggleKeyDown}
                 className={menuItemClass}
-                style={{ color: "var(--text-primary)" }}
-                title={
-                  savedCount > 0
-                    ? `Download ${savedCount} saved conversations as one combined .txt file`
-                    : "Save at least one conversation first"
-                }
+                style={{
+                  color: downloadExpanded ? "var(--bg-banner)" : "var(--text-primary)",
+                }}
+                title="Download options"
               >
-                {isBatchDownloading ? (
+                {isDownloading || isBatchDownloading ? (
                   <Loader2
                     className="w-3.5 h-3.5 shrink-0 animate-spin"
                     style={{ color: "var(--bg-banner)" }}
@@ -392,60 +466,136 @@ function InboxBucketActionsInner({
                 ) : (
                   <Download
                     className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--text-secondary)" }}
-                  />
-                )}
-                <span className="truncate flex-1">Download saved (1 .txt file)</span>
-                {savedCount > 0 && (
-                  <span
-                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0"
                     style={{
-                      background: "var(--bg-pill)",
-                      color: "var(--text-secondary)",
+                      color: downloadExpanded ? "var(--bg-banner)" : "var(--text-secondary)",
                     }}
-                  >
-                    {savedCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                disabled={savedCount <= 0 || isBatchDownloading}
-                onClick={() => handleDownloadSavedSelect("zip")}
-                className={menuItemClass}
-                style={{ color: "var(--text-primary)" }}
-                title={
-                  savedCount > 0
-                    ? `Download ${savedCount} saved conversations as a .zip archive of .txt files`
-                    : "Save at least one conversation first"
-                }
-              >
-                {isBatchDownloading ? (
-                  <Loader2
-                    className="w-3.5 h-3.5 shrink-0 animate-spin"
-                    style={{ color: "var(--bg-banner)" }}
-                  />
-                ) : (
-                  <Archive
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--text-secondary)" }}
                   />
                 )}
-                <span className="truncate flex-1">Download saved (.zip)</span>
-                {savedCount > 0 && (
-                  <span
-                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0"
-                    style={{
-                      background: "var(--bg-pill)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    {savedCount}
-                  </span>
-                )}
+                <span className="truncate flex-1">
+                  {isDownloading || isBatchDownloading ? "Downloading..." : "Download"}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
+                    downloadExpanded ? "rotate-180" : "-rotate-90 rtl:rotate-90"
+                  }`}
+                  style={{
+                    color: downloadExpanded ? "var(--bg-banner)" : "var(--text-secondary)",
+                  }}
+                />
               </button>
-            </>
+
+              {downloadExpanded && (
+                <div
+                  id={downloadGroupId}
+                  className="mt-0.5 ms-3 ps-2 border-s flex flex-col gap-0.5"
+                  style={{ borderColor: "var(--border-main)" }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isDownloading}
+                    onClick={handleDownloadSelect}
+                    onKeyDown={handleDownloadSubItemKeyDown}
+                    className={menuItemClass}
+                    style={{ color: "var(--text-primary)" }}
+                    title="Download this conversation transcript (.txt)"
+                  >
+                    {isDownloading ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 shrink-0 animate-spin"
+                        style={{ color: "var(--bg-banner)" }}
+                      />
+                    ) : (
+                      <FileText
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--text-secondary)" }}
+                      />
+                    )}
+                    <span className="truncate flex-1">
+                      {isDownloading ? "Downloading..." : "This conversation (.txt)"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={savedCount <= 0 || isBatchDownloading}
+                    onClick={() => handleDownloadSavedSelect("txt")}
+                    onKeyDown={handleDownloadSubItemKeyDown}
+                    className={menuItemClass}
+                    style={{ color: "var(--text-primary)" }}
+                    title={
+                      savedCount > 0
+                        ? `Download ${savedCount} saved conversations as one combined .txt file`
+                        : "Save at least one conversation first"
+                    }
+                  >
+                    {isBatchDownloading ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 shrink-0 animate-spin"
+                        style={{ color: "var(--bg-banner)" }}
+                      />
+                    ) : (
+                      <Download
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--text-secondary)" }}
+                      />
+                    )}
+                    <span className="truncate flex-1">Saved (1 .txt file)</span>
+                    {savedCount > 0 && (
+                      <span
+                        className="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0"
+                        style={{
+                          background: "var(--bg-pill)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {savedCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={savedCount <= 0 || isBatchDownloading}
+                    onClick={() => handleDownloadSavedSelect("zip")}
+                    onKeyDown={handleDownloadSubItemKeyDown}
+                    className={menuItemClass}
+                    style={{ color: "var(--text-primary)" }}
+                    title={
+                      savedCount > 0
+                        ? `Download ${savedCount} saved conversations as a .zip archive of .txt files`
+                        : "Save at least one conversation first"
+                    }
+                  >
+                    {isBatchDownloading ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 shrink-0 animate-spin"
+                        style={{ color: "var(--bg-banner)" }}
+                      />
+                    ) : (
+                      <Archive
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={{ color: "var(--text-secondary)" }}
+                      />
+                    )}
+                    <span className="truncate flex-1">Saved (.zip)</span>
+                    {savedCount > 0 && (
+                      <span
+                        className="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0"
+                        style={{
+                          background: "var(--bg-pill)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        {savedCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}
