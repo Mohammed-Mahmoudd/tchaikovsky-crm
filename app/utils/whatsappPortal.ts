@@ -54,6 +54,17 @@ export function buildWhatsAppPortalUrl(
   return `${cleanBase}?account=${encodeURIComponent(inboxMode)}`;
 }
 
+/** Appends a single-use authentication ticket to a WhatsApp pairing portal URL. */
+export function appendWhatsAppPortalTicket(
+  portalUrl: string,
+  ticket: string
+): string {
+  const cleanTicket = ticket.trim();
+  if (!cleanTicket) return portalUrl;
+  const separator = portalUrl.includes("?") ? "&" : "?";
+  return `${portalUrl}${separator}ticket=${encodeURIComponent(cleanTicket)}`;
+}
+
 /**
  * Parses `GET /api/whatsapp/status` payload into a normalized 3-inbox status map.
  * Returns `null` when the payload is missing or malformed so callers never flash false warnings.

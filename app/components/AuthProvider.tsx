@@ -240,8 +240,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const data = await res.json().catch(() => null);
 
           if (data?.success && data.user) {
-            setToken((prev) => (prev === currentToken ? prev : currentToken));
-            tokenRef.current = currentToken;
+            const refreshedToken =
+              res.headers.get("X-Refreshed-Token") ||
+              (typeof data.refreshedToken === "string" ? data.refreshedToken : "");
+            if (refreshedToken && refreshedToken !== currentToken) {
+              tokenRef.current = refreshedToken;
+              try {
+                localStorage.setItem(TOKEN_KEY, refreshedToken);
+              } catch {}
+              setToken(refreshedToken);
+            } else {
+              setToken((prev) => (prev === currentToken ? prev : currentToken));
+              tokenRef.current = currentToken;
+            }
             setUser((prev) => {
               const updated: AuthUser = {
                 ...data.user,
@@ -449,6 +460,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const res = await fetch(url, { ...init, headers });
 
+      const refreshedToken = res.headers.get("X-Refreshed-Token");
+      if (refreshedToken && refreshedToken !== currentToken && !url.includes("/auth/login")) {
+        updateSessionToken(refreshedToken);
+      }
+
       if (res.status === 401 && currentToken && !url.includes("/auth/login")) {
         let code: string | undefined;
         try {
@@ -460,7 +476,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       return res;
     },
-    [closeSession]
+    [closeSession, updateSessionToken]
   );
 
   const roleDisplayName = getRoleDisplayName(user?.role);

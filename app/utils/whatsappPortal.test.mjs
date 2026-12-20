@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   WHATSAPP_PORTAL_BASE_URL,
+  appendWhatsAppPortalTicket,
   applyWhatsAppStatusEvent,
   buildWhatsAppPortalUrl,
   getWhatsAppDisconnectedNotice,
@@ -124,6 +125,15 @@ describe("whatsappPortal helpers", () => {
     assert.equal(finNotice.isConnecting, true);
     assert.equal(finNotice.actionLabel, "Open portal");
     assert.equal(finNotice.portalUrl, `${WHATSAPP_PORTAL_BASE_URL}?account=finance`);
+  });
+
+  it("appends encoded single-use portal tickets cleanly", () => {
+    const base = buildWhatsAppPortalUrl("operation");
+    assert.equal(
+      appendWhatsAppPortalTicket(base, "abc 123+xyz"),
+      `${WHATSAPP_PORTAL_BASE_URL}?account=operation&ticket=abc%20123%2Bxyz`
+    );
+    assert.equal(appendWhatsAppPortalTicket(base, "   "), base);
   });
 });
 

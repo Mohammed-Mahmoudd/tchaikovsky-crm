@@ -117,6 +117,8 @@ import {
   getWhatsAppGhostDisplayMode,
 } from "../utils/conversationMessages";
 import {
+  appendWhatsAppPortalTicket,
+  buildWhatsAppPortalUrl,
   getWhatsAppDisconnectedNotice,
   shouldShowWhatsAppDisconnectedBanner,
 } from "../utils/whatsappPortal";
@@ -542,6 +544,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     [inboxMode, whatsappStatuses, whatsappStatusLoaded]
   );
 
+  const [openingWaPortal, setOpeningWaPortal] = useState(false);
+
   const waDisconnectedNotice = useMemo(
     () =>
       showWaDisconnectedBanner
@@ -549,6 +553,54 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
         : null,
     [showWaDisconnectedBanner, inboxMode, whatsappStatuses]
   );
+
+  const handleOpenWhatsAppPortal = useCallback(async () => {
+    if (openingWaPortal) return;
+    setOpeningWaPortal(true);
+    const popup = typeof window !== "undefined" ? window.open("", "_blank") : null;
+    if (popup) {
+      popup.opener = null;
+    }
+    try {
+      const res = await fetchWithApiFallback(authFetch, "/whatsapp/portal-ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account: inboxMode }),
+      });
+      const payload = (await res?.json().catch(() => null)) as {
+        success?: boolean;
+        ticket?: string;
+        error?: string;
+      } | null;
+
+      if (!res || !res.ok || !payload?.success || !payload.ticket) {
+        popup?.close();
+        setInboxToast({
+          type: "error",
+          message: payload?.error || "Unable to open the WhatsApp portal. Please try again.",
+        });
+        return;
+      }
+
+      const authenticatedUrl = appendWhatsAppPortalTicket(
+        buildWhatsAppPortalUrl(inboxMode),
+        payload.ticket
+      );
+      if (popup && !popup.closed) {
+        popup.location.href = authenticatedUrl;
+      } else if (typeof window !== "undefined") {
+        window.open(authenticatedUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch {
+      popup?.close();
+      setInboxToast({
+        type: "error",
+        message: "Unable to open the WhatsApp portal. Check your connection and try again.",
+      });
+    } finally {
+      setOpeningWaPortal(false);
+    }
+  }, [authFetch, inboxMode, openingWaPortal]);
 
   const conversations = isOperationInbox
     ? operationConversations
@@ -3438,16 +3490,18 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </button>
             </div>
             {!isReadOnly && (
-              <a
-                href={waDisconnectedNotice.portalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[44px] sm:min-h-[30px] px-3 py-1.5 rounded-md text-[12px] sm:text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 text-white transition-opacity hover:opacity-90 w-full"
+              <button
+                type="button"
+                disabled={openingWaPortal}
+                onClick={() => {
+                  void handleOpenWhatsAppPortal();
+                }}
+                className="min-h-[44px] sm:min-h-[30px] px-3 py-1.5 rounded-md text-[12px] sm:text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 text-white transition-opacity hover:opacity-90 disabled:opacity-60 w-full cursor-pointer disabled:cursor-not-allowed"
                 style={{ background: "var(--bg-banner)" }}
               >
-                <span>{waDisconnectedNotice.actionLabel}</span>
+                <span>{openingWaPortal ? "Opening portal…" : waDisconnectedNotice.actionLabel}</span>
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              </a>
+              </button>
             )}
           </div>
         )}
@@ -4315,16 +4369,18 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   </p>
                 </div>
                 {!isReadOnly && (
-                  <a
-                    href={waDisconnectedNotice.portalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[44px] sm:min-h-[28px] px-3 py-1 rounded-md text-[12px] sm:text-[11px] font-semibold inline-flex items-center gap-1.5 text-white transition-opacity hover:opacity-90 shrink-0"
+                  <button
+                    type="button"
+                    disabled={openingWaPortal}
+                    onClick={() => {
+                      void handleOpenWhatsAppPortal();
+                    }}
+                    className="min-h-[44px] sm:min-h-[28px] px-3 py-1 rounded-md text-[12px] sm:text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 text-white transition-opacity hover:opacity-90 disabled:opacity-60 shrink-0 cursor-pointer disabled:cursor-not-allowed"
                     style={{ background: "var(--bg-banner)" }}
                   >
-                    <span>{waDisconnectedNotice.actionLabel}</span>
+                    <span>{openingWaPortal ? "Opening portal…" : waDisconnectedNotice.actionLabel}</span>
                     <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  </a>
+                  </button>
                 )}
               </div>
             )}
