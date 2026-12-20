@@ -29,6 +29,8 @@ export interface UseTeamPerformanceMetricsOptions {
 export interface UseTeamPerformanceMetricsResult {
   metrics: TeamMetricsPayload | null;
   loading: boolean;
+  /** True when a newly requested date range or scope is fetching while prior metrics remain visible. */
+  isPeriodUpdating: boolean;
   error: string | null;
   unsupported: boolean;
   refresh: () => Promise<void>;
@@ -295,6 +297,7 @@ export function useTeamPerformanceMetrics({
   }, [requestKey, runFetch]);
 
   const loading = Boolean(requestKey) && resolvedKey !== requestKey;
+  const isPeriodUpdating = Boolean(metrics && loading);
 
-  return { metrics, loading, error, unsupported, refresh };
+  return { metrics, loading, isPeriodUpdating, error, unsupported, refresh };
 }

@@ -45,6 +45,26 @@ import { ScreenTimeBreakdownCard } from '../components/ScreenTimeBreakdownCard';
 import { MetricsErrorBanner } from '../components/MetricsErrorBanner';
 import { SlideOverChatDrawer, useSlideOverChatDrawer } from '../components/SlideOverChatDrawer';
 import { useAuth } from '../components/AuthProvider';
+import {
+  addDays,
+  buildTeamDateQueryString,
+  formatCustomRangeSummary,
+  formatDayLabel,
+  formatIsoDate as isoDate,
+  formatIsoDateFromMs as isoDateFromMs,
+  formatRangeDayCount,
+  formatRangeLabel,
+  getDayEnd,
+  getDayStart,
+  getWeekEnd,
+  getWeekStart,
+  isValidIsoDate,
+  normalizeCustomRange,
+  parseIsoDateOrFallback as parseIsoInputDate,
+  parseTeamDateQueryParams,
+  resolveRangeShortcut,
+  type TeamDateFilterMode,
+} from '../utils/teamDateRange';
 import { useTeamPerformanceMetrics } from '../hooks/useTeamPerformanceMetrics';
 import { fetchTeamMetricsEndpoint } from '../utils/teamMetricsClient';
 import {
@@ -114,44 +134,6 @@ const COMPACT_TIME_12_FORMATTER = new Intl.DateTimeFormat('en-US', {
   hour12: true,
 });
 
-function addDays(date: Date, days: number): Date {
-  const d = new Date(date);
-  d.setDate(d.getDate() + days);
-  return d;
-}
-
-function isoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function isoDateFromMs(timestamp: number): string {
-  return isoDate(new Date(timestamp));
-}
-
-function parseIsoInputDate(val: string, fallback: Date): Date {
-  if (!val) return getDayStart(fallback);
-  const parts = val.split('-').map(Number);
-  if (parts.length !== 3 || parts.some((n) => isNaN(n))) return getDayStart(fallback);
-  const [y, m, d] = parts;
-  const parsed = new Date(y, m - 1, d);
-  if (isNaN(parsed.getTime())) return getDayStart(fallback);
-  parsed.setHours(0, 0, 0, 0);
-  return parsed;
-}
-
-function formatRangeLabel(start: Date, end: Date): string {
-  const yr = start.getFullYear() !== end.getFullYear() ? `, ${start.getFullYear()}` : '';
-  const endYr = `, ${end.getFullYear()}`;
-  return `${SHORT_DATE_FORMATTER.format(start)}${yr} – ${SHORT_DATE_FORMATTER.format(end)}${endYr}`;
-}
-
-function formatDayLabel(d: Date): string {
-  return FULL_DAY_FORMATTER.format(d);
-}
-
 function formatTime24Or12(timestamp: number): string {
   if (!timestamp || isNaN(timestamp)) return '—';
   return TIME_12_FORMATTER.format(timestamp);
@@ -181,34 +163,6 @@ function formatDayGroupHeader(dateKey: string, todayKey: string, yesterdayKey: s
   const [y, m, d] = dateKey.split('-').map(Number);
   if (!y || !m || !d) return dateKey;
   return FULL_DAY_FORMATTER.format(new Date(y, m - 1, d));
-}
-
-function getDayStart(from: Date): Date {
-  const d = new Date(from);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function getDayEnd(from: Date): Date {
-  const d = new Date(from);
-  d.setHours(23, 59, 59, 999);
-  return d;
-}
-
-function getWeekStart(from: Date): Date {
-  const d = new Date(from);
-  const day = d.getDay();
-  const diff = day === 6 ? 0 : day + 1;
-  d.setDate(d.getDate() - diff);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
-
-function getWeekEnd(start: Date): Date {
-  const d = new Date(start);
-  d.setDate(d.getDate() + 6);
-  d.setHours(23, 59, 59, 999);
-  return d;
 }
 
 /* ── Conversation Display & Attribution Helpers ── */
@@ -1460,22 +1414,43 @@ function TeamActivitiesPageInner() {
 
   const cleanUrlAgent = (urlAgent || '').trim();
   const initialMemorySnap = getMemoryTeamSnapshot(cleanUrlAgent, urlRestore);
+  const initialUrlDateState = useMemo(
+    () => parseTeamDateQueryParams(searchParams, new Date()),
+    // Read once on mount for initial hydration
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const defaultMonthToDateRange = useMemo(
+    () => resolveRangeShortcut('month_to_date', new Date()),
+    []
+  );
 
-  // Date filter state
-  const [filterMode, setFilterMode] = useState<'all' | 'day' | 'week' | 'range'>(
-    () => initialMemorySnap?.filterMode ?? 'all'
+  // Date filter state (priority: drill-down snapshot > URL query params > defaults)
+  const [filterMode, setFilterMode] = useState<TeamDateFilterMode>(
+    () => initialMemorySnap?.filterMode ?? initialUrlDateState?.filterMode ?? 'all'
   );
   const [currentDate, setCurrentDate] = useState<Date>(() =>
     initialMemorySnap?.currentDateIso
       ? parseIsoInputDate(initialMemorySnap.currentDateIso, getDayStart(new Date()))
-      : getDayStart(new Date())
+      : initialUrlDateState?.currentDateIso
+        ? parseIsoInputDate(initialUrlDateState.currentDateIso, getDayStart(new Date()))
+        : getDayStart(new Date())
   );
   const [customStartDate, setCustomStartDate] = useState<string>(
-    () => initialMemorySnap?.customStartDate ?? isoDate(getWeekStart(new Date()))
+    () =>
+      initialMemorySnap?.customStartDate ??
+      initialUrlDateState?.customStartDate ??
+      defaultMonthToDateRange.startIso
   );
   const [customEndDate, setCustomEndDate] = useState<string>(
-    () => initialMemorySnap?.customEndDate ?? isoDate(getDayStart(new Date()))
+    () =>
+      initialMemorySnap?.customEndDate ??
+      initialUrlDateState?.customEndDate ??
+      defaultMonthToDateRange.endIso
   );
+  // Input-level values keep segmented keyboard entry smooth while committing only valid ISO dates
+  const [customStartInput, setCustomStartInput] = useState<string | null>(null);
+  const [customEndInput, setCustomEndInput] = useState<string | null>(null);
 
   // Selected agent in the right sidebar (derived from URL param unless user explicitly clicked another staff member)
   const [userPickedAgent, setUserPickedAgent] = useState<{ agent: string; urlAtPick: string } | null>(
@@ -1595,37 +1570,38 @@ function TeamActivitiesPageInner() {
   const weekStart = useMemo(() => getWeekStart(currentDate), [currentDate]);
   const weekEnd = useMemo(() => getWeekEnd(weekStart), [weekStart]);
 
-  const { rangeStart, rangeEnd } = useMemo(() => {
-    const a = parseIsoInputDate(customStartDate, todayStart);
-    const b = parseIsoInputDate(customEndDate, todayStart);
-    const start = a.getTime() <= b.getTime() ? a : b;
-    const end = a.getTime() <= b.getTime() ? b : a;
-    return { rangeStart: getDayStart(start), rangeEnd: getDayEnd(end) };
-  }, [customStartDate, customEndDate, todayStart]);
+  const normalizedCustomRange = useMemo(
+    () => normalizeCustomRange(customStartDate, customEndDate, todayStart),
+    [customStartDate, customEndDate, todayStart]
+  );
+  const rangeStart = normalizedCustomRange.startDate;
+  const rangeEnd = normalizedCustomRange.endDate;
+  const rangeDayCount = normalizedCustomRange.dayCount;
+  const rangeDayCountLabel = formatRangeDayCount(rangeDayCount);
 
   const periodStartMs = useMemo(() => {
     if (filterMode === 'day') return dayStart.getTime();
     if (filterMode === 'week') return weekStart.getTime();
-    if (filterMode === 'range') return rangeStart.getTime();
+    if (filterMode === 'range') return normalizedCustomRange.startMs;
     return 0;
-  }, [filterMode, dayStart, weekStart, rangeStart]);
+  }, [filterMode, dayStart, weekStart, normalizedCustomRange.startMs]);
 
   const periodEndMs = useMemo(() => {
     if (filterMode === 'day') return dayEnd.getTime();
     if (filterMode === 'week') return weekEnd.getTime();
-    if (filterMode === 'range') return rangeEnd.getTime();
+    if (filterMode === 'range') return normalizedCustomRange.endMs;
     return 0;
-  }, [filterMode, dayEnd, weekEnd, rangeEnd]);
+  }, [filterMode, dayEnd, weekEnd, normalizedCustomRange.endMs]);
 
   const isToday = filterMode === 'day' && dayStart.getTime() === todayStart.getTime();
   const isYesterday = filterMode === 'day' && dayStart.getTime() === yesterdayStart.getTime();
   const isThisWeek = filterMode === 'week' && weekStart.getTime() === thisWeekStart.getTime();
   const isLastWeek = filterMode === 'week' && weekStart.getTime() === lastWeekStart.getTime();
 
-  const resetPagedWindows = () => {
+  const resetPagedWindows = useCallback(() => {
     setVisibleTimelineCount(TIMELINE_BATCH_SIZE);
     setVisibleLeadsCount(LEADS_BATCH_SIZE);
-  };
+  }, []);
 
   const goAllTime = () => {
     setFilterMode('all');
@@ -1657,7 +1633,33 @@ function TeamActivitiesPageInner() {
   };
 
   const goCustomRange = () => {
+    setCustomStartInput(null);
+    setCustomEndInput(null);
     setFilterMode('range');
+    resetPagedWindows();
+  };
+
+  const handleCustomStartChange = (val: string) => {
+    setCustomStartInput(val);
+    if (!isValidIsoDate(val)) return;
+    setCustomStartDate(val);
+    setCustomStartInput(null);
+    if (val > normalizedCustomRange.endIso) {
+      setCustomEndDate(val);
+      setCustomEndInput(null);
+    }
+    resetPagedWindows();
+  };
+
+  const handleCustomEndChange = (val: string) => {
+    setCustomEndInput(val);
+    if (!isValidIsoDate(val)) return;
+    setCustomEndDate(val);
+    setCustomEndInput(null);
+    if (val < normalizedCustomRange.startIso) {
+      setCustomStartDate(val);
+      setCustomStartInput(null);
+    }
     resetPagedWindows();
   };
 
@@ -1679,12 +1681,28 @@ function TeamActivitiesPageInner() {
       return formatRangeLabel(weekStart, weekEnd);
     }
     if (filterMode === 'range') {
-      return isoDate(rangeStart) === isoDate(rangeEnd)
-        ? formatDayLabel(rangeStart)
-        : formatRangeLabel(rangeStart, rangeEnd);
+      return formatCustomRangeSummary(rangeStart, rangeEnd);
     }
     return 'All Time';
   }, [filterMode, isToday, isYesterday, dayStart, weekStart, weekEnd, rangeStart, rangeEnd]);
+
+  // Keep active date range shareable and resilient to page refresh without polluting history
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const nextSearch = buildTeamDateQueryString(window.location.search, {
+      filterMode,
+      currentDateIso: isoDate(currentDate),
+      customStartDate: normalizedCustomRange.startIso,
+      customEndDate: normalizedCustomRange.endIso,
+    });
+    if (nextSearch !== window.location.search) {
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${window.location.pathname}${nextSearch}${window.location.hash}`
+      );
+    }
+  }, [filterMode, currentDate, normalizedCustomRange.startIso, normalizedCustomRange.endIso]);
 
   // Role lookup map from both teamMembers and assignableAgents
   const roleMap = useMemo(() => {
@@ -2012,6 +2030,7 @@ function TeamActivitiesPageInner() {
   const {
     metrics: perfMetrics,
     loading: perfLoading,
+    isPeriodUpdating: perfUpdating,
     error: perfError,
     unsupported: perfUnsupported,
     refresh: refreshPerfMetrics,
@@ -2570,6 +2589,7 @@ function TeamActivitiesPageInner() {
   // Restore sessionStorage snapshot after a full browser reload if in-memory snapshot was cleared
   useEffect(() => {
     if (hadMemoryInitRef.current) return;
+    if (initialUrlDateState && !urlRestore) return;
     const stored = getStorageTeamSnapshot(cleanUrlAgent, urlRestore);
     if (!stored) return;
     let cancelled = false;
@@ -2597,7 +2617,7 @@ function TeamActivitiesPageInner() {
     return () => {
       cancelled = true;
     };
-  }, [cleanUrlAgent, urlRestore, restoreLeadsDrawer]);
+  }, [cleanUrlAgent, urlRestore, initialUrlDateState, restoreLeadsDrawer]);
 
   // Restore scroll position cleanly before paint
   useLayoutEffect(() => {
@@ -2933,7 +2953,7 @@ function TeamActivitiesPageInner() {
                     key={preset.id}
                     type="button"
                     onClick={preset.onClick}
-                    className="h-[26px] px-2.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer"
+                    className="min-h-[36px] sm:min-h-0 sm:h-[26px] px-3 sm:px-2.5 text-xs sm:text-[11px] font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
                     style={
                       preset.active
                         ? { background: 'var(--text-primary)', color: 'var(--bg-card)' }
@@ -2945,33 +2965,33 @@ function TeamActivitiesPageInner() {
                 ))}
               </div>
 
-              {/* Date Stepper / Date Picker / Custom Range Inputs */}
-              <div className="flex items-center gap-1.5 flex-wrap">
+              {/* Date Stepper / Date Picker / Inline Custom Start & End Dates */}
+              <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto">
                 {filterMode === 'all' ? (
                   <span
-                    className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 h-[28px] rounded-[7px]"
+                    className="inline-flex items-center gap-1.5 text-xs sm:text-[11px] font-medium px-2.5 min-h-[36px] sm:min-h-0 sm:h-[28px] rounded-[7px]"
                     style={{ background: 'var(--bg-pill)', color: 'var(--text-secondary)' }}
                   >
-                    <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
                     Showing all dates
                   </span>
                 ) : filterMode === 'range' ? (
-                  <>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-                        From
-                      </span>
+                  <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-1.5 w-full sm:w-auto">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 min-w-0">
+                      <label
+                        htmlFor="team-custom-start-date"
+                        className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        Start
+                      </label>
                       <input
+                        id="team-custom-start-date"
                         type="date"
-                        value={customStartDate}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (!val) return;
-                          setCustomStartDate(val);
-                          if (val > customEndDate) setCustomEndDate(val);
-                          resetPagedWindows();
-                        }}
-                        className="h-[28px] text-[11px] font-medium rounded-[7px] px-2 outline-none cursor-pointer transition-colors"
+                        value={customStartInput ?? normalizedCustomRange.startIso}
+                        onChange={(e) => handleCustomStartChange(e.target.value)}
+                        onBlur={() => setCustomStartInput(null)}
+                        className="w-full sm:w-auto min-h-[44px] sm:min-h-0 sm:h-[28px] text-base sm:text-[11px] font-medium rounded-[7px] px-2.5 sm:px-2 outline-none cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
                         style={{
                           background: 'var(--bg-pill)',
                           border: '1px solid var(--border-input)',
@@ -2980,21 +3000,29 @@ function TeamActivitiesPageInner() {
                         aria-label="Start date"
                         title="Range start date"
                       />
-                      <ArrowRight className="w-3 h-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                      <span className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-                        To
-                      </span>
+                    </div>
+
+                    <ArrowRight
+                      className="hidden sm:block w-3 h-3 shrink-0"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 min-w-0">
+                      <label
+                        htmlFor="team-custom-end-date"
+                        className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        End
+                      </label>
                       <input
+                        id="team-custom-end-date"
                         type="date"
-                        value={customEndDate}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (!val) return;
-                          setCustomEndDate(val);
-                          if (val < customStartDate) setCustomStartDate(val);
-                          resetPagedWindows();
-                        }}
-                        className="h-[28px] text-[11px] font-medium rounded-[7px] px-2 outline-none cursor-pointer transition-colors"
+                        value={customEndInput ?? normalizedCustomRange.endIso}
+                        min={normalizedCustomRange.startIso}
+                        onChange={(e) => handleCustomEndChange(e.target.value)}
+                        onBlur={() => setCustomEndInput(null)}
+                        className="w-full sm:w-auto min-h-[44px] sm:min-h-0 sm:h-[28px] text-base sm:text-[11px] font-medium rounded-[7px] px-2.5 sm:px-2 outline-none cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
                         style={{
                           background: 'var(--bg-pill)',
                           border: '1px solid var(--border-input)',
@@ -3004,13 +3032,23 @@ function TeamActivitiesPageInner() {
                         title="Range end date"
                       />
                     </div>
-                  </>
+
+                    <span
+                      className="col-span-2 sm:col-span-1 justify-self-start inline-flex items-center text-[11px] font-semibold px-2 sm:h-[28px] py-1 sm:py-0 rounded-[7px] tabular-nums shrink-0"
+                      style={{
+                        background: 'var(--bg-pill)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {rangeDayCountLabel}
+                    </span>
+                  </div>
                 ) : (
                   <>
                     <button
                       type="button"
                       onClick={() => stepPeriod(-1)}
-                      className="h-[28px] w-[28px] flex items-center justify-center rounded-[7px] transition-colors cursor-pointer hover:opacity-80"
+                      className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-[28px] sm:w-[28px] flex items-center justify-center rounded-[7px] transition-colors cursor-pointer hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
                       style={{
                         background: 'var(--bg-pill)',
                         border: '1px solid var(--border-input)',
@@ -3023,7 +3061,7 @@ function TeamActivitiesPageInner() {
                     </button>
 
                     <div
-                      className="h-[28px] px-2.5 flex items-center gap-1.5 text-[11px] font-semibold rounded-[7px]"
+                      className="min-h-[36px] sm:min-h-0 sm:h-[28px] px-2.5 flex items-center gap-1.5 text-xs sm:text-[11px] font-semibold rounded-[7px]"
                       style={{
                         background: 'var(--bg-pill)',
                         border: '1px solid var(--border-input)',
@@ -3040,7 +3078,7 @@ function TeamActivitiesPageInner() {
                     <button
                       type="button"
                       onClick={() => stepPeriod(1)}
-                      className="h-[28px] w-[28px] flex items-center justify-center rounded-[7px] transition-colors cursor-pointer hover:opacity-80"
+                      className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-[28px] sm:w-[28px] flex items-center justify-center rounded-[7px] transition-colors cursor-pointer hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
                       style={{
                         background: 'var(--bg-pill)',
                         border: '1px solid var(--border-input)',
@@ -3061,7 +3099,7 @@ function TeamActivitiesPageInner() {
                           resetPagedWindows();
                         }
                       }}
-                      className="h-[28px] text-[11px] font-medium rounded-[7px] px-2 outline-none cursor-pointer transition-colors"
+                      className="min-h-[36px] sm:min-h-0 sm:h-[28px] text-base sm:text-[11px] font-medium rounded-[7px] px-2 outline-none cursor-pointer transition-colors"
                       style={{
                         background: 'var(--bg-pill)',
                         border: '1px solid var(--border-input)',
@@ -3221,20 +3259,24 @@ function TeamActivitiesPageInner() {
           <div className="flex items-center gap-2 flex-wrap w-full lg:w-auto min-w-0 max-w-full">
             {filterMode !== 'all' && (
               <div
-                className="h-[28px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-1.5 text-[11px] font-semibold shrink-0"
+                className="min-h-[34px] sm:min-h-0 sm:h-[28px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-1.5 text-[11px] font-semibold shrink-0"
                 style={{
                   background: 'var(--bg-pill)',
                   border: '1px solid var(--border-input)',
                   color: 'var(--text-primary)',
                 }}
-                title={`Filtered by date: ${periodDescription}`}
+                title={
+                  filterMode === 'range'
+                    ? `Filtered by custom range: ${periodDescription} (${rangeDayCountLabel})`
+                    : `Filtered by date: ${periodDescription}`
+                }
               >
                 <Calendar className="w-3 h-3 shrink-0" style={{ color: 'var(--text-secondary)' }} />
-                <span className="max-w-[165px] truncate">{periodDescription}</span>
+                <span className="max-w-[180px] truncate">{periodDescription}</span>
                 <button
                   type="button"
                   onClick={goAllTime}
-                  className="p-0.5 rounded hover:opacity-70 cursor-pointer"
+                  className="p-1 sm:p-0.5 rounded hover:opacity-70 cursor-pointer"
                   title="Clear date filter (show All Time)"
                   aria-label="Clear date filter"
                 >
@@ -4615,7 +4657,23 @@ function TeamActivitiesPageInner() {
             </div>
           ) : effectiveMainTab === 'response' ? (
             /* ── RESPONSE & SCREEN ACTIVITY VIEW ── */
-            <div className="w-full space-y-5">
+            <div
+              className={`w-full space-y-5 transition-opacity duration-150 ${perfUpdating ? 'opacity-70' : 'opacity-100'}`}
+              aria-busy={perfUpdating || perfLoading}
+            >
+              {perfUpdating && (
+                <div
+                  className="px-3 py-1.5 rounded-lg inline-flex items-center gap-2 text-xs font-medium"
+                  style={{
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-main)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <Clock className="w-3.5 h-3.5 animate-pulse" />
+                  <span>Updating metrics for {periodDescription}…</span>
+                </div>
+              )}
               {(() => {
                 const respSummary = isAllAgents ? perfMetrics?.team : selectedPerfStats;
                 const scopedAgentArg = isAllAgents ? undefined : selectedStaffObj?.name || effectiveAgent;

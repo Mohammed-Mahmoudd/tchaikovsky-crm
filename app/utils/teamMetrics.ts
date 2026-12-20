@@ -764,6 +764,31 @@ function resolveConversationMilestones(c: AuditConversationInput): ResolvedLeadM
   };
 }
 
+interface CachedConversationMetricsEntry {
+  milestones: ResolvedLeadMilestones;
+  cashPayments: ReadonlyArray<{
+    id: string;
+    amount: number;
+    actor: string;
+    note?: string;
+    timestamp: number;
+    isLegacy: boolean;
+  }>;
+}
+
+const conversationMilestonesCache = new WeakMap<AuditConversationInput, CachedConversationMetricsEntry>();
+
+function getCachedConversationMilestones(c: AuditConversationInput): CachedConversationMetricsEntry {
+  const hit = conversationMilestonesCache.get(c);
+  if (hit) return hit;
+  const entry: CachedConversationMetricsEntry = {
+    milestones: resolveConversationMilestones(c),
+    cashPayments: resolveConversationCashPayments(c),
+  };
+  conversationMilestonesCache.set(c, entry);
+  return entry;
+}
+
 /**
  * Computes Conversion Funnel totals and per-staff counts where each stage is filtered
  * by its own milestone date and attributed to the acting staff member (falling back to owner),
@@ -803,7 +828,7 @@ export function computeTeamFunnelSummary(
 
   for (let i = 0; i < conversations.length; i++) {
     const c = conversations[i];
-    const m = resolveConversationMilestones(c);
+    const { milestones: m, cashPayments: payments } = getCachedConversationMilestones(c);
     const isPipelineLead = (c.pipeline || "").toLowerCase().trim() !== "direct";
 
     if (isPipelineLead && inPeriod(m.createdTs)) {
@@ -842,7 +867,6 @@ export function computeTeamFunnelSummary(
       }
     }
 
-    const payments = resolveConversationCashPayments(c);
     for (let j = 0; j < payments.length; j++) {
       const p = payments[j];
       if (inPeriod(p.timestamp)) {
@@ -1086,7 +1110,7 @@ export function buildFunnelAuditReport(
 
   for (let i = 0; i < conversations.length; i++) {
     const c = conversations[i];
-    const m = resolveConversationMilestones(c);
+    const { milestones: m, cashPayments } = getCachedConversationMilestones(c);
     const isPipelineLead = (c.pipeline || "").toLowerCase().trim() !== "direct";
 
     if (isPipelineLead && matchesScope(m.assignedAgent) && inPeriod(m.createdTs)) {
@@ -1102,7 +1126,6 @@ export function buildFunnelAuditReport(
       cohortEnrolledCount += 1;
     }
 
-    const cashPayments = resolveConversationCashPayments(c);
     for (let j = 0; j < cashPayments.length; j++) {
       const p = cashPayments[j];
       if (matchesScope(p.actor) && inPeriod(p.timestamp)) {

@@ -4,6 +4,7 @@ export const TEAM_METRICS_API_BASE = "/api";
 export const TEAM_METRICS_DIRECT_API_BASE = "https://api.tchaikovskyschool.com/crm-api";
 export const TEAM_METRICS_CACHE_KEY = "crm_team_metrics_cache_v1";
 export const TEAM_METRICS_CACHE_MAX_ENTRIES = 8;
+export const TEAM_METRICS_MEMORY_CACHE_MAX_ENTRIES = 24;
 export const TEAM_METRICS_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export interface TeamMetricsStorageLike {
@@ -167,7 +168,7 @@ export function writeCachedTeamMetrics(
 
   memoryCache.delete(cacheKey);
   memoryCache.set(cacheKey, entry);
-  while (memoryCache.size > TEAM_METRICS_CACHE_MAX_ENTRIES) {
+  while (memoryCache.size > TEAM_METRICS_MEMORY_CACHE_MAX_ENTRIES) {
     const oldestKey = memoryCache.keys().next().value;
     if (!oldestKey) break;
     memoryCache.delete(oldestKey);
