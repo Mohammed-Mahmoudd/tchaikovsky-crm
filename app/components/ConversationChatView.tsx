@@ -162,7 +162,6 @@ export const ConversationChatView = React.memo(function ConversationChatView({
     fetchFullChatMessages,
     chatPaginationById,
     patchConversation,
-    refresh,
     editMessage,
     unsendMessage,
     reactToMessage,
@@ -756,7 +755,6 @@ export const ConversationChatView = React.memo(function ConversationChatView({
             resolvedReplyTo
           );
           finalizeOptimisticMessages(chatId, tempIds, confirmedList);
-          refresh();
           return true;
         } else {
           finalizeOptimisticMessages(chatId, tempIds);
@@ -790,7 +788,6 @@ export const ConversationChatView = React.memo(function ConversationChatView({
       user?.name,
       patchConversation,
       authFetch,
-      refresh,
       addOptimisticMessages,
       finalizeOptimisticMessages,
     ]

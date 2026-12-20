@@ -107,12 +107,16 @@ import {
   areMessageListsEquivalent,
   isRecentChatFetch,
   mergeLatestMessagesPage,
+  mergeStaleSnapshotConversation,
   prependOlderMessagesPage,
   resolvePollIntervalMs,
+  shouldFetchLiteSlimSnapshot,
+  shouldPreserveMissingConvFromSnapshot,
   shouldUseLiteColdBoot,
   stabilizeArrayByItemRef,
+  upsertConversationOrdered,
 } from "../utils/crmSyncHelpers";
-import { DIRECT_API_BASE, PROXY_API_BASE } from "../utils/apiBase";
+import { DIRECT_API_BASE, PROXY_API_BASE, getSseStreamBase } from "../utils/apiBase";
 import {
   clearThreadMessagesIDB,
   loadRecentThreadsFromIDB,
@@ -502,10 +506,11 @@ function CRMSearchStateProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Prefer direct backend origin to avoid Next.js rewrite proxy double-hops;
-// fall back transparently to same-origin `/api` when direct origin is unreachable.
-const API = DIRECT_API_BASE;
-const DIRECT_API = PROXY_API_BASE;
+// Prefer same-origin `/api` for REST requests to eliminate cross-origin CORS preflights
+// and leverage Vercel Edge routing; fall back transparently to direct backend origin on
+// proxy failures. Long-lived SSE streams always connect directly via `getSseStreamBase()`.
+const API = PROXY_API_BASE;
+const DIRECT_API = DIRECT_API_BASE;
 const CACHE_KEY = "crm_conversations_cache_v3";
 const V2_CACHE_KEY = "crm_conversations_cache_v2";
 const LEGACY_CACHE_KEY = "crm_conversations_cache";
@@ -1037,8 +1042,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
   const pushEndpointRef = useRef<string | null>(null);
   const lastServerRevRef = useRef<number>(0);
   const lastDeltaSeqRef = useRef<number>(0);
+  const lastServerBootIdRef = useRef<string>("");
   const hasFullActivityLogRef = useRef<boolean>(false);
-  const liteHydrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sseTouchedAtRef = useRef<Map<string, number>>(new Map());
   const [chatPaginationById, setChatPaginationById] = useState<Record<string, ChatMessagePagination>>({});
   const chatPaginationRef = useRef<Record<string, ChatMessagePagination>>({});
   const [loadingOlderChatId, setLoadingOlderChatId] = useState<string | null>(null);
@@ -1196,10 +1202,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           )
         : idbConvs;
       if (authorizedIdb.length === 0) return;
-      if (authorizedIdb.some((c) => Array.isArray(c.activityLog) && c.activityLog.length > 0)) {
-        hasFullActivityLogRef.current = true;
-      }
-      // Only apply IDB snapshot if live server fetch hasn't already populated full activityLog data
+      // Only apply IDB snapshot if live server fetch hasn't already synced the full list
       if (lastServerRevRef.current > 0 && conversationsRef.current.length >= authorizedIdb.length) {
         return;
       }
@@ -1916,22 +1919,27 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
   const runFetchConversations = useCallback(async (options?: { forceFull?: boolean }) => {
     // Fix B: skip this poll cycle if a drag is in progress or we're in the post-drop quiet window
     if (pollPausedRef.current || !tokenRef.current) return;
+    const fetchStartedAt = Date.now();
     let fullFetchFinished = false;
     let fetchSucceeded = false;
     try {
+      const routeAllowsLite = shouldUseLiteColdBoot(currentScreenRef.current);
+      const wantLiteSnapshot = shouldFetchLiteSlimSnapshot({
+        pathname: currentScreenRef.current,
+        forceFull: options?.forceFull,
+        hasFullActivityLog: hasFullActivityLogRef.current,
+      });
       const canUseDeltaRev =
         !options?.forceFull &&
-        hasFullActivityLogRef.current &&
+        (hasFullActivityLogRef.current || routeAllowsLite) &&
         lastServerRevRef.current > 0 &&
         conversationsRef.current.length > 0 &&
         pendingPatchesRef.current.size === 0 &&
         recentlyCreatedRef.current.size === 0;
       const wantLiteColdBoot =
-        !options?.forceFull &&
+        wantLiteSnapshot &&
         !canUseDeltaRev &&
-        !hasFullActivityLogRef.current &&
-        conversationsRef.current.length === 0 &&
-        shouldUseLiteColdBoot(currentScreenRef.current);
+        conversationsRef.current.length === 0;
 
       // Fast-path: on cold boot into Finance or Operation inbox, fetch that single small inbox
       // in parallel so it paints in ~200ms without waiting for all 3,000+ Admissions leads.
@@ -1995,13 +2003,17 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         canUseDeltaRev && lastDeltaSeqRef.current > 0
           ? `&sinceSeq=${lastDeltaSeqRef.current}`
           : "";
-      const liteQuery = wantLiteColdBoot ? "&lite=1" : "";
-      let res = await authFetch(`${API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}`, {
+      const bootIdQuery =
+        canUseDeltaRev && lastServerBootIdRef.current
+          ? `&bootId=${encodeURIComponent(lastServerBootIdRef.current)}`
+          : "";
+      const liteQuery = wantLiteSnapshot ? "&lite=1" : "";
+      let res = await authFetch(`${API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}${bootIdQuery}`, {
         cache: "no-store",
       }).catch(() => null);
       if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 504)) {
         res = await authFetch(
-          `${DIRECT_API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}`,
+          `${DIRECT_API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}${bootIdQuery}`,
           {
             cache: "no-store",
           }
@@ -2018,6 +2030,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           initialLoadRetryTimerRef.current = null;
         }
       }
+      if (typeof json?.bootId === "string" && json.bootId.trim()) {
+        lastServerBootIdRef.current = json.bootId.trim();
+      }
       if (json?.unchanged === true) {
         if (typeof json.rev === "number") lastServerRevRef.current = json.rev;
         if (typeof json.deltaSeq === "number") lastDeltaSeqRef.current = json.deltaSeq;
@@ -2031,6 +2046,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         Array.isArray(json.upserted) &&
         Array.isArray(json.deletedIds)
       ) {
+        const isLiteDelta = json.lite === true;
         if (typeof json.rev === "number") lastServerRevRef.current = json.rev;
         if (typeof json.deltaSeq === "number") lastDeltaSeqRef.current = json.deltaSeq;
 
@@ -2167,6 +2183,14 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             if (!incoming.profilePic && oldConv.profilePic) {
               incoming.profilePic = oldConv.profilePic;
             }
+            if (
+              isLiteDelta &&
+              (!incoming.activityLog || incoming.activityLog.length === 0) &&
+              oldConv.activityLog &&
+              oldConv.activityLog.length > 0
+            ) {
+              incoming.activityLog = oldConv.activityLog;
+            }
             if (!incoming.groupParticipants && oldConv.groupParticipants) {
               incoming.groupParticipants = oldConv.groupParticipants;
               incoming.groupMeta =
@@ -2204,32 +2228,12 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         const isLiteResponse = json.lite === true;
         if (!isLiteResponse) {
           hasFullActivityLogRef.current = true;
-          if (liteHydrationTimerRef.current) {
-            clearTimeout(liteHydrationTimerRef.current);
-            liteHydrationTimerRef.current = null;
-          }
-          if (typeof json.rev === "number") {
-            lastServerRevRef.current = json.rev;
-          }
-          if (typeof json.deltaSeq === "number") {
-            lastDeltaSeqRef.current = json.deltaSeq;
-          }
-        } else if (!liteHydrationTimerRef.current) {
-          // Cold boot painted fast without activityLog; silently hydrate full activityLog during idle time
-          liteHydrationTimerRef.current = setTimeout(() => {
-            liteHydrationTimerRef.current = null;
-            if (hasFullActivityLogRef.current) return;
-            const runFull = () => {
-              if (!hasFullActivityLogRef.current) {
-                void runFetchConversationsRef.current?.({ forceFull: true });
-              }
-            };
-            if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-              window.requestIdleCallback(runFull, { timeout: 3000 });
-            } else {
-              runFull();
-            }
-          }, 2500);
+        }
+        if (typeof json.rev === "number") {
+          lastServerRevRef.current = json.rev;
+        }
+        if (typeof json.deltaSeq === "number") {
+          lastDeltaSeqRef.current = json.deltaSeq;
         }
         const now = Date.now();
 
@@ -2432,6 +2436,10 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             const hasRecentGuard =
               (recentlyCreatedRef.current.get(oldC.id)?.expiresAt || 0) > now ||
               (pendingPatchesRef.current.get(oldC.id)?.expiresAt || 0) > now ||
+              shouldPreserveMissingConvFromSnapshot({
+                sseTouchedAt: sseTouchedAtRef.current.get(oldC.id),
+                fetchStartedAt,
+              }) ||
               oldC.id === currentActive;
             if (hasRecentGuard) {
               scopedParsed.unshift({
@@ -2442,18 +2450,20 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             }
           }
 
-          scopedParsed.sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
-
           let anyChanged = prev.length !== scopedParsed.length;
-          const merged = scopedParsed.map((nextConv, idx) => {
-            const oldConv = prevById.get(nextConv.id);
+          const reconciled = scopedParsed.map((rawNextConv) => {
+            const oldConv = prevById.get(rawNextConv.id);
             if (!oldConv) {
               anyChanged = true;
-              return nextConv;
+              return rawNextConv;
             }
-            if (prev[idx]?.id !== nextConv.id) {
-              anyChanged = true;
-            }
+            const nextConv = mergeStaleSnapshotConversation({
+              oldConv,
+              nextConv: rawNextConv,
+              sseTouchedAt: sseTouchedAtRef.current.get(rawNextConv.id),
+              fetchStartedAt,
+              isLiteResponse,
+            });
             if (!nextConv.profilePic && oldConv.profilePic) {
               nextConv.profilePic = oldConv.profilePic;
               profilePicCacheRef.current.set(nextConv.id, oldConv.profilePic);
@@ -2468,6 +2478,20 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                 participants: oldConv.groupParticipants,
                 groupMeta: nextConv.groupMeta,
               });
+            }
+            return nextConv;
+          });
+
+          reconciled.sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
+
+          const merged = reconciled.map((nextConv, idx) => {
+            const oldConv = prevById.get(nextConv.id);
+            if (!oldConv) {
+              anyChanged = true;
+              return nextConv;
+            }
+            if (prev[idx]?.id !== nextConv.id) {
+              anyChanged = true;
             }
             const isSame =
               oldConv.updatedAt === nextConv.updatedAt &&
@@ -3582,20 +3606,19 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
     [token]
   );
 
-  // ── Reset state when auth token changes (e.g. after sign-out → sign-in) ──
-  // Without this, remounting after login can leave stale empty data if the
-  // initial fetch raced with navigation.
-  const prevTokenRef = useRef<string | null | undefined>(undefined);
+  // ── Reset state when auth session changes (sign-out or sign-in as a different user) ──
+  // Silent JWT upgrades (`X-Refreshed-Token`) for the same authenticated user keep caches & SSE alive.
+  const sessionAuthKey = token ? String(user?.id || "authenticated") : "";
+  const prevSessionAuthKeyRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     // Skip the very first render (initial mount)
-    if (prevTokenRef.current === undefined) {
-      prevTokenRef.current = token;
+    if (prevSessionAuthKeyRef.current === undefined) {
+      prevSessionAuthKeyRef.current = sessionAuthKey;
       return;
     }
-    // Token changed (null → string means re-login)
-    if (token !== prevTokenRef.current) {
-      prevTokenRef.current = token;
-      if (token) {
+    if (sessionAuthKey !== prevSessionAuthKeyRef.current) {
+      prevSessionAuthKeyRef.current = sessionAuthKey;
+      if (sessionAuthKey) {
         // Re-login happened: force a fresh fetch
         initialLoadDone.current = false;
         if (conversations.length === 0) {
@@ -3603,7 +3626,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         }
         lastServerRevRef.current = 0;
         lastDeltaSeqRef.current = 0;
+        lastServerBootIdRef.current = "";
         hasFullActivityLogRef.current = false;
+        sseTouchedAtRef.current.clear();
         chatPaginationRef.current = {};
         setChatPaginationById({});
         activeChatLastFetchedAtRef.current.clear();
@@ -3628,7 +3653,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         setActiveChatId(null);
         lastServerRevRef.current = 0;
         lastDeltaSeqRef.current = 0;
+        lastServerBootIdRef.current = "";
         hasFullActivityLogRef.current = false;
+        sseTouchedAtRef.current.clear();
         chatPaginationRef.current = {};
         setChatPaginationById({});
         activeChatLastFetchedAtRef.current.clear();
@@ -3659,27 +3686,30 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         } catch {}
       }
     }
-  }, [token, fetchConversations, fetchLabels, conversations.length]);
+  }, [sessionAuthKey, fetchConversations, fetchLabels, conversations.length]);
 
   const prevUserScopeKeyRef = useRef<string | null>(null);
   const effectivePagesKey = Array.isArray(user?.effectivePages)
     ? user.effectivePages.join(",")
     : "";
   useEffect(() => {
-    const scopeKey = token ? `${user?.role || ""}|${user?.branch || ""}|${effectivePagesKey}` : null;
+    const scopeKey = sessionAuthKey ? `${user?.role || ""}|${user?.branch || ""}|${effectivePagesKey}` : null;
     if (prevUserScopeKeyRef.current !== null && scopeKey !== null && prevUserScopeKeyRef.current !== scopeKey) {
       lastServerRevRef.current = 0;
       lastDeltaSeqRef.current = 0;
+      lastServerBootIdRef.current = "";
       fetchConversations();
       fetchLabels();
     }
     prevUserScopeKeyRef.current = scopeKey;
-  }, [token, user?.role, user?.branch, effectivePagesKey, fetchConversations, fetchLabels]);
+  }, [sessionAuthKey, user?.role, user?.branch, effectivePagesKey, fetchConversations, fetchLabels]);
 
   // ── Real-Time Server-Sent Events (SSE) Stream ──
-  // Instant (< 30ms) reflection when messages arrive or someone replies in Meta Inbox
+  // Instant (< 30ms) reflection when messages arrive or someone replies in Meta Inbox.
+  // Always connects directly to the unbuffered VPS SSE endpoint so proxies never buffer
+  // or time out the stream, while REST fetches use same-origin `/api` cleanly isolated from SSE.
   useEffect(() => {
-    if (typeof window === "undefined" || !token) return;
+    if (typeof window === "undefined" || !sessionAuthKey) return;
 
     let eventSource: EventSource | null = null;
     let reconnectTimer: NodeJS.Timeout | undefined;
@@ -3690,7 +3720,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       if (isCancelled) return;
       try {
         let streamUrl = "";
-        let activeStreamBase = API;
+        const sseStreamBase = getSseStreamBase();
         let ticketRes = await authFetch(`${API}/auth/sse-ticket`, {
           method: "POST",
           cache: "no-store",
@@ -3702,7 +3732,6 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           }).catch(() => null);
           if (fallbackTicketRes) {
             ticketRes = fallbackTicketRes;
-            activeStreamBase = DIRECT_API;
           }
         }
 
@@ -3715,12 +3744,12 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           const ticketData = await ticketRes.json().catch(() => null);
           if (ticketData?.ticket) {
             hasTicketAuth = true;
-            streamUrl = `${activeStreamBase}/messages/stream?ticket=${encodeURIComponent(String(ticketData.ticket))}`;
+            streamUrl = `${sseStreamBase}/messages/stream?ticket=${encodeURIComponent(String(ticketData.ticket))}`;
           }
         } else if (ticketRes?.status === 404) {
           // Graceful compatibility fallback when pointed at an un-deployed backend without /auth/sse-ticket
           hasTicketAuth = false;
-          streamUrl = `${activeStreamBase}/messages/stream`;
+          streamUrl = `${sseStreamBase}/messages/stream`;
         }
 
         if (!streamUrl) {
@@ -3771,6 +3800,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                 if (!isCancelled && stillValid) {
                   lastServerRevRef.current = 0;
                   lastDeltaSeqRef.current = 0;
+                  lastServerBootIdRef.current = "";
                   setTimeout(() => {
                     if (!isCancelled) {
                       fetchConversations();
@@ -3806,6 +3836,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
               }
               const { conversationId, conversation: remoteConv, message } = payload.data;
               if (!conversationId) return;
+              sseTouchedAtRef.current.set(conversationId, Date.now());
 
               const isOutgoing = message?.direction === "outgoing";
               const currentActiveId = activeChatIdRef.current;
@@ -4124,25 +4155,22 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                   if (remoteConv?.agent) updated.agent = remoteConv.agent;
                   if (remoteConv?.status) updated.status = remoteConv.status;
 
-                  const remaining = prev.filter((_, i) => i !== idx);
-                  const nextList = [updated, ...remaining];
+                  const nextList = upsertConversationOrdered(prev, updated);
                   persistConversationsCache(nextList);
                   return nextList;
                 } else if (normRemote) {
-                  const nextList = [
-                    {
-                      ...normRemote,
-                      lastMessageText: msgPreview || normRemote.lastMessageText,
-                      lastMessageDirection:
-                        (updatedMessagesForConv
-                          ? getLastRealMessageDirection(updatedMessagesForConv)
-                          : undefined) ||
-                        normRemote.lastMessageDirection ||
-                        ((isOutgoing ? "outgoing" : "incoming") as "incoming" | "outgoing"),
-                      messages: updatedMessagesForConv || [],
-                    },
-                    ...prev,
-                  ];
+                  const newConv: Conversation = {
+                    ...normRemote,
+                    lastMessageText: msgPreview || normRemote.lastMessageText,
+                    lastMessageDirection:
+                      (updatedMessagesForConv
+                        ? getLastRealMessageDirection(updatedMessagesForConv)
+                        : undefined) ||
+                      normRemote.lastMessageDirection ||
+                      ((isOutgoing ? "outgoing" : "incoming") as "incoming" | "outgoing"),
+                    messages: updatedMessagesForConv || [],
+                  };
+                  const nextList = upsertConversationOrdered(prev, newConv);
                   persistConversationsCache(nextList);
                   return nextList;
                 }
@@ -4152,10 +4180,14 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
               const { conversationId, conversation: remoteConv } = payload.data;
               if (!conversationId || !remoteConv) return;
               if (deletedIdsRef.current.has(conversationId)) return;
+              sseTouchedAtRef.current.set(conversationId, Date.now());
               setConversations((prev) => {
                 const exists = prev.some((c) => c.id === conversationId);
                 if (!exists) {
-                  const nextList = [{ ...normalizeConversationMeta(remoteConv), messages: [] }, ...prev];
+                  const nextList = upsertConversationOrdered(prev, {
+                    ...normalizeConversationMeta(remoteConv),
+                    messages: [],
+                  });
                   persistConversationsCache(nextList, true);
                   return nextList;
                 }
@@ -4438,6 +4470,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             } else if (payload.type === "conversation_deleted" && payload.data) {
               const { conversationId, mergedInto } = payload.data;
               if (conversationId) {
+                sseTouchedAtRef.current.delete(conversationId);
                 messagesCacheRef.current.delete(conversationId);
                 setConversations((prev) => prev.filter((c) => c.id !== conversationId));
                 if (activeChatIdRef.current === conversationId) {
@@ -4813,7 +4846,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
     };
   }, [
-    token,
+    sessionAuthKey,
     authFetch,
     closeSession,
     verifySession,
@@ -4827,7 +4860,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
 
   // ── Presence heartbeat: tracks CRM online, active & per-screen time across tabs ──
   useEffect(() => {
-    if (typeof window === "undefined" || !token) return;
+    if (typeof window === "undefined" || !sessionAuthKey) return;
     resetPresenceClientSupportState();
 
     const IDLE_THRESHOLD_MS = 5 * 60 * 1000;
@@ -4858,7 +4891,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       const idleMs = Math.max(0, now - lastInteractionAt);
       const isActive = event !== "leave" && isVisible && idleMs < IDLE_THRESHOLD_MS;
       void postPresenceHeartbeat({
-        token,
+        token: tokenRef.current || "",
         event,
         screen: currentScreenRef.current,
         isVisible,
@@ -4925,7 +4958,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       window.removeEventListener("beforeunload", handlePageHide);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [token]);
+  }, [sessionAuthKey]);
 
   // Report CRM screen navigation transitions immediately and upgrade lite boot on activity-log routes
   useEffect(() => {
@@ -4933,34 +4966,21 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
     const prevPath = currentScreenRef.current;
     currentScreenRef.current = nextPath;
 
-    if (token && !hasFullActivityLogRef.current && !shouldUseLiteColdBoot(nextPath)) {
-      if (liteHydrationTimerRef.current) {
-        clearTimeout(liteHydrationTimerRef.current);
-        liteHydrationTimerRef.current = null;
-      }
+    if (sessionAuthKey && !hasFullActivityLogRef.current && !shouldUseLiteColdBoot(nextPath)) {
       void runFetchConversations({ forceFull: true });
     }
 
-    if (!token || !sendPresenceRef.current) return;
+    if (!sessionAuthKey || !sendPresenceRef.current) return;
     if (lastReportedScreenRef.current === nextPath && prevPath === nextPath) return;
 
     lastReportedScreenRef.current = nextPath;
     resetPresenceIdleRef.current?.();
     sendPresenceRef.current("navigate");
-  }, [pathname, token, runFetchConversations]);
-
-  useEffect(() => {
-    return () => {
-      if (liteHydrationTimerRef.current) {
-        clearTimeout(liteHydrationTimerRef.current);
-        liteHydrationTimerRef.current = null;
-      }
-    };
-  }, []);
+  }, [pathname, sessionAuthKey, runFetchConversations]);
 
   // ── Adaptive non-overlapping background reconciliation (45s when SSE is healthy, 3s fallback) ──
   useEffect(() => {
-    if (!token) return;
+    if (!sessionAuthKey) return;
     let timer: NodeJS.Timeout;
     let active = true;
 
@@ -5015,7 +5035,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [token, fetchConversations]);
+  }, [sessionAuthKey, fetchConversations]);
 
   // ── Active chat sync: hydrate from IndexedDB in ~3ms, fetch immediately on open (unless freshly prefetched), then low-frequency safety net while SSE is live ──
   useEffect(() => {
@@ -5640,7 +5660,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
               generatedActivities.length > 0
                 ? [...generatedActivities, ...existingLog].slice(0, 250)
                 : existingLog.slice(0, 250);
-            baseSource.activityLog = nextLog;
+            if ("activityLog" in baseSource) {
+              delete baseSource.activityLog;
+            }
             enrichedUpdates.activityLog = nextLog;
             if (updates.activityLog !== undefined) {
               patchPayload.activityLog = nextLog;
@@ -7693,6 +7715,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
   const forceRefresh = useCallback(async () => {
     lastServerRevRef.current = 0;
     lastDeltaSeqRef.current = 0;
+    lastServerBootIdRef.current = "";
     fetchAgents();
     fetchLabels();
     void fetchWhatsAppStatuses();

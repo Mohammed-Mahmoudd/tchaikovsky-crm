@@ -11,10 +11,14 @@ import {
   areMessageListsEquivalent,
   isRecentChatFetch,
   mergeLatestMessagesPage,
+  mergeStaleSnapshotConversation,
   prependOlderMessagesPage,
   resolvePollIntervalMs,
+  shouldFetchLiteSlimSnapshot,
+  shouldPreserveMissingConvFromSnapshot,
   shouldUseLiteColdBoot,
   stabilizeArrayByItemRef,
+  upsertConversationOrdered,
 } from "./crmSyncHelpers.ts";
 
 describe("crmSyncHelpers", () => {
@@ -171,6 +175,107 @@ describe("crmSyncHelpers", () => {
     assert.equal(stabilizeArrayByItemRef(prev, [a, b]), prev);
     const changed = stabilizeArrayByItemRef(prev, [a, { id: "b" }]);
     assert.notEqual(changed, prev);
+  });
+
+  it("uses lite slim snapshots on Inbox/Pipeline reloads until full activityLog is explicitly needed", () => {
+    assert.equal(
+      shouldFetchLiteSlimSnapshot({ pathname: "/", hasFullActivityLog: false }),
+      true
+    );
+    assert.equal(
+      shouldFetchLiteSlimSnapshot({ pathname: "/pipeline", hasFullActivityLog: false }),
+      true
+    );
+    assert.equal(
+      shouldFetchLiteSlimSnapshot({ pathname: "/", forceFull: true, hasFullActivityLog: false }),
+      false
+    );
+    assert.equal(
+      shouldFetchLiteSlimSnapshot({ pathname: "/", hasFullActivityLog: true }),
+      false
+    );
+    assert.equal(
+      shouldFetchLiteSlimSnapshot({ pathname: "/team-performance", hasFullActivityLog: false }),
+      false
+    );
+    assert.equal(
+      shouldFetchLiteSlimSnapshot({ pathname: "/profile", hasFullActivityLog: false }),
+      false
+    );
+  });
+
+  it("orders conversations strictly by descending lastMessageAt on SSE updates", () => {
+    const initial = [
+      { id: "newest", lastMessageAt: 5000 },
+      { id: "middle", lastMessageAt: 3000 },
+      { id: "oldest", lastMessageAt: 1000 },
+    ];
+
+    // Late/older SSE update must not jump above newer conversations
+    const afterLate = upsertConversationOrdered(initial, { id: "oldest", lastMessageAt: 2000 });
+    assert.deepEqual(
+      afterLate.map((c) => c.id),
+      ["newest", "middle", "oldest"]
+    );
+
+    // Brand-new newest message moves to index 0
+    const afterNew = upsertConversationOrdered(initial, { id: "oldest", lastMessageAt: 6000 });
+    assert.deepEqual(
+      afterNew.map((c) => c.id),
+      ["oldest", "newest", "middle"]
+    );
+
+    // Unseen conversation inserts at exact chronological slot
+    const afterInsert = upsertConversationOrdered(initial, { id: "mid2", lastMessageAt: 4000 });
+    assert.deepEqual(
+      afterInsert.map((c) => c.id),
+      ["newest", "mid2", "middle", "oldest"]
+    );
+  });
+
+  it("protects SSE-arrived chats and loaded activityLog when an older full snapshot resolves", () => {
+    assert.equal(
+      shouldPreserveMissingConvFromSnapshot({ sseTouchedAt: 10_500, fetchStartedAt: 10_000 }),
+      true
+    );
+    assert.equal(
+      shouldPreserveMissingConvFromSnapshot({ sseTouchedAt: 5_000, fetchStartedAt: 10_000 }),
+      false
+    );
+
+    const oldConv = {
+      id: "c1",
+      lastMessageAt: 20_000,
+      lastMessageText: "Latest via SSE",
+      lastMessageDirection: "incoming",
+      unreadCount: 2,
+      markedUnread: false,
+      isDone: false,
+      activityLog: [{ id: "a1" }],
+    };
+    const staleSnapshotConv = {
+      id: "c1",
+      lastMessageAt: 15_000,
+      lastMessageText: "Older snapshot text",
+      lastMessageDirection: "outgoing",
+      unreadCount: 0,
+      markedUnread: false,
+      isDone: true,
+      activityLog: [],
+    };
+
+    const merged = mergeStaleSnapshotConversation({
+      oldConv,
+      nextConv: staleSnapshotConv,
+      sseTouchedAt: 19_500,
+      fetchStartedAt: 18_000,
+      isLiteResponse: true,
+    });
+    assert.equal(merged.lastMessageAt, 20_000);
+    assert.equal(merged.lastMessageText, "Latest via SSE");
+    assert.equal(merged.unreadCount, 2);
+    assert.equal(merged.isDone, false);
+    assert.deepEqual(merged.activityLog, [{ id: "a1" }]);
   });
 });
 

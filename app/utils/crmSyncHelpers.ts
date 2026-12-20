@@ -19,9 +19,8 @@ export interface ChatMessagePagination {
 }
 
 /**
- * Returns true if the given route can safely render its initial cold boot from
- * the lightweight `?slim=1&lite=1` payload (without waiting for 250-entry
- * activityLog arrays) while background enrichment hydrates full logs right after.
+ * Returns true if the given route can safely render without bulk `activityLog` arrays
+ * for all 5,000+ conversations (per-conversation `activityLog` loads on thread open).
  */
 export function shouldUseLiteColdBoot(pathname: string | null | undefined): boolean {
   const path = (pathname || "/").split("?")[0];
@@ -29,6 +28,129 @@ export function shouldUseLiteColdBoot(pathname: string | null | undefined): bool
     return false;
   }
   return true;
+}
+
+/**
+ * Decides whether a `/messages?slim=1` request should include `&lite=1`.
+ * Unlike legacy cold-boot checks, this remains true even when localStorage/IndexedDB
+ * already hydrated conversations on reload, so Inbox/Pipeline never download 14+ MB
+ * of bulk `activityLog` arrays unnecessarily.
+ */
+export function shouldFetchLiteSlimSnapshot(params: {
+  pathname: string | null | undefined;
+  forceFull?: boolean;
+  hasFullActivityLog: boolean;
+}): boolean {
+  if (params.forceFull) return false;
+  if (params.hasFullActivityLog) return false;
+  return shouldUseLiteColdBoot(params.pathname);
+}
+
+/**
+ * Inserts or updates a conversation while preserving strict descending `lastMessageAt` order.
+ * Uses an O(1) fast path when the updated conversation belongs at the very top of the inbox.
+ */
+export function upsertConversationOrdered<T extends { id: string; lastMessageAt?: number }>(
+  list: ReadonlyArray<T>,
+  updated: T
+): T[] {
+  const nextTs = Number(updated.lastMessageAt || 0);
+  const filtered: T[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i].id !== updated.id) {
+      filtered.push(list[i]);
+    }
+  }
+  if (filtered.length === 0 || nextTs >= Number(filtered[0]?.lastMessageAt || 0)) {
+    return [updated, ...filtered];
+  }
+  let insertAt = filtered.length;
+  for (let i = 1; i < filtered.length; i += 1) {
+    if (nextTs >= Number(filtered[i]?.lastMessageAt || 0)) {
+      insertAt = i;
+      break;
+    }
+  }
+  filtered.splice(insertAt, 0, updated);
+  return filtered;
+}
+
+export interface SnapshotMergeableConversation {
+  id: string;
+  lastMessageAt?: number;
+  lastMessageText?: string;
+  lastMessageDirection?: "incoming" | "outgoing";
+  lastOutgoingAt?: number;
+  unreadCount?: number;
+  markedUnread?: boolean;
+  isDone?: boolean;
+  doneAt?: string;
+  doneBy?: string;
+  activityLog?: ReadonlyArray<unknown>;
+}
+
+/**
+ * Returns true if a conversation missing from a full snapshot response arrived via SSE
+ * after (or right as) the snapshot request began and must not be wiped out by the older snapshot.
+ */
+export function shouldPreserveMissingConvFromSnapshot(params: {
+  sseTouchedAt: number | undefined;
+  fetchStartedAt: number;
+  graceMs?: number;
+}): boolean {
+  const { sseTouchedAt, fetchStartedAt, graceMs = 1_500 } = params;
+  if (!sseTouchedAt || !Number.isFinite(sseTouchedAt)) return false;
+  return sseTouchedAt >= fetchStartedAt - graceMs;
+}
+
+/**
+ * Protects live SSE updates and loaded `activityLog` entries when merging a slower
+ * full-snapshot response onto existing state.
+ */
+export function mergeStaleSnapshotConversation<T extends SnapshotMergeableConversation>(params: {
+  oldConv: T;
+  nextConv: T;
+  sseTouchedAt: number | undefined;
+  fetchStartedAt: number;
+  isLiteResponse: boolean;
+  graceMs?: number;
+}): T {
+  const { oldConv, nextConv, sseTouchedAt, fetchStartedAt, isLiteResponse, graceMs = 1_500 } = params;
+  let merged = nextConv;
+
+  const hasNewerSseMessage =
+    typeof sseTouchedAt === "number" &&
+    sseTouchedAt >= fetchStartedAt - graceMs &&
+    Number(oldConv.lastMessageAt || 0) > Number(nextConv.lastMessageAt || 0);
+
+  if (hasNewerSseMessage) {
+    merged = {
+      ...merged,
+      lastMessageAt: oldConv.lastMessageAt,
+      lastMessageText: oldConv.lastMessageText,
+      lastMessageDirection: oldConv.lastMessageDirection,
+      lastOutgoingAt: Math.max(Number(oldConv.lastOutgoingAt || 0), Number(nextConv.lastOutgoingAt || 0)) || undefined,
+      unreadCount: oldConv.unreadCount,
+      markedUnread: oldConv.markedUnread,
+      isDone: oldConv.isDone,
+      doneAt: oldConv.doneAt,
+      doneBy: oldConv.doneBy,
+    };
+  }
+
+  if (
+    isLiteResponse &&
+    (!merged.activityLog || merged.activityLog.length === 0) &&
+    oldConv.activityLog &&
+    oldConv.activityLog.length > 0
+  ) {
+    merged = {
+      ...merged,
+      activityLog: oldConv.activityLog,
+    };
+  }
+
+  return merged;
 }
 
 /**

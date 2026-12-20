@@ -512,7 +512,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     markConversationAsRead,
     markConversationAsUnread,
     createManualLead,
-    refresh,
     deleteConversation,
     editMessage,
     unsendMessage,
@@ -1954,7 +1953,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             resolvedReplyTo
           );
           finalizeOptimisticMessages(chatId, tempIds, confirmedList);
-          refresh();
           return true;
         } else {
           finalizeOptimisticMessages(chatId, tempIds);
@@ -1987,7 +1985,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       user?.name,
       patchConversation,
       authFetch,
-      refresh,
       addOptimisticMessages,
       finalizeOptimisticMessages,
     ]

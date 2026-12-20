@@ -10,7 +10,11 @@ import React, {
   useState,
 } from "react";
 import { useAuth, canAccessInbox, normalizeRole } from "../components/AuthProvider";
-import { DIRECT_API_BASE, fetchWithApiFallback } from "../utils/apiBase";
+import {
+  fetchWithApiFallback,
+  getFallbackApiBase,
+  getPreferredApiBase,
+} from "../utils/apiBase";
 import {
   type FollowUpNotification,
   type NotificationReadEntry,
@@ -309,17 +313,18 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
         return;
       }
 
+      const primaryBase = getPreferredApiBase();
+      const fallbackBase = getFallbackApiBase();
       try {
-        const res = await authFetch(`${DIRECT_API_BASE}/notifications/${encodeURIComponent(id)}/read`, {
+        const res = await authFetch(`${primaryBase}/notifications/${encodeURIComponent(id)}/read`, {
           method: "PATCH",
         });
         if (!res.ok) {
           throw new Error("mark_read_failed");
         }
       } catch {
-        // Fallback through proxy before rolling back
         try {
-          const fallbackRes = await authFetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+          const fallbackRes = await authFetch(`${fallbackBase}/notifications/${encodeURIComponent(id)}/read`, {
             method: "PATCH",
           });
           if (!fallbackRes.ok) {
@@ -345,8 +350,10 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     setInboxItems((prev) => applyNotificationReadAll(prev, nowIso));
     setUnreadCount(0);
 
+    const primaryBase = getPreferredApiBase();
+    const fallbackBase = getFallbackApiBase();
     try {
-      const res = await authFetch(`${DIRECT_API_BASE}/notifications/read-all`, {
+      const res = await authFetch(`${primaryBase}/notifications/read-all`, {
         method: "PATCH",
       });
       if (!res.ok) {
@@ -354,7 +361,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       }
     } catch {
       try {
-        const fallbackRes = await authFetch("/api/notifications/read-all", {
+        const fallbackRes = await authFetch(`${fallbackBase}/notifications/read-all`, {
           method: "PATCH",
         });
         if (!fallbackRes.ok) {
@@ -385,16 +392,18 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
 
       const body = JSON.stringify({ resolved });
       const headers = { "Content-Type": "application/json" };
+      const primaryBase = getPreferredApiBase();
+      const fallbackBase = getFallbackApiBase();
       try {
         const res = await authFetch(
-          `${DIRECT_API_BASE}/notifications/${encodeURIComponent(id)}/resolve`,
+          `${primaryBase}/notifications/${encodeURIComponent(id)}/resolve`,
           { method: "PATCH", headers, body }
         );
         if (!res.ok) throw new Error("resolve_failed");
       } catch {
         try {
           const fallbackRes = await authFetch(
-            `/api/notifications/${encodeURIComponent(id)}/resolve`,
+            `${fallbackBase}/notifications/${encodeURIComponent(id)}/resolve`,
             { method: "PATCH", headers, body }
           );
           if (!fallbackRes.ok) throw new Error("fallback_failed");
@@ -446,13 +455,15 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       if (!isChairman) {
         return { ok: false, error: "Only the Chairman can send follow-up notifications." };
       }
+      const primaryBase = getPreferredApiBase();
+      const fallbackBase = getFallbackApiBase();
       try {
-        const res = await authFetch(`${DIRECT_API_BASE}/notifications`, {
+        const res = await authFetch(`${primaryBase}/notifications`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(input),
         }).catch(() =>
-          authFetch("/api/notifications", {
+          authFetch(`${fallbackBase}/notifications`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(input),
