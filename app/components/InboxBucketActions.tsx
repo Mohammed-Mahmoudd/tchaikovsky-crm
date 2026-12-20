@@ -4,6 +4,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
+  BellPlus,
   Bookmark,
   CheckCircle2,
   ChevronDown,
@@ -30,6 +31,7 @@ interface InboxBucketActionsProps {
   isBatchDownloading?: boolean;
   isSearchOpen?: boolean;
   onSearch?: () => void;
+  onNotifyAdmission?: () => void;
   onAction: (action: InboxBucketAction) => void;
   onMarkUnseen?: () => void;
   onToggleSaved?: () => void;
@@ -58,6 +60,7 @@ function InboxBucketActionsInner({
   isBatchDownloading = false,
   isSearchOpen = false,
   onSearch,
+  onNotifyAdmission,
   onAction,
   onMarkUnseen,
   onToggleSaved,
@@ -156,6 +159,11 @@ function InboxBucketActionsInner({
   const handleSearchSelect = () => {
     closeMenu();
     onSearch?.();
+  };
+
+  const handleNotifyAdmissionSelect = () => {
+    closeMenu();
+    onNotifyAdmission?.();
   };
 
   const handleBucketSelect = (action: InboxBucketAction) => {
@@ -283,6 +291,33 @@ function InboxBucketActionsInner({
                 <span className="truncate">
                   {isSearchOpen ? "Close search" : "Search in conversation"}
                 </span>
+              </button>
+              {(onNotifyAdmission || canManageBuckets || canDownload) && (
+                <div
+                  role="separator"
+                  className="my-1 border-t"
+                  style={{ borderColor: "var(--border-main)" }}
+                />
+              )}
+            </>
+          )}
+
+          {onNotifyAdmission && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleNotifyAdmissionSelect}
+                className={menuItemClass}
+                style={{ color: "var(--text-primary)" }}
+                title="Notify Admissions to follow up on this conversation"
+              >
+                <BellPlus
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: "var(--bg-banner)" }}
+                  aria-hidden="true"
+                />
+                <span className="truncate">Notify Admissions</span>
               </button>
               {(canManageBuckets || canDownload) && (
                 <div

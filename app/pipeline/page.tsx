@@ -88,6 +88,7 @@ type Lead = {
 };
 
 const STAGES: Stage[] = [...PIPELINE_STAGE_LIST];
+const STAGES_SET = new Set<string>(STAGES);
 
 // How many cards to render initially per column
 const INITIAL_VISIBLE_COUNT = 30;
@@ -192,7 +193,7 @@ const MoveToPopover = React.memo(function MoveToPopover({
   }, [onClose]);
 
   const menuWidth = 184;
-  const estimatedHeight = 360;
+  const estimatedHeight = 396;
   const vw = typeof window !== "undefined" ? window.visualViewport?.width ?? window.innerWidth : 1024;
   const vh = typeof window !== "undefined" ? window.visualViewport?.height ?? window.innerHeight : 768;
 
@@ -305,15 +306,15 @@ const LeadCard = React.memo(function LeadCard({
   lead,
   isDragging,
   isHighlighted,
-  onClick,
-  onMove,
+  onSelectLead,
+  onMoveLead,
   isReadOnly,
 }: {
   lead: Lead;
   isDragging?: boolean;
   isHighlighted?: boolean;
-  onClick?: () => void;
-  onMove?: (stage: Stage) => void;
+  onSelectLead?: (id: string) => void;
+  onMoveLead?: (id: string, stage: Stage) => void;
   isReadOnly?: boolean;
 }) {
   const [anchorRect, setAnchorRect] = useState<{
@@ -322,6 +323,17 @@ const LeadCard = React.memo(function LeadCard({
     right: number;
     left: number;
   } | null>(null);
+
+  const handleCardClick = useCallback(() => {
+    onSelectLead?.(lead.id);
+  }, [onSelectLead, lead.id]);
+
+  const handleMoveToStage = useCallback(
+    (targetStage: Stage) => {
+      onMoveLead?.(lead.id, targetStage);
+    },
+    [onMoveLead, lead.id]
+  );
 
   const handleMoveClick = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -343,7 +355,7 @@ const LeadCard = React.memo(function LeadCard({
   return (
     <div
       data-lead-id={!isDragging ? lead.id : undefined}
-      onClick={onClick}
+      onClick={onSelectLead ? handleCardClick : undefined}
       className={`group rounded-xl px-3 py-2.5 transition-shadow select-none relative ${
         isDragging
           ? "shadow-xl opacity-95 scale-[1.02] cursor-grabbing"
@@ -365,7 +377,7 @@ const LeadCard = React.memo(function LeadCard({
         >
           {lead.name}
         </p>
-        {!isReadOnly && onMove && !isDragging && (
+        {!isReadOnly && onMoveLead && !isDragging && (
           <button
             type="button"
             onClick={handleMoveClick}
@@ -417,11 +429,11 @@ const LeadCard = React.memo(function LeadCard({
         )}
       </div>
 
-      {anchorRect && onMove && (
+      {anchorRect && onMoveLead && (
         <MoveToPopover
           currentStage={lead.stage}
           anchorRect={anchorRect}
-          onMove={onMove}
+          onMove={handleMoveToStage}
           onClose={handleClosePopover}
         />
       )}
@@ -432,14 +444,14 @@ const LeadCard = React.memo(function LeadCard({
 const DraggableLeadCard = React.memo(function DraggableLeadCard({
   lead,
   isHighlighted,
-  onClick,
-  onMove,
+  onSelectLead,
+  onMoveLead,
   isReadOnly,
 }: {
   lead: Lead;
   isHighlighted?: boolean;
-  onClick: () => void;
-  onMove: (stage: Stage) => void;
+  onSelectLead: (id: string) => void;
+  onMoveLead: (id: string, stage: Stage) => void;
   isReadOnly?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } =
@@ -477,8 +489,8 @@ const DraggableLeadCard = React.memo(function DraggableLeadCard({
       <LeadCard
         lead={lead}
         isHighlighted={isHighlighted}
-        onClick={onClick}
-        onMove={onMove}
+        onSelectLead={onSelectLead}
+        onMoveLead={onMoveLead}
         isReadOnly={isReadOnly}
       />
     </div>
@@ -490,27 +502,34 @@ const DraggableLeadCard = React.memo(function DraggableLeadCard({
 const Column = React.memo(function Column({
   stage,
   leads,
-  totalCount,
+  visibleLimit,
   isTargetColumn,
   highlightedLeadId,
   onSelectLead,
   onMoveLead,
   onShowMore,
-  hasMore,
   isReadOnly,
 }: {
   stage: Stage;
   leads: Lead[];
-  totalCount: number;
+  visibleLimit: number;
   isTargetColumn: boolean;
   highlightedLeadId?: string | null;
   onSelectLead: (id: string) => void;
   onMoveLead: (id: string, stage: Stage) => void;
-  onShowMore: () => void;
-  hasMore: boolean;
+  onShowMore: (stage: Stage) => void;
   isReadOnly?: boolean;
 }) {
   const { setNodeRef } = useDroppable({ id: stage });
+  const visibleLeads = useMemo(
+    () => (leads.length > visibleLimit ? leads.slice(0, visibleLimit) : leads),
+    [leads, visibleLimit]
+  );
+  const totalCount = leads.length;
+  const hasMore = visibleLeads.length < totalCount;
+  const handleShowMoreClick = useCallback(() => {
+    onShowMore(stage);
+  }, [onShowMore, stage]);
 
   return (
     <div
@@ -550,13 +569,13 @@ const Column = React.memo(function Column({
           className="flex flex-col gap-2 flex-1 min-h-0 px-2 pb-3 overflow-y-auto overflow-x-hidden mobile-dock-pad"
           style={{ WebkitOverflowScrolling: "touch", overscrollBehaviorY: "contain" }}
         >
-          {leads.map((lead) => (
+          {visibleLeads.map((lead) => (
             <DraggableLeadCard
               key={lead.id}
               lead={lead}
               isHighlighted={highlightedLeadId === lead.id}
-              onClick={() => onSelectLead(lead.id)}
-              onMove={(targetStage) => onMoveLead(lead.id, targetStage)}
+              onSelectLead={onSelectLead}
+              onMoveLead={onMoveLead}
               isReadOnly={isReadOnly}
             />
           ))}
@@ -565,7 +584,7 @@ const Column = React.memo(function Column({
 
           {hasMore && (
             <button
-              onClick={onShowMore}
+              onClick={handleShowMoreClick}
               className="text-[11px] font-semibold py-1.5 rounded-lg transition-colors shrink-0"
               style={{
                 background: "var(--bg-pill)",
@@ -573,7 +592,7 @@ const Column = React.memo(function Column({
                 border: "1px solid var(--border-input)",
               }}
             >
-              + More ({totalCount - leads.length})
+              + More ({totalCount - visibleLeads.length})
             </button>
           )}
         </div>
@@ -846,15 +865,26 @@ function PipelinePageInner() {
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } })
   );
 
-  const activeLead = useMemo(() => activeId ? leads.find(l => l.id === activeId) ?? null : null, [activeId, leads]);
+  const leadById = useMemo(() => {
+    const map = new Map<string, Lead>();
+    for (let i = 0; i < leads.length; i += 1) {
+      map.set(leads[i].id, leads[i]);
+    }
+    return map;
+  }, [leads]);
+
+  const activeLead = useMemo(
+    () => (activeId ? leadById.get(activeId) ?? null : null),
+    [activeId, leadById]
+  );
   const panelLead = useMemo(() => {
     if (!panelLeadId) return null;
-    const found = leads.find((l) => l.id === panelLeadId);
+    const found = leadById.get(panelLeadId);
     if (found) return found;
     const conv = conversations.find((c) => c.id === panelLeadId);
     if (!conv) return null;
     return buildLeadFromConversation(conv);
-  }, [panelLeadId, leads, conversations]);
+  }, [panelLeadId, leadById, conversations]);
 
   useEffect(() => {
     if (!urlLeadId) {
@@ -962,15 +992,15 @@ function PipelinePageInner() {
     } as unknown as Conversation;
   }, [panelConv, panelLead]);
 
-  // Pre-compute which column is the hover target so React.memo skips non-targeted columns
+  // Pre-compute which column is the hover target in O(1) so React.memo skips non-targeted columns
   const targetColumnInfo = useMemo(() => {
     if (!activeLead || !overId) return { targetStage: null as Stage | null };
-    const overStage = STAGES.find((s) => s === overId) as Stage | undefined;
-    const overLead = leads.find((l) => l.id === overId);
+    const overStage = STAGES_SET.has(overId) ? (overId as Stage) : undefined;
+    const overLead = overStage ? undefined : leadById.get(overId);
     const targetStage: Stage | null = overStage ?? overLead?.stage ?? null;
     if (!targetStage || targetStage === activeLead.stage) return { targetStage: null };
     return { targetStage };
-  }, [activeLead, overId, leads]);
+  }, [activeLead, overId, leadById]);
 
   const visibleStages = useMemo(() => STAGES.filter(s => !hiddenStages.has(s)), [hiddenStages]);
 
@@ -1036,17 +1066,33 @@ function PipelinePageInner() {
     setTimeout(() => setPollPaused(false), 3000);
   }, [setPollPaused]);
 
-  // Move a lead to any stage (used by mobile "Move to" popover) — instant 0ms optimistic UI
+  const handleSelectLeadDetails = useCallback(
+    (id: string) => {
+      handleOpenPanel(id, "details");
+    },
+    [handleOpenPanel]
+  );
+
+  // Move a lead to any stage (used by "Move to" popover and Stage dropdown) — instant 0ms optimistic UI with rollback
   const moveLeadToStage = useCallback((id: string, stage: Stage) => {
     if (isReadOnly) return;
-    const currentLead = leads.find((l) => l.id === id);
+    const currentLead = leadById.get(id);
     if (stage === "Lost" && currentLead?.stage !== "Lost") {
       setPendingLostModalLead({ id, name: currentLead?.name || "this lead" });
       return;
     }
     setStageOverrides((prev) => ({ ...prev, [id]: stage }));
-    patchConversation(id, { pipeline: stage });
-  }, [leads, patchConversation, isReadOnly]);
+    void patchConversation(id, { pipeline: stage }).then((res) => {
+      if (res && res.ok === false) {
+        setStageOverrides((prev) => {
+          if (prev[id] !== stage) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }
+    });
+  }, [leadById, patchConversation, isReadOnly]);
 
   // Delete a lead from the pipeline only — preserves inbox conversation, messages & contact data
   const handleDeleteLeadFromPipeline = useCallback(async () => {
@@ -1229,12 +1275,12 @@ function PipelinePageInner() {
     if (isReadOnly || !effectiveOverId) return;
 
     const activeLeadId = active.id as string;
-    const overStage = STAGES.find(s => s === effectiveOverId) as Stage | undefined;
-    const overLead = leads.find(l => l.id === effectiveOverId);
-    const targetStage: Stage | undefined = overStage ?? (overLead?.stage as Stage);
+    const overStage = STAGES_SET.has(effectiveOverId) ? (effectiveOverId as Stage) : undefined;
+    const overLead = overStage ? undefined : leadById.get(effectiveOverId);
+    const targetStage: Stage | undefined = overStage ?? overLead?.stage;
 
     if (targetStage) {
-      const currentLead = leads.find(l => l.id === activeLeadId);
+      const currentLead = leadById.get(activeLeadId);
       if (currentLead && currentLead.stage !== targetStage) {
         if (targetStage === "Lost") {
           setPendingLostModalLead({ id: activeLeadId, name: currentLead.name });
@@ -1242,11 +1288,20 @@ function PipelinePageInner() {
         }
         // 1. Instant 0ms synchronous local state update (eliminates any transfer lag)
         setStageOverrides((prev) => ({ ...prev, [activeLeadId]: targetStage }));
-        // 2. Persist to shared context & backend in background
-        patchConversation(activeLeadId, { pipeline: targetStage });
+        // 2. Persist to shared context & backend in background, rolling back override on failure
+        void patchConversation(activeLeadId, { pipeline: targetStage }).then((res) => {
+          if (res && res.ok === false) {
+            setStageOverrides((prev) => {
+              if (prev[activeLeadId] !== targetStage) return prev;
+              const next = { ...prev };
+              delete next[activeLeadId];
+              return next;
+            });
+          }
+        });
       }
     }
-  }, [leads, overId, patchConversation, isReadOnly]);
+  }, [leadById, overId, patchConversation, isReadOnly, setPollPaused]);
 
   return (
     <div className="flex flex-col h-full min-h-0 min-w-0 relative overflow-hidden" style={{ background: 'var(--bg-page)', color: 'var(--text-primary)' }}>
@@ -1444,23 +1499,18 @@ function PipelinePageInner() {
                 <div className="flex gap-2.5 lg:gap-3 h-full items-stretch min-w-full w-max px-3 md:px-4 lg:px-6">
                   {visibleStages.map(stage => {
                     const allStageLeads = groupedLeads[stage];
-                    const limit = visibleCounts[stage];
-                    const visibleLeads = allStageLeads.slice(0, limit);
                     const isTarget = targetColumnInfo.targetStage === stage;
                     return (
                       <Column
                         key={stage}
                         stage={stage}
-                        leads={visibleLeads}
-                        totalCount={allStageLeads.length}
+                        leads={allStageLeads}
+                        visibleLimit={visibleCounts[stage]}
                         isTargetColumn={isTarget}
                         highlightedLeadId={highlightedLeadId}
-                        onSelectLead={(id) => {
-                          handleOpenPanel(id, "details");
-                        }}
+                        onSelectLead={handleSelectLeadDetails}
                         onMoveLead={moveLeadToStage}
-                        onShowMore={() => handleShowMore(stage)}
-                        hasMore={visibleLeads.length < allStageLeads.length}
+                        onShowMore={handleShowMore}
                         isReadOnly={isReadOnly}
                       />
                     );

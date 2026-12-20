@@ -40,6 +40,7 @@ const PIPELINE_STAGES = [
   "Contacted",
   "Qualified",
   "Audition Booked",
+  "Trial Session",
   "Attended",
   "Enrolled",
   "Joining Later",

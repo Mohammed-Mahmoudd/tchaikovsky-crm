@@ -104,6 +104,7 @@ const PIPELINE_TONES: Record<string, DirectorBadgeTone> = {
   Contacted: "indigo",
   Qualified: "teal",
   "Audition Booked": "orange",
+  "Trial Session": "purple",
   Attended: "green",
   Enrolled: "green",
   "Joining Later": "amber",

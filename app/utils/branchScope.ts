@@ -127,6 +127,7 @@ function isLiveAuditionForDirector(
     statusOverrides[`crm-${c.id}`] !== undefined ||
     (c.pipeline === "Contacted" && Boolean(c.auditionDate)) ||
     (c.pipeline === "Qualified" && Boolean(c.auditionDate)) ||
+    (c.pipeline === "Trial Session" && Boolean(c.auditionDate)) ||
     (c.pipeline === "Joining Later" && Boolean(c.auditionDate)) ||
     (c.pipeline === "Lost" &&
       (Boolean(c.auditionDate) ||

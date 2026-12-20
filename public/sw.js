@@ -52,6 +52,7 @@ self.addEventListener("push", (event) => {
       timestamp: typeof payload.timestamp === "number" ? payload.timestamp : Date.now(),
       data: {
         conversationId: payload.conversationId || "",
+        notificationId: payload.notificationId || "",
         url,
       },
     })
@@ -64,6 +65,8 @@ self.addEventListener("notificationclick", (event) => {
   const data = event.notification.data || {};
   const conversationId =
     typeof data.conversationId === "string" ? data.conversationId : "";
+  const notificationId =
+    typeof data.notificationId === "string" ? data.notificationId : "";
   const targetUrl =
     typeof data.url === "string" && data.url.startsWith("/") ? data.url : "/";
 
@@ -82,6 +85,7 @@ self.addEventListener("notificationclick", (event) => {
             preferred.postMessage({
               type: "crm:open-chat",
               conversationId,
+              notificationId,
             });
           } else if (targetUrl !== "/" && "navigate" in preferred) {
             await preferred.navigate(targetUrl).catch(() => {});

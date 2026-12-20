@@ -198,6 +198,15 @@ describe("directorLeadInfo", () => {
     });
     assert.equal(enrolledLead.hasUpdates, true);
     assert.equal(enrolledLead.auditionOutcomeLabel, "Registered");
+
+    const trialLead = computeDirectorLeadInsights({
+      id: "lead_4e",
+      pipeline: "Trial Session",
+      auditionDate: "2026-11-28",
+    });
+    assert.equal(trialLead.hasUpdates, true);
+    assert.equal(trialLead.hasStageChange, true);
+    assert.equal(trialLead.pipelineTone, "purple");
   });
 
   it("detects distinct follow-up dates, tags, completed follow-ups, and reschedules", () => {

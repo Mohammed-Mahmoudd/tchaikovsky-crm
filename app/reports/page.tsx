@@ -3,6 +3,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useCRM, Conversation } from '../context/CRMContext';
 import { useMobileBackLayer } from '../hooks/useMobileBackLayer';
+import { LeadArrivalHeatmap } from '../components/LeadArrivalHeatmap';
+import { buildLeadArrivalHeatmap } from '../utils/leadArrivalHeatmap';
 import { resolveConversationCashPayments } from '../utils/leadCash';
 import {
   clampRatePct,
@@ -204,6 +206,7 @@ export default function ReportsPage() {
     attendedPct,
     enrolledPct,
     campaignRows,
+    heatmapData,
     bookedBreakdownList,
     attendedBreakdownList,
     convertedBreakdownList,
@@ -219,6 +222,12 @@ export default function ReportsPage() {
     };
 
     const funnelSummary = computeTeamFunnelSummary(conversations, {
+      filterMode,
+      periodStartMs: startMs,
+      periodEndMs: endMs,
+    });
+
+    const arrivalHeatmap = buildLeadArrivalHeatmap(conversations, {
       filterMode,
       periodStartMs: startMs,
       periodEndMs: endMs,
@@ -414,6 +423,7 @@ export default function ReportsPage() {
       attendedPct: aPct,
       enrolledPct: ePct,
       campaignRows: rows,
+      heatmapData: arrivalHeatmap,
       bookedBreakdownList: bookedList,
       attendedBreakdownList: attendedList,
       convertedBreakdownList: convertedList,
@@ -609,14 +619,14 @@ export default function ReportsPage() {
           <KpiCard
             title="Total Leads"
             value={totalLeads.toString()}
-            icon={<Users className="w-4 h-4 text-blue-500" />}
+            icon={<Users className="w-4 h-4 text-[var(--bg-banner)]" />}
           />
           <KpiCard
             title="Auditions Booked"
             value={auditionsBooked.toString()}
             subValue={bookedPct}
             subLabel="of leads"
-            icon={<CalendarCheck className="w-4 h-4 text-emerald-500" />}
+            icon={<CalendarCheck className="w-4 h-4 text-[var(--bg-banner)]" />}
             onClick={() => setActiveModal('booked')}
             clickHint="View booked"
           />
@@ -625,7 +635,7 @@ export default function ReportsPage() {
             value={attended.toString()}
             subValue={attendedPct}
             subLabel="show rate"
-            icon={<TrendingUp className="w-4 h-4 text-cyan-500" />}
+            icon={<TrendingUp className="w-4 h-4 text-[var(--bg-banner)]" />}
             onClick={() => setActiveModal('attended')}
             clickHint="View attended"
           />
@@ -634,7 +644,7 @@ export default function ReportsPage() {
             value={enrolled.toString()}
             subValue={enrolledPct}
             subLabel="conversion"
-            icon={<Award className="w-4 h-4 text-purple-500" />}
+            icon={<Award className="w-4 h-4 text-[var(--bg-banner)]" />}
             onClick={() => setActiveModal('converted')}
             clickHint="View converted"
           />
@@ -643,11 +653,21 @@ export default function ReportsPage() {
             value={totalCashIn.toLocaleString()}
             subValue={avgCashPerEnrolled > 0 ? avgCashPerEnrolled.toLocaleString() : undefined}
             subLabel={avgCashPerEnrolled > 0 ? "avg / converted" : undefined}
-            icon={<Banknote className="w-4 h-4 text-emerald-500" />}
+            icon={<Banknote className="w-4 h-4 text-[var(--bg-banner)]" />}
             onClick={() => setActiveModal('cash')}
             clickHint="View breakdown"
           />
         </div>
+
+        {/* Lead Arrival Heatmap */}
+        <LeadArrivalHeatmap
+          data={heatmapData}
+          filterMode={filterMode}
+          periodDescription={periodDescription}
+          loading={loading}
+          onOpenChat={openChat}
+          onViewAllTime={goAllTime}
+        />
 
         {/* Campaign Breakdown Table */}
         <div className="rounded-xl overflow-hidden shadow-sm mb-6" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}>
@@ -1218,18 +1238,14 @@ function KpiCard({ title, value, subValue, subLabel, icon, onClick, clickHint }:
         <h3 className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>{title}</h3>
         {icon}
       </div>
-      <div className="flex items-baseline justify-between mt-1">
-        <span className="text-[24px] font-extrabold leading-none" style={{ color: 'var(--text-primary)' }}>{value}</span>
-        <div className="flex items-center gap-2">
-          {subValue && (
-            <span className="text-[11px] font-medium text-[#0066FF] flex items-center gap-1">
-              {subValue} <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>{subLabel}</span>
-            </span>
-          )}
-          {clickHint && (
-            <span className="text-[9px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>▸ Details</span>
-          )}
-        </div>
+      <div className="flex items-baseline justify-between gap-2 mt-1 min-w-0">
+        <span className="text-[24px] font-extrabold leading-none tabular-nums shrink-0" style={{ color: 'var(--text-primary)' }}>{value}</span>
+        {subValue && (
+          <span className="text-[11px] font-medium text-[var(--bg-banner)] flex items-baseline justify-end gap-x-1 flex-wrap text-end min-w-0">
+            <span className="tabular-nums">{subValue}</span>
+            <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>{subLabel}</span>
+          </span>
+        )}
       </div>
     </Wrapper>
   );

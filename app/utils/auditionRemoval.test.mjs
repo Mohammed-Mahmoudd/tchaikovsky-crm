@@ -234,5 +234,29 @@ describe("auditionRemoval", () => {
     assert.equal(patch.activityLog[0].summary, "Removed audition booking");
     assert.equal(patch.activityLog[0].actor, "Omar");
   });
+
+  it("keeps Trial Session separate from booked/attended KPIs while preserving dated auditions", () => {
+    const undatedTrial = {
+      id: "conv_trial_1",
+      pipeline: "Trial Session",
+      auditionDate: "",
+      auditionOutcome: "",
+    };
+    assert.equal(isLiveAuditionConversation(undatedTrial, {}, {}), false);
+    assert.equal(isBookedLead(undatedTrial), false);
+    assert.equal(isAttendedLead(undatedTrial), false);
+    assert.equal(isConvertedLead(undatedTrial), false);
+    assert.equal(getBookedTime(undatedTrial), null);
+    assert.equal(getAttendedTime(undatedTrial), null);
+
+    const datedTrial = {
+      id: "conv_trial_2",
+      pipeline: "Trial Session",
+      auditionDate: "2026-11-28",
+      auditionOutcome: "",
+    };
+    assert.equal(isLiveAuditionConversation(datedTrial, {}, {}), true);
+    assert.equal(isBookedLead(datedTrial), false);
+  });
 });
 

@@ -5,11 +5,22 @@ import { AlertCircle, Check } from "lucide-react";
 import {
   LOST_REASON_OPTIONS,
   PIPELINE_STAGES,
-  PIPELINE_STAGE_COLORS,
   getLostReasonLabel,
   normalizeLostReasonId,
   validateLostReasonSubmission,
 } from "../utils/lostReasons";
+import {
+  PIPELINE_STAGE_THEME_TOKENS,
+  type PipelineStage,
+  type StageThemeTokenSet,
+} from "../utils/pipelineFilters";
+
+const FALLBACK_STAGE_TOKENS: StageThemeTokenSet = {
+  bg: "var(--label-slate-bg)",
+  border: "var(--label-slate-border)",
+  text: "var(--label-slate-text)",
+  dot: "var(--label-slate-dot)",
+};
 
 export type PatchSaveResult = { ok: boolean; error?: string } | void;
 
@@ -525,8 +536,8 @@ function PipelineStageSectionInner({
   const [isLostTransition, setIsLostTransition] = useState(false);
 
   const effectiveStage = isLostTransition ? "Lost" : pipeline;
-  const stageColor = PIPELINE_STAGE_COLORS[effectiveStage] || "#8E8E93";
-  const isLostStage = effectiveStage === "Lost";
+  const stageTokens =
+    PIPELINE_STAGE_THEME_TOKENS[effectiveStage as PipelineStage] ?? FALLBACK_STAGE_TOKENS;
 
   const handlePipelineChange = (nextStage: string) => {
     if (isReadOnly) return;
@@ -553,24 +564,16 @@ function PipelineStageSectionInner({
         {effectiveStage !== "direct" && (
           <span
             className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-all"
-            style={
-              isLostStage
-                ? {
-                    backgroundColor: "var(--label-red-bg)",
-                    color: "var(--label-red-text)",
-                    border: "1px solid var(--label-red-border)",
-                  }
-                : {
-                    backgroundColor: `${stageColor}18`,
-                    color: stageColor,
-                    border: `1px solid ${stageColor}35`,
-                  }
-            }
+            style={{
+              backgroundColor: stageTokens.bg,
+              color: stageTokens.text,
+              border: `1px solid ${stageTokens.border}`,
+            }}
           >
             <span
               className="w-1.5 h-1.5 rounded-full"
               style={{
-                backgroundColor: isLostStage ? "var(--label-red-dot)" : stageColor,
+                backgroundColor: stageTokens.dot,
               }}
             />
             {effectiveStage}

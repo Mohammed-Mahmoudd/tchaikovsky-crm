@@ -7,6 +7,7 @@ import { SidebarLayoutProvider } from "./SidebarLayoutContext";
 import { MobileBottomDock } from "./MobileBottomDock";
 import { useAuth, canAccessRoute, getDefaultRouteForUser } from "./AuthProvider";
 import { CRMProvider } from "../context/CRMContext";
+import { NotificationsProvider } from "../context/NotificationsContext";
 import { AvatarPromptAlert } from "./AvatarPromptAlert";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 
@@ -83,28 +84,30 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   // Authenticated CRM layout
   return (
     <CRMProvider>
-      <SidebarLayoutProvider>
-        <div className="flex flex-col h-[100dvh] flex-1 overflow-hidden mobile-safe-top" style={{ background: "var(--bg-page)" }}>
-          {/* Profile picture requirement prompt (top alert bar & login modal) */}
-          <AvatarPromptAlert />
+      <NotificationsProvider>
+        <SidebarLayoutProvider>
+          <div className="flex flex-col h-[100dvh] flex-1 overflow-hidden mobile-safe-top" style={{ background: "var(--bg-page)" }}>
+            {/* Profile picture requirement prompt (top alert bar & login modal) */}
+            <AvatarPromptAlert />
 
-          <div className="flex flex-1 overflow-hidden relative flex-col md:flex-row min-h-0">
-            <Sidebar
-              isMobileOpen={isMobileMenuOpen}
-              onCloseMobile={closeMenu}
-            />
+            <div className="flex flex-1 overflow-hidden relative flex-col md:flex-row min-h-0">
+              <Sidebar
+                isMobileOpen={isMobileMenuOpen}
+                onCloseMobile={closeMenu}
+              />
 
-            <main className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden relative" style={{ background: "var(--bg-page)" }}>
-              {children}
-            </main>
+              <main className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden relative" style={{ background: "var(--bg-page)" }}>
+                {children}
+              </main>
 
-            <MobileBottomDock
-              isMenuOpen={isMobileMenuOpen}
-              onOpenMenu={openMenu}
-            />
+              <MobileBottomDock
+                isMenuOpen={isMobileMenuOpen}
+                onOpenMenu={openMenu}
+              />
+            </div>
           </div>
-        </div>
-      </SidebarLayoutProvider>
+        </SidebarLayoutProvider>
+      </NotificationsProvider>
     </CRMProvider>
   );
 }

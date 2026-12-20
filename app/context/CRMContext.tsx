@@ -200,7 +200,7 @@ export type Conversation = {
   unreadCount?: number;
   markedUnread?: boolean;
   windowLeft?: string;
-  pipeline: "New" | "Contacted" | "Qualified" | "Audition Booked" | "Attended" | "Enrolled" | "Joining Later" | "Unqualified" | "Lost" | "direct";
+  pipeline: "New" | "Contacted" | "Qualified" | "Audition Booked" | "Trial Session" | "Attended" | "Enrolled" | "Joining Later" | "Unqualified" | "Lost" | "direct";
   lostReason?: string;
   lostReasonNote?: string;
   lostAt?: string;
@@ -256,6 +256,8 @@ export type Conversation = {
   messages: Message[];
   createdAt?: string;
   updatedAt?: string;
+  firstIncomingAt?: number | null;
+  firstMessageAt?: number | null;
   lastMessageAt?: number;
   lastMessageText?: string;
   lastMessageDirection?: "incoming" | "outgoing";
@@ -673,6 +675,8 @@ function slimConversationsForStorage(convs: Conversation[], limit?: number): Con
     if (c.cashEntries && c.cashEntries.length > 0) item.cashEntries = c.cashEntries;
     if (c.createdAt) item.createdAt = c.createdAt;
     if (c.updatedAt) item.updatedAt = c.updatedAt;
+    if (c.firstIncomingAt) item.firstIncomingAt = c.firstIncomingAt;
+    if (c.firstMessageAt) item.firstMessageAt = c.firstMessageAt;
     if (c.lastMessageAt) item.lastMessageAt = c.lastMessageAt;
     if (c.lastMessageText) {
       item.lastMessageText = c.lastMessageText.length > 180 ? c.lastMessageText.slice(0, 180) : c.lastMessageText;
@@ -1818,6 +1822,16 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       })(),
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
+      firstIncomingAt: (() => {
+        const raw = Number(c.firstIncomingAt);
+        if (!Number.isFinite(raw) || raw <= 0) return null;
+        return raw < 10_000_000_000 ? raw * 1000 : raw;
+      })(),
+      firstMessageAt: (() => {
+        const raw = Number(c.firstMessageAt);
+        if (!Number.isFinite(raw) || raw <= 0) return null;
+        return raw < 10_000_000_000 ? raw * 1000 : raw;
+      })(),
       lastMessageAt: c.lastMessageAt || (c.updatedAt ? new Date(c.updatedAt).getTime() : undefined) || (c.createdAt ? new Date(c.createdAt).getTime() : undefined),
       lastMessageText: c.lastMessageText ? String(c.lastMessageText) : undefined,
       lastMessageDirection: c.lastMessageDirection === "outgoing" ? "outgoing" : c.lastMessageDirection === "incoming" ? "incoming" : undefined,
@@ -4063,6 +4077,26 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                               : normRemote.groupMeta || existing.groupMeta,
                         }
                       : {}),
+                    firstIncomingAt: (() => {
+                      const candidates = [
+                        existing.firstIncomingAt,
+                        normRemote?.firstIncomingAt,
+                        !isOutgoing && message?.timestamp ? Number(message.timestamp) : null,
+                      ]
+                        .map((v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? (v < 10_000_000_000 ? v * 1000 : v) : 0))
+                        .filter((v) => v > 0);
+                      return candidates.length > 0 ? Math.min(...candidates) : existing.firstIncomingAt ?? null;
+                    })(),
+                    firstMessageAt: (() => {
+                      const candidates = [
+                        existing.firstMessageAt,
+                        normRemote?.firstMessageAt,
+                        message?.timestamp ? Number(message.timestamp) : null,
+                      ]
+                        .map((v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? (v < 10_000_000_000 ? v * 1000 : v) : 0))
+                        .filter((v) => v > 0);
+                      return candidates.length > 0 ? Math.min(...candidates) : existing.firstMessageAt ?? null;
+                    })(),
                     lastMessageAt: Math.max(
                       existing.lastMessageAt || 0,
                       remoteConv?.lastMessageAt || 0,
@@ -4199,6 +4233,18 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                     groupParticipants: preservedParticipants,
                     groupMeta: preservedGroupMeta,
                     lastReadAt: isOpUpdate ? opCutoffGuarded : c.lastReadAt,
+                    firstIncomingAt: (() => {
+                      const a = typeof c.firstIncomingAt === "number" && c.firstIncomingAt > 0 ? c.firstIncomingAt : 0;
+                      const b = typeof norm.firstIncomingAt === "number" && norm.firstIncomingAt > 0 ? norm.firstIncomingAt : 0;
+                      if (a > 0 && b > 0) return Math.min(a, b);
+                      return a || b || null;
+                    })(),
+                    firstMessageAt: (() => {
+                      const a = typeof c.firstMessageAt === "number" && c.firstMessageAt > 0 ? c.firstMessageAt : 0;
+                      const b = typeof norm.firstMessageAt === "number" && norm.firstMessageAt > 0 ? norm.firstMessageAt : 0;
+                      if (a > 0 && b > 0) return Math.min(a, b);
+                      return a || b || null;
+                    })(),
                     lastMessageAt: Math.max(
                       c.lastMessageAt || 0,
                       norm.lastMessageAt || 0,
@@ -4659,6 +4705,19 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
               if (typeof window !== "undefined") {
                 window.dispatchEvent(
                   new CustomEvent("crm:followup-activity-updated", { detail: payload.data })
+                );
+              }
+            } else if (
+              payload.type === "notification_created" ||
+              payload.type === "notification_read" ||
+              payload.type === "notification_read_all" ||
+              payload.type === "notification_resolved"
+            ) {
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(
+                  new CustomEvent("crm:notification-event", {
+                    detail: { type: payload.type, data: payload.data },
+                  })
                 );
               }
             } else if (payload.type === "conversations_saved_bulk" && payload.data) {
@@ -6410,20 +6469,29 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
     if (
       !token ||
       typeof window === "undefined" ||
-      (!canAccessRoute(user?.role, "/") &&
-        !canAccessRoute(user?.role, "/operation-inbox") &&
-        !canAccessRoute(user?.role, "/finance-inbox"))
+      (!canAccessRoute(user, "/") &&
+        !canAccessRoute(user, "/operation-inbox") &&
+        !canAccessRoute(user, "/finance-inbox"))
     ) {
       return;
     }
 
     const params = new URLSearchParams(window.location.search);
     const chatParam = params.get("chat")?.trim();
+    const notifParam = params.get("notif")?.trim();
     if (chatParam) {
       queueMicrotask(() => {
         openChat(chatParam);
+        if (notifParam) {
+          window.dispatchEvent(
+            new CustomEvent("crm:notification-mark-read", {
+              detail: { notificationId: notifParam },
+            })
+          );
+        }
       });
       params.delete("chat");
+      params.delete("notif");
       const nextSearch = params.toString();
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
       window.history.replaceState({}, "", nextUrl);
@@ -6431,16 +6499,27 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
 
     if (!("serviceWorker" in navigator)) return;
     const handleSwMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; conversationId?: string } | null;
+      const data = event.data as {
+        type?: string;
+        conversationId?: string;
+        notificationId?: string;
+      } | null;
       if (data?.type === "crm:open-chat" && data.conversationId) {
         openChat(data.conversationId);
+        if (data.notificationId) {
+          window.dispatchEvent(
+            new CustomEvent("crm:notification-mark-read", {
+              detail: { notificationId: data.notificationId },
+            })
+          );
+        }
       }
     };
     navigator.serviceWorker.addEventListener("message", handleSwMessage);
     return () => {
       navigator.serviceWorker.removeEventListener("message", handleSwMessage);
     };
-  }, [token, user?.role, openChat]);
+  }, [token, user, openChat]);
 
   // Instant 0ms manual WhatsApp lead creation (e.g. Student / Instructor referral)
   const createManualLead = useCallback(

@@ -82,6 +82,11 @@ const GroupInfoPanel = dynamic(
 import { formatMetaErrorMessage, ParsedMetaError } from "../utils/errorParser";
 import EditableLeadName from "./EditableLeadName";
 import { InboxBucketActions, type InboxBucketAction } from "./InboxBucketActions";
+import { InboxNotificationsBell } from "./InboxNotificationsBell";
+import {
+  NotifyAdmissionModal,
+  type NotifyAdmissionConversationSummary,
+} from "./NotifyAdmissionButton";
 import { ConversationAvatar } from "./ConversationAvatar";
 import { InboxConversationCard } from "./InboxConversationCard";
 import { getConversationAvatarUrl } from "../utils/conversationAvatar";
@@ -329,6 +334,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   const [mobileView, setMobileView] = useState<MobileView>("list");
   const [showDetailsPanel, setShowDetailsPanel] = useState(false);
   const [inboxToast, setInboxToast] = useState<InboxToastState | null>(null);
+  const [notifyModalConv, setNotifyModalConv] =
+    useState<NotifyAdmissionConversationSummary | null>(null);
   const [downloadingConvId, setDownloadingConvId] = useState<string | null>(null);
   const [exportFormat, setExportFormat] = useState<BatchExportFormat>("txt");
   const [isBatchDownloading, setIsBatchDownloading] = useState(false);
@@ -2667,6 +2674,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               )}
             </h1>
 
+            {!isDedicatedWaInbox && <InboxNotificationsBell />}
+
             {isDedicatedWaInbox && !isReadOnly && (
               <button
                 type="button"
@@ -3996,7 +4005,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   </select>
                 </div>
 
-                {/* Conversation Actions Dropdown (Search, Mark as done, Archive, Save, Download) */}
+                {/* Conversation Actions Dropdown (Search, Notify, Mark as done, Archive, Save, Download) */}
                 <InboxBucketActions
                   conversationId={activeConv.id}
                   isDone={isConversationDone(activeConv)}
@@ -4016,6 +4025,20 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   isBatchDownloading={isBatchDownloading}
                   isSearchOpen={chatSearch.isOpen}
                   onSearch={chatSearch.toggleSearch}
+                  onNotifyAdmission={
+                    !isDedicatedWaInbox && isStrictChairman
+                      ? () =>
+                          setNotifyModalConv({
+                            id: activeConv.id,
+                            name: activeConv.name,
+                            leadName: activeConv.leadName,
+                            profileName: activeConv.profileName,
+                            phone: activeConv.phone,
+                            channel: activeConv.channel,
+                            agent: activeConv.agent,
+                          })
+                      : undefined
+                  }
                   onAction={(action) => applyInboxBucketChange(activeConv.id, action)}
                   onMarkUnseen={() => void handleMarkAsUnread(activeConv.id)}
                   onToggleSaved={
@@ -5891,6 +5914,22 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      )}
+
+      {notifyModalConv && (
+        <NotifyAdmissionModal
+          conversation={notifyModalConv}
+          onClose={() => setNotifyModalConv(null)}
+          onSent={(count) =>
+            setInboxToast({
+              type: "success",
+              message:
+                count === 1
+                  ? "Notification sent to 1 officer."
+                  : `Notification sent to ${count} officers.`,
+            })
+          }
+        />
       )}
     </div>
   );

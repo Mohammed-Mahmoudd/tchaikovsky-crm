@@ -53,6 +53,7 @@ import MessageTemplate, { parseTemplateAttachment } from "./MessageTemplate";
 import InstagramMedia from "./InstagramMedia";
 import { VoiceNotePlayer } from "./VoiceNotePlayer";
 import { ChatDateDivider } from "./ChatDateDivider";
+import { NotifyAdmissionButton } from "./NotifyAdmissionButton";
 import { buildChatDateDividerLabels, formatChatMessageTooltip } from "../utils/time";
 import type { LeadAgentScope } from "../utils/followupAgent";
 import {
@@ -1130,6 +1131,10 @@ export const ConversationChatView = React.memo(function ConversationChatView({
         {/* Right side header actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {extraHeaderActions}
+
+          {isStrictChairman && resolveConvInboxMode(activeConv) === "admissions" && (
+            <NotifyAdmissionButton conversation={activeConv} compact />
+          )}
 
           {/* In-chat Search Toggle Button */}
           <button

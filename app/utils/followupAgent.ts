@@ -15,6 +15,7 @@ export const FOLLOWUP_STAGE_OPTIONS: ReadonlyArray<{ value: string; label: strin
   { value: "New", label: "New" },
   { value: "Qualified", label: "Qualified" },
   { value: "Audition Booked", label: "Audition Booked" },
+  { value: "Trial Session", label: "Trial Session" },
   { value: "Attended", label: "Attended" },
   { value: "Joining Later", label: "Joining Later" },
   { value: "Unqualified", label: "Unqualified" },

@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_PIPELINE_FILTER_STATE,
   DEFAULT_PIPELINE_TABLE_SORT,
+  PIPELINE_STAGE_LIST,
+  PIPELINE_STAGE_ORDER,
+  PIPELINE_STAGE_THEME_TOKENS,
   countActivePipelineFilters,
   evaluatePipelineFilters,
   getCampaignsFilterSummary,
@@ -367,6 +370,50 @@ describe("summaries, selection toggles, and table sorting", () => {
     assert.deepEqual(s2, { field: "received", dir: "asc" });
     const s3 = getNextTableSort(s2, "received");
     assert.deepEqual(s3, DEFAULT_PIPELINE_TABLE_SORT);
+  });
+
+  it("places Trial Session right after Audition Booked with purple theme tokens and accurate filtering/sorting", () => {
+    const audIdx = PIPELINE_STAGE_LIST.indexOf("Audition Booked");
+    const trialIdx = PIPELINE_STAGE_LIST.indexOf("Trial Session");
+    const attendedIdx = PIPELINE_STAGE_LIST.indexOf("Attended");
+    assert.equal(trialIdx, audIdx + 1);
+    assert.equal(attendedIdx, trialIdx + 1);
+    assert.equal(PIPELINE_STAGE_ORDER["Trial Session"], PIPELINE_STAGE_ORDER["Audition Booked"] + 1);
+    assert.equal(PIPELINE_STAGE_ORDER["Attended"], PIPELINE_STAGE_ORDER["Trial Session"] + 1);
+    assert.deepEqual(PIPELINE_STAGE_THEME_TOKENS["Trial Session"], {
+      bg: "var(--label-purple-bg)",
+      border: "var(--label-purple-border)",
+      text: "var(--label-purple-text)",
+      dot: "var(--label-purple-dot)",
+    });
+
+    const trialLead = {
+      id: "6",
+      name: "Noura Khaled",
+      campaignKey: "Direct",
+      campaignLabel: "Direct",
+      campaignFull: "Direct",
+      sourceChannel: "WA",
+      stage: "Trial Session",
+      agent: "Sara",
+      rawCreatedAt: localTs(2026, 11, 24, 11, 0),
+    };
+    const combined = [...SAMPLE_LEADS, trialLead];
+
+    const res = evaluatePipelineFilters(
+      combined,
+      { ...DEFAULT_PIPELINE_FILTER_STATE, stages: ["Trial Session"] },
+      { nowMs: REF_NOW, applyStageFilterToFacets: true }
+    );
+    assert.equal(res.stageCounts["Trial Session"], 1);
+    assert.deepEqual(res.groupedByStage["Trial Session"].map((l) => l.id), ["6"]);
+    assert.deepEqual(res.tableLeads.map((l) => l.id), ["6"]);
+
+    const sorted = sortPipelineTableLeads(combined, { field: "stage", dir: "asc" });
+    assert.deepEqual(
+      sorted.map((l) => l.stage),
+      ["New", "Contacted", "Audition Booked", "Trial Session", "Enrolled", "Lost"]
+    );
   });
 });
 

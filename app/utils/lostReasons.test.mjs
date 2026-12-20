@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   LOST_REASON_OPTIONS,
   MAX_LOST_REASON_NOTE_LENGTH,
+  PIPELINE_STAGES,
+  PIPELINE_STAGE_COLORS,
   normalizeLostReasonId,
   getLostReasonLabel,
   formatLostReasonDisplay,
@@ -52,6 +54,14 @@ describe("lostReasons", () => {
       validateLostReasonSubmission("price", "a".repeat(MAX_LOST_REASON_NOTE_LENGTH + 1)).ok,
       false
     );
+  });
+
+  it("includes Trial Session right after Audition Booked in PIPELINE_STAGES", () => {
+    const audIdx = PIPELINE_STAGES.indexOf("Audition Booked");
+    const trialIdx = PIPELINE_STAGES.indexOf("Trial Session");
+    assert.equal(trialIdx, audIdx + 1);
+    assert.equal(PIPELINE_STAGES[trialIdx + 1], "Attended");
+    assert.ok(PIPELINE_STAGE_COLORS["Trial Session"]);
   });
 });
 
