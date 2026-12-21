@@ -48,13 +48,11 @@ export interface OperationStudentSidebarProps {
   paymentRequests?: ReadonlyArray<PaymentVerificationRequest>;
   openTasks?: ReadonlyArray<OperationTask>;
   canSendToFinance?: boolean;
-  canCreateTask?: boolean;
   cancellingPaymentId?: string | null;
   onChangeTab: (tab: StudentSidebarTab) => void;
   onRetryLoadPanel: () => void;
   onOpenFullHistory: (studentId: string) => void;
   onOpenSendToFinance?: (student: OperationStudentPanelProgress) => void;
-  onOpenCreateTask?: (student: OperationStudentPanelProgress) => void;
   onSelectTask?: (task: OperationTask) => void;
   onCancelPaymentRequest?: (requestId: string) => void;
   onOpenReceiptPreview?: (receipt: PreviewableReceipt) => void;
@@ -303,13 +301,11 @@ export function OperationStudentSidebar({
   paymentRequests = [],
   openTasks = [],
   canSendToFinance = false,
-  canCreateTask = false,
   cancellingPaymentId = null,
   onChangeTab,
   onRetryLoadPanel,
   onOpenFullHistory,
   onOpenSendToFinance,
-  onOpenCreateTask,
   onSelectTask,
   onCancelPaymentRequest,
   onOpenReceiptPreview,
@@ -934,43 +930,19 @@ export function OperationStudentSidebar({
                     </button>
                   )}
 
-                <div
-                  className={
-                    canCreateTask && onOpenCreateTask
-                      ? "grid grid-cols-[1fr_auto] gap-1.5"
-                      : undefined
-                  }
+                <button
+                  type="button"
+                  onClick={() => onOpenFullHistory(activeStudent.studentId)}
+                  className="w-full min-h-[42px] sm:min-h-[34px] px-3 rounded-[6px] border text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                  style={{
+                    background: "var(--bg-card)",
+                    borderColor: "var(--border-input)",
+                    color: "var(--text-primary)",
+                  }}
                 >
-                  <button
-                    type="button"
-                    onClick={() => onOpenFullHistory(activeStudent.studentId)}
-                    className="w-full min-h-[42px] sm:min-h-[34px] px-3 rounded-[6px] border text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
-                    style={{
-                      background: "var(--bg-card)",
-                      borderColor: "var(--border-input)",
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    <History className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--bg-banner)" }} />
-                    <span>View full history</span>
-                  </button>
-
-                  {canCreateTask && onOpenCreateTask && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenCreateTask(activeStudent)}
-                      className="min-h-[42px] sm:min-h-[34px] px-3 rounded-[6px] border text-[12px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer hover:bg-[var(--bg-hover)] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
-                      style={{
-                        background: "var(--bg-card)",
-                        borderColor: "var(--border-input)",
-                        color: "var(--text-primary)",
-                      }}
-                    >
-                      <Plus className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--bg-banner)" }} />
-                      <span>Task</span>
-                    </button>
-                  )}
-                </div>
+                  <History className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--bg-banner)" }} />
+                  <span>View full history</span>
+                </button>
               </div>
             </>
           )}

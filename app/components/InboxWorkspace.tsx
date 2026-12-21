@@ -68,12 +68,10 @@ import { useChatMessageSearch } from "../hooks/useChatMessageSearch";
 import { useOperationInboxLinks } from "../hooks/useOperationInboxLinks";
 import { usePaymentVerifications } from "../hooks/usePaymentVerifications";
 import { useOperationTasks } from "../hooks/useOperationTasks";
-import { useOperationStudentDirectory } from "../hooks/useOperationStudentDirectory";
 import { OperationInstructorSidebar } from "./OperationInstructorSidebar";
 import { OperationStudentSidebar } from "./OperationStudentSidebar";
 import { OperationStudentHistoryModal } from "./OperationStudentHistoryModal";
 import { SendToFinanceModal } from "./SendToFinanceModal";
-import { OperationTaskModal } from "./OperationTaskModal";
 import { OperationTaskDetailModal } from "./OperationTaskDetailModal";
 import { FinancePaymentsPanel } from "./FinancePaymentsPanel";
 import { type PreviewableReceipt, ReceiptPreviewModal } from "./ReceiptPreviewModal";
@@ -414,8 +412,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     studentName: string;
   } | null>(null);
   const [sendToFinanceStudent, setSendToFinanceStudent] =
-    useState<OperationStudentPanelProgress | null>(null);
-  const [createTaskStudent, setCreateTaskStudent] =
     useState<OperationStudentPanelProgress | null>(null);
   const [selectedSidebarTaskId, setSelectedSidebarTaskId] = useState<string | null>(null);
   const [previewReceiptDoc, setPreviewReceiptDoc] =
@@ -2620,11 +2616,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     enabled: isOperationInbox && Boolean(activeStudentConvId),
     conversationId: activeStudentConvId || "",
   });
-
-  const { students: taskStudentOptions, loading: loadingTaskStudents } =
-    useOperationStudentDirectory({
-      enabled: isOperationInbox && Boolean(createTaskStudent),
-    });
 
   const activeOpenChatTasks = useMemo(
     () => activeChatTasks.items.filter((t) => t.status !== "done"),
@@ -6410,7 +6401,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   paymentRequests={studentPaymentVerifications.items}
                   openTasks={activeOpenChatTasks}
                   canSendToFinance={canSendPaymentToFinance}
-                  canCreateTask={canCreateOperationTask}
                   cancellingPaymentId={cancellingPaymentId}
                   onChangeTab={(nextTab) =>
                     setStudentSidebarTabs((prev) => ({ ...prev, [activeConv.id]: nextTab }))
@@ -6420,7 +6410,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   }}
                   onOpenFullHistory={handleOpenStudentFullHistory}
                   onOpenSendToFinance={(student) => setSendToFinanceStudent(student)}
-                  onOpenCreateTask={(student) => setCreateTaskStudent(student)}
                   onSelectTask={(task) => setSelectedSidebarTaskId(task.id)}
                   onCancelPaymentRequest={(requestId) => {
                     void handleCancelPaymentVerification(requestId);
@@ -6485,30 +6474,6 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           receiptCandidates={activeReceiptCandidates}
           onSubmit={handleCreatePaymentVerification}
           onClose={() => setSendToFinanceStudent(null)}
-        />
-      )}
-
-      {/* Block 7: Quick + Task Modal linked automatically to current Operation chat */}
-      {isOperationInbox && activeConv && (
-        <OperationTaskModal
-          open={Boolean(createTaskStudent)}
-          assignees={activeChatTasks.assignees}
-          students={taskStudentOptions}
-          loadingStudents={loadingTaskStudents}
-          campusSuggestions={activeChatTasks.campuses}
-          initialContext={
-            createTaskStudent
-              ? {
-                  studentId: createTaskStudent.studentId,
-                  studentName: createTaskStudent.studentName,
-                  campus: createTaskStudent.branchLocation,
-                  conversationId: activeConv.id,
-                  conversationName: getEditableLeadDisplayName(activeConv),
-                }
-              : null
-          }
-          onSubmit={activeChatTasks.createTask}
-          onClose={() => setCreateTaskStudent(null)}
         />
       )}
 
