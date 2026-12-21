@@ -254,10 +254,6 @@ export default function OperationsOverviewPage() {
     data && data.students.total > 0
       ? Math.round((data.students.renewalDue / data.students.total) * 100)
       : 0;
-  const linkedSharePct =
-    data && data.students.total > 0
-      ? Math.round((data.students.linkedToWhatsApp / data.students.total) * 100)
-      : 0;
 
   return (
     <div
@@ -433,7 +429,7 @@ export default function OperationsOverviewPage() {
                     className="mt-1 text-[11.5px] tabular-nums truncate"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    {data.activeInstructorsCount} instructors · {linkedSharePct}% WhatsApp linked
+                    {data.activeInstructorsCount} instructors
                   </p>
                 </div>
 
