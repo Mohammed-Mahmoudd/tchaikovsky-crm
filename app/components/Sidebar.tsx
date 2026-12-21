@@ -14,6 +14,10 @@ import {
   Wallet,
   Download,
   Calendar,
+  CheckSquare,
+  CreditCard,
+  GraduationCap,
+  LayoutDashboard,
   ListTodo,
   BarChart2,
   Settings,
@@ -65,6 +69,10 @@ import {
   type SidebarGroupToggleMap,
   type SidebarIconKey,
 } from '../utils/sidebarNav';
+import { prefetchOperationTasks } from '../hooks/useOperationTasks';
+import { prefetchPaymentVerifications } from '../hooks/usePaymentVerifications';
+import { prefetchDueStudentsForPayments } from '../hooks/useDueStudentsForPayments';
+import { prefetchOperationsDashboard } from '../hooks/useOperationsDashboard';
 
 interface SidebarProps {
   isMobileOpen?: boolean;
@@ -132,10 +140,10 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     effectiveSearchInbox === 'finance'
       ? financeConversations
       : effectiveSearchInbox === 'operation'
-      ? operationConversations
-      : effectiveSearchInbox === 'admissions'
-      ? admissionsConversations
-      : conversations;
+        ? operationConversations
+        : effectiveSearchInbox === 'admissions'
+          ? admissionsConversations
+          : conversations;
 
   const defaultLabelNameMap = useMemo(() => buildLabelNameMap(defaultLabels), [defaultLabels]);
   const financeLabelNameMap = useMemo(() => buildLabelNameMap(financeLabels), [financeLabels]);
@@ -168,7 +176,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
           return json.data;
         }
         return null;
-      }).catch(() => {});
+      }).catch(() => { });
     }
     if (!isAgentCacheFresh(AGENT_CACHE_KEYS.leads)) {
       void dedupeAgentRequest('agent:leads', async () => {
@@ -179,7 +187,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
           return json.data;
         }
         return null;
-      }).catch(() => {});
+      }).catch(() => { });
     }
     if (!isAgentCacheFresh(AGENT_CACHE_KEYS.activity)) {
       void dedupeAgentRequest('agent:activity:all:all:40:', async () => {
@@ -194,14 +202,33 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
           return payload;
         }
         return null;
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }, [authFetch, router, user?.role]);
+
+  const warmStudentManagement = useCallback(() => {
+    if (!user?.id) return;
+    if (canAccessRoute(user, '/operations')) {
+      router.prefetch('/operations');
+      void prefetchOperationsDashboard(authFetch, String(user.id), { force: false });
+    }
+    if (canAccessRoute(user, '/tasks')) {
+      router.prefetch('/tasks');
+      void prefetchOperationTasks(authFetch, String(user.id), { force: false });
+    }
+    if (canAccessRoute(user, '/payments')) {
+      router.prefetch('/payments');
+      void prefetchPaymentVerifications(authFetch, String(user.id), { force: false });
+      void prefetchDueStudentsForPayments(authFetch, { force: false });
+    }
+  }, [authFetch, router, user]);
 
   const handleToggleGroup = useCallback(
     (group: SidebarGroupItem, currentlyOpen: boolean, hasActiveChild: boolean) => {
       if (group.id === 'agent' && !currentlyOpen) {
         warmAgentWorkspace();
+      } else if (group.id === 'student-management' && !currentlyOpen) {
+        warmStudentManagement();
       }
       setGroupToggles((prev) =>
         getNextSidebarGroupToggles({
@@ -213,7 +240,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         })
       );
     },
-    [pathname, warmAgentWorkspace]
+    [pathname, warmAgentWorkspace, warmStudentManagement]
   );
 
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -344,6 +371,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     (group: SidebarGroupItem, buttonEl: HTMLButtonElement) => {
       if (group.id === 'agent') {
         warmAgentWorkspace();
+      } else if (group.id === 'student-management') {
+        warmStudentManagement();
       }
       setRailSearchOpenPath(null);
       setRailFlyout((prev) => {
@@ -358,7 +387,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         };
       });
     },
-    [warmAgentWorkspace]
+    [warmAgentWorkspace, warmStudentManagement]
   );
 
   const handleSelectLead = useCallback(
@@ -620,13 +649,11 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
       {/* Sidebar Panel */}
       <div
         aria-hidden={!isMobileOpen && !isMdUp ? true : undefined}
-        className={`flex flex-col h-full inset-y-0 left-0 z-50 transition-[width,transform] duration-150 ease-out ${
-          showTabletOverlay
-            ? 'fixed w-[244px] translate-x-0 shadow-2xl'
-            : `fixed md:relative md:shrink-0 w-[260px] ${
-                isRailMode ? 'md:w-[60px]' : 'md:w-[244px]'
-              } ${isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`
-        }`}
+        className={`flex flex-col h-full inset-y-0 left-0 z-50 transition-[width,transform] duration-150 ease-out ${showTabletOverlay
+          ? 'fixed w-[244px] translate-x-0 shadow-2xl'
+          : `fixed md:relative md:shrink-0 w-[260px] ${isRailMode ? 'md:w-[60px]' : 'md:w-[244px]'
+          } ${isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`
+          }`}
         style={{
           background: 'var(--bg-sidebar)',
           borderRight: '1px solid var(--border-sidebar)',
@@ -636,9 +663,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
       >
         {/* Header */}
         <div
-          className={`flex items-center ${
-            isRailMode ? 'justify-center px-2 py-2.5' : 'justify-between gap-2 px-4 py-3 mb-2'
-          }`}
+          className={`flex items-center ${isRailMode ? 'justify-center px-2 py-2.5' : 'justify-between gap-2 px-4 py-3 mb-2'
+            }`}
           style={{ borderBottom: '1px solid var(--border-sidebar)' }}
         >
           {!isRailMode && (
@@ -671,9 +697,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
             aria-label={isRailMode ? 'Expand navigation' : 'Collapse navigation'}
             aria-expanded={!isRailMode}
             title={isRailMode ? 'Expand navigation' : 'Collapse navigation'}
-            className={`hidden md:flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${
-              isRailMode ? 'w-10 h-10' : 'w-8 h-8'
-            }`}
+            className={`hidden md:flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${isRailMode ? 'w-10 h-10' : 'w-8 h-8'
+              }`}
             style={{ color: 'var(--text-secondary)' }}
           >
             {isRailMode ? (
@@ -701,9 +726,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                 className="relative flex items-center justify-center w-10 h-10 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
                 style={{
                   background: activeRailSearchOpen ? 'var(--bg-selected)' : 'var(--bg-input)',
-                  border: `1px solid ${
-                    searchQuery.trim() || activeRailSearchOpen ? 'var(--bg-banner)' : 'var(--border-input)'
-                  }`,
+                  border: `1px solid ${searchQuery.trim() || activeRailSearchOpen ? 'var(--bg-banner)' : 'var(--border-input)'
+                    }`,
                   color: searchQuery.trim() || activeRailSearchOpen ? 'var(--bg-banner)' : 'var(--text-secondary)',
                 }}
               >
@@ -831,11 +855,10 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         {/* Navigation */}
         <nav
           aria-label="Main navigation"
-          className={`flex-1 overflow-y-auto ${
-            isRailMode
-              ? 'px-2 pt-3 pb-3 flex flex-col items-center gap-3 no-scrollbar'
-              : 'px-2.5 mt-2 pb-2 space-y-2.5'
-          }`}
+          className={`flex-1 overflow-y-auto ${isRailMode
+            ? 'px-2 pt-3 pb-3 flex flex-col items-center gap-3 no-scrollbar'
+            : 'px-2.5 mt-2 pb-2 space-y-2.5'
+            }`}
         >
           {navEntries.map((entry) => {
             if (entry.kind === 'link') {
@@ -954,9 +977,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                 }}
                 aria-label={`${user?.name || 'User'} (${roleDisplayName}) — Profile`}
                 title={`${user?.name || 'User'} · ${roleDisplayName}`}
-                className={`w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${
-                  pathname === '/profile' ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'
-                }`}
+                className={`w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${pathname === '/profile' ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'
+                  }`}
               >
                 {user?.avatar ? (
                   <img
@@ -1014,9 +1036,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                     markTeamSidebarNavigation();
                     handleCloseNavigationOverlays(pathname !== '/profile');
                   }}
-                  className={`flex-1 min-w-0 p-1.5 flex items-center gap-2.5 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${
-                    pathname === '/profile' ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'
-                  }`}
+                  className={`flex-1 min-w-0 p-1.5 flex items-center gap-2.5 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${pathname === '/profile' ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'
+                    }`}
                 >
                   {user?.avatar ? (
                     <img
@@ -1178,6 +1199,14 @@ function renderSidebarIcon(icon: SidebarIconKey, size: 'md' | 'sm' = 'md') {
       return <Wallet className={cls} />;
     case 'leads-management':
       return <Users className={cls} />;
+    case 'student-management':
+      return <GraduationCap className={cls} />;
+    case 'operations-overview':
+      return <LayoutDashboard className={cls} />;
+    case 'tasks':
+      return <CheckSquare className={cls} />;
+    case 'payments':
+      return <CreditCard className={cls} />;
     case 'auditions':
       return <Calendar className={cls} />;
     case 'pipeline':
@@ -1210,9 +1239,8 @@ function NavBadge({ badge }: { badge: SidebarBadge }) {
   return (
     <span
       title={badge.title}
-      className={`flex items-center justify-center min-w-[20px] h-4 px-1.5 text-[10px] font-bold rounded-full shrink-0 ${
-        isSolidBanner ? 'text-white' : ''
-      }`}
+      className={`flex items-center justify-center min-w-[20px] h-4 px-1.5 text-[10px] font-bold rounded-full shrink-0 ${isSolidBanner ? 'text-white' : ''
+        }`}
       style={BADGE_TONE_STYLES[badge.tone]}
     >
       {badge.count}
@@ -1252,9 +1280,8 @@ function NavGroup({
         onFocus={onHoverGroup}
         aria-expanded={isExpanded}
         aria-controls={panelId}
-        className={`w-full flex items-center justify-between gap-2 min-h-[44px] md:min-h-[34px] px-2.5 py-1.5 text-[13px] rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${
-          hasActiveChild ? 'font-medium' : ''
-        }`}
+        className={`w-full flex items-center justify-between gap-2 min-h-[44px] md:min-h-[34px] px-2.5 py-1.5 text-[13px] rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${hasActiveChild ? 'font-medium' : ''
+          }`}
         style={
           highlightParent
             ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
@@ -1273,9 +1300,8 @@ function NavGroup({
         <div className="flex items-center gap-1.5 shrink-0">
           {!isExpanded && group.collapsedBadge && <NavBadge badge={group.collapsedBadge} />}
           <ChevronDown
-            className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${
-              isExpanded ? 'rotate-180' : ''
-            }`}
+            className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${isExpanded ? 'rotate-180' : ''
+              }`}
             style={{ color: 'var(--text-muted)' }}
           />
         </div>
@@ -1350,11 +1376,10 @@ function NavItem({
         markTeamSidebarNavigation();
         onClick?.();
       }}
-      className={`flex items-center justify-between gap-2 rounded-lg transition-colors text-[13px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${
-        nested
-          ? 'min-h-[44px] md:min-h-[32px] px-2 py-1.5'
-          : 'min-h-[44px] md:min-h-[34px] px-2.5 py-1.5'
-      } ${active ? 'font-medium' : ''}`}
+      className={`flex items-center justify-between gap-2 rounded-lg transition-colors text-[13px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${nested
+        ? 'min-h-[44px] md:min-h-[32px] px-2 py-1.5'
+        : 'min-h-[44px] md:min-h-[34px] px-2.5 py-1.5'
+        } ${active ? 'font-medium' : ''}`}
       style={active ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' } : { color: 'var(--text-secondary)' }}
     >
       <div className="min-w-0 flex items-center gap-2">
@@ -1374,18 +1399,17 @@ function RailCornerBadge({ badge }: { badge: SidebarBadge }) {
   const baseStyle: React.CSSProperties =
     badge.tone === 'neutral'
       ? {
-          background: 'var(--bg-card)',
-          border: '1px solid var(--border-input)',
-          color: 'var(--text-secondary)',
-        }
+        background: 'var(--bg-card)',
+        border: '1px solid var(--border-input)',
+        color: 'var(--text-secondary)',
+      }
       : BADGE_TONE_STYLES[badge.tone];
 
   return (
     <span
       aria-hidden="true"
-      className={`pointer-events-none absolute -top-1.5 -end-0.5 flex items-center justify-center min-w-[15px] h-[15px] px-1 text-[9px] font-semibold tracking-tight tabular-nums leading-none rounded-full ${
-        isSolidBanner ? 'text-white' : ''
-      }`}
+      className={`pointer-events-none absolute -top-1.5 -end-0.5 flex items-center justify-center min-w-[15px] h-[15px] px-1 text-[9px] font-semibold tracking-tight tabular-nums leading-none rounded-full ${isSolidBanner ? 'text-white' : ''
+        }`}
       style={{
         ...baseStyle,
         boxShadow: '0 0 0 2px var(--bg-sidebar)',

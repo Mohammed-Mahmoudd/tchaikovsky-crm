@@ -19,10 +19,12 @@ import {
   getSavedConversationCount,
   getUnreadConversationCount,
   getInboxBucketCounts,
+  hasConversationMessages,
   isConversationArchived,
   isConversationDone,
   isConversationInMainInbox,
   isGroupConversation,
+  isHiddenEmptyWhatsAppChat,
   matchesInboxFilter,
   resolveConvInboxMode,
 } from "./inboxFilters.ts";
@@ -170,6 +172,7 @@ describe("inboxFilters", () => {
   it("partitions conversations and filters cleanly between admissions and operation inboxes", () => {
     assert.deepEqual(OPERATION_INBOX_FILTERS, [
       "All",
+      "Renewals",
       "Unread",
       "Mine",
       "Unassigned",
@@ -180,6 +183,8 @@ describe("inboxFilters", () => {
       "Archived",
     ]);
     assert.equal(INBOX_FILTERS.includes("Unread"), false);
+    assert.equal(getInboxFilters("finance", false).includes("Renewals"), false);
+    assert.equal(getInboxFilters("operation", false).includes("Renewals"), true);
 
     const mixed = [
       { id: "201001234567", channel: "WA", unreadCount: 2, isDone: false, isArchived: false },
@@ -340,6 +345,66 @@ describe("inboxFilters", () => {
       belongsToInboxAccount({ id: "fin_9665", inbox: "finance", channel: "WA" }, "admissions"),
       false
     );
+  });
+
+  it("hides empty zero-message 1:1 chats in Operation/Finance inboxes while keeping groups, active chats, and Admissions leads", () => {
+    const emptyOpDm = {
+      id: "op_966537161268",
+      inbox: "operation",
+      channel: "WA",
+      isGroup: false,
+      messages: [],
+      firstMessageAt: null,
+      firstIncomingAt: null,
+      lastOutgoingAt: null,
+      lastMessageText: "",
+      unreadCount: 0,
+    };
+    const slimOpDmWithHistory = {
+      id: "op_966511080267",
+      inbox: "operation",
+      channel: "WA",
+      isGroup: false,
+      messages: [], // slim snapshot before clicking
+      firstMessageAt: 1734000000000,
+      lastMessageText: "Hello",
+      unreadCount: 0,
+    };
+    const newlySentOpDm = {
+      ...emptyOpDm,
+      messages: [{ id: "m1", text: "Hi" }],
+    };
+    const emptyOpGroup = {
+      id: "op_grp_120363012345678901",
+      inbox: "operation",
+      channel: "WA",
+      isGroup: true,
+      messages: [],
+      firstMessageAt: null,
+      lastMessageText: "",
+      unreadCount: 0,
+    };
+    const emptyAdmissionsLead = {
+      id: "966537161268",
+      inbox: "admissions",
+      channel: "WA",
+      isGroup: false,
+      messages: [],
+      firstMessageAt: null,
+      lastMessageText: "",
+      unreadCount: 0,
+    };
+
+    assert.equal(hasConversationMessages(emptyOpDm), false);
+    assert.equal(hasConversationMessages(slimOpDmWithHistory), true);
+    assert.equal(hasConversationMessages(newlySentOpDm), true);
+
+    assert.equal(isHiddenEmptyWhatsAppChat(emptyOpDm, "operation"), true);
+    assert.equal(isHiddenEmptyWhatsAppChat(emptyOpDm, "finance"), true);
+    assert.equal(isHiddenEmptyWhatsAppChat(slimOpDmWithHistory, "operation"), false);
+    assert.equal(isHiddenEmptyWhatsAppChat(newlySentOpDm, "operation"), false);
+    assert.equal(isHiddenEmptyWhatsAppChat(emptyOpGroup, "operation"), false);
+    assert.equal(isHiddenEmptyWhatsAppChat(emptyAdmissionsLead, "admissions"), false);
   });
 });
 

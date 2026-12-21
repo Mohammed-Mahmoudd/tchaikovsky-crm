@@ -52,10 +52,13 @@ export type PageAccessKey =
   | "pipeline"
   | "leads"
   | "follow_ups"
+  | "operations_overview"
+  | "tasks"
+  | "payments"
   | "reports"
   | "team_activities";
 
-export type PageAccessGroup = "Inbox" | "Leads Management" | "Reports";
+export type PageAccessGroup = "Inbox" | "Leads Management" | "Student Management" | "Reports";
 
 export interface PageAccessDefinition {
   key: PageAccessKey;
@@ -158,6 +161,27 @@ export const PAGE_ACCESS_CATALOG: ReadonlyArray<PageAccessDefinition> = [
     description: "Scheduled callbacks, joining later, and pending follow-ups",
   },
   {
+    key: "operations_overview",
+    label: "Overview",
+    group: "Student Management",
+    route: "/operations",
+    description: "School-wide active students, session health, waiting replies, and team load",
+  },
+  {
+    key: "tasks",
+    label: "Tasks",
+    group: "Student Management",
+    route: "/tasks",
+    description: "Operations team task board, personal tasks, and overdue tracking",
+  },
+  {
+    key: "payments",
+    label: "Payments",
+    group: "Student Management",
+    route: "/payments",
+    description: "Student payment verifications, receipts, and Finance confirmations",
+  },
+  {
     key: "reports",
     label: "Reports",
     group: "Reports",
@@ -200,9 +224,9 @@ export const DEFAULT_ROLE_PAGES: Readonly<Record<CanonicalRole, ReadonlyArray<Pa
     "reports",
     "team_activities",
   ],
-  operation: ["inbox_operation"],
+  operation: ["inbox_operation", "tasks"],
   enrollment_director: ["auditions"],
-  finance: ["inbox_finance", "pipeline", "reports"],
+  finance: ["inbox_finance", "payments", "pipeline", "reports"],
   marketing: [
     "inbox_admissions",
     "auditions",
@@ -326,6 +350,11 @@ export function getPageKeyForPath(pathname: string): PageAccessKey | "agent" | n
   if (pathname === "/pipeline" || pathname.startsWith("/pipeline/")) return "pipeline";
   if (pathname === "/leads" || pathname.startsWith("/leads/")) return "leads";
   if (pathname === "/follow-ups" || pathname.startsWith("/follow-ups/")) return "follow_ups";
+  if (pathname === "/operations" || pathname.startsWith("/operations/")) {
+    return "operations_overview";
+  }
+  if (pathname === "/tasks" || pathname.startsWith("/tasks/")) return "tasks";
+  if (pathname === "/payments" || pathname.startsWith("/payments/")) return "payments";
   if (pathname === "/reports" || pathname.startsWith("/reports/")) return "reports";
   if (pathname === "/team-performance" || pathname.startsWith("/team-performance/")) {
     return "team_activities";
@@ -739,8 +768,8 @@ export function reconcileMemberPatchResponse<T extends PatchableTeamMember>({
     persistedRole === "chairman"
       ? null
       : payload.user.allowedPages !== undefined
-      ? sanitizePageKeys(payload.user.allowedPages)
-      : previousMember.allowedPages ?? null;
+        ? sanitizePageKeys(payload.user.allowedPages)
+        : previousMember.allowedPages ?? null;
   const persistedEffectivePages =
     payload.user.effectivePages !== undefined
       ? sanitizePageKeys(payload.user.effectivePages) || resolveEffectivePages(persistedRole, persistedAllowedPages)

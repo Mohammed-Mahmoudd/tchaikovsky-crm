@@ -19,6 +19,11 @@ import { useConversationDraft } from "../hooks/useMessageDrafts";
 import { getInboxCardDisplayName } from "../utils/leadName";
 import { formatDraftPreviewText } from "../utils/messageDrafts";
 import { CHANNEL_CAPABILITIES } from "../utils/messageFormatting";
+import {
+  type OperationProgressStatus,
+  getOperationStatusTokenStyle,
+  isDisplayableStudentStatus,
+} from "../utils/operationInstructorSidebar";
 import { normalizeTimestampMs } from "../utils/time";
 
 export interface InboxConversationCardProps {
@@ -37,6 +42,7 @@ export interface InboxConversationCardProps {
   isReadOnly: boolean;
   canDownloadChat: boolean;
   labels: ReadonlyArray<LeadLabel>;
+  operationStatus?: OperationProgressStatus | null;
   onSelect: (convId: string) => void;
   onPrefetch?: (convId: string) => void;
   onMeasureHeight?: (convId: string, height: number) => void;
@@ -73,6 +79,7 @@ export const InboxConversationCard = React.memo(function InboxConversationCard({
   isReadOnly,
   canDownloadChat,
   labels,
+  operationStatus = null,
   onSelect,
   onPrefetch,
   onMeasureHeight,
@@ -114,7 +121,7 @@ export const InboxConversationCard = React.memo(function InboxConversationCard({
     const observer = new ResizeObserver(reportHeight);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [conv.id, onMeasureHeight, draftPreview, conv.labels]);
+  }, [conv.id, onMeasureHeight, draftPreview, conv.labels, operationStatus]);
 
   useEffect(() => {
     return () => {
@@ -159,6 +166,10 @@ export const InboxConversationCard = React.memo(function InboxConversationCard({
   );
 
   const displayName = getInboxCardDisplayName(conv.name, Boolean(conv.isGroup));
+  const statusStyle = isDisplayableStudentStatus(operationStatus)
+    ? getOperationStatusTokenStyle(operationStatus)
+    : null;
+  const hasLabels = Boolean(conv.labels && conv.labels.length > 0);
 
   return (
     <div
@@ -373,13 +384,29 @@ export const InboxConversationCard = React.memo(function InboxConversationCard({
           </p>
         )}
 
-        {/* Bottom Row: Full-width Labels */}
-        <LeadLabelBadges
-          labelIds={conv.labels}
-          catalog={labels}
-          maxVisible={3}
-          className="mt-1.5"
-        />
+        {/* Bottom Row: Student Package Status Badge + Labels */}
+        {(statusStyle || hasLabels) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1 min-w-0">
+            {statusStyle && (
+              <span
+                title={`Package status: ${statusStyle.label}`}
+                className="inline-flex items-center px-1.5 py-px rounded-[5px] text-[9.5px] font-semibold leading-tight border shrink-0 whitespace-nowrap"
+                style={{
+                  background: statusStyle.bg,
+                  borderColor: statusStyle.border,
+                  color: statusStyle.text,
+                }}
+              >
+                {statusStyle.label}
+              </span>
+            )}
+            <LeadLabelBadges
+              labelIds={conv.labels}
+              catalog={labels}
+              maxVisible={3}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -3,6 +3,10 @@ export type SidebarIconKey =
   | "operation-inbox"
   | "finance-inbox"
   | "leads-management"
+  | "student-management"
+  | "operations-overview"
+  | "tasks"
+  | "payments"
   | "auditions"
   | "pipeline"
   | "leads"
@@ -31,6 +35,8 @@ export interface SidebarBadgeCounts {
   leads: number;
   auditions: number;
   followUps: number;
+  operationTasks?: number;
+  pendingPayments?: number;
 }
 
 export interface SidebarLeafItem {
@@ -344,6 +350,62 @@ export function buildSidebarNav({
     ),
   });
   if (leadsManagementEntry) entries.push(leadsManagementEntry);
+
+  const operationTasksCount = Math.max(0, badgeCounts.operationTasks ?? 0);
+  const pendingPaymentsCount = Math.max(0, badgeCounts.pendingPayments ?? 0);
+  const studentManagementTotal = operationTasksCount + pendingPaymentsCount;
+  const studentManagementEntry = resolveGroupOrLeaf({
+    id: "student-management",
+    label: "Student Management",
+    icon: "student-management",
+    canAccess,
+    candidates: [
+      {
+        id: "operations-overview",
+        href: "/operations",
+        label: "Overview",
+        standaloneLabel: "Operations Overview",
+        icon: "operations-overview",
+      },
+      {
+        id: "tasks",
+        href: "/tasks",
+        label: "Tasks",
+        standaloneLabel: "Tasks",
+        icon: "tasks",
+        badge: buildPositiveBadge(
+          operationTasksCount,
+          "red",
+          formatSummaryTitle([
+            { count: operationTasksCount, singular: "open task", plural: "open tasks" },
+          ])
+        ),
+      },
+      {
+        id: "payments",
+        href: "/payments",
+        label: "Payments",
+        standaloneLabel: "Payments",
+        icon: "payments",
+        badge: buildPositiveBadge(
+          pendingPaymentsCount,
+          "amber",
+          formatSummaryTitle([
+            { count: pendingPaymentsCount, singular: "pending payment", plural: "pending payments" },
+          ])
+        ),
+      },
+    ],
+    collapsedBadge: buildPositiveBadge(
+      studentManagementTotal,
+      operationTasksCount > 0 ? "red" : "amber",
+      formatSummaryTitle([
+        { count: operationTasksCount, singular: "open task", plural: "open tasks" },
+        { count: pendingPaymentsCount, singular: "pending payment", plural: "pending payments" },
+      ])
+    ),
+  });
+  if (studentManagementEntry) entries.push(studentManagementEntry);
 
   const reportsEntry = resolveGroupOrLeaf({
     id: "reports",

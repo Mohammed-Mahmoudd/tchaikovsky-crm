@@ -605,27 +605,14 @@ function GroupInfoPanelInner({
                               : "Tap for contact info"}
                           </span>
 
-                          {member.isSelf ? (
-                            label && !/^\+?\d{7,}$/.test(label) && (
-                              <span
-                                className="text-[11.5px] truncate shrink-0 max-w-[130px]"
-                                style={{ color: "var(--text-muted)" }}
-                              >
-                                ~{label}
-                              </span>
-                            )
-                          ) : existingDm ? (
+                          {member.isSelf && label && !/^\+?\d{7,}$/.test(label) && (
                             <span
-                              className="text-[10px] font-semibold px-1.5 py-px rounded border shrink-0"
-                              style={{
-                                background: "var(--label-blue-bg)",
-                                borderColor: "var(--label-blue-border)",
-                                color: "var(--label-blue-text)",
-                              }}
+                              className="text-[11.5px] truncate shrink-0 max-w-[130px]"
+                              style={{ color: "var(--text-muted)" }}
                             >
-                              Inbox
+                              ~{label}
                             </span>
-                          ) : null}
+                          )}
                         </div>
                       </div>
                     </button>

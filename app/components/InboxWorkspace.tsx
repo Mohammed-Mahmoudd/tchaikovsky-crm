@@ -24,6 +24,7 @@ import {
   RotateCcw,
   Users,
   Tag,
+  Layers,
   PanelRightClose,
   PanelRightOpen,
 } from "lucide-react";
@@ -64,6 +65,52 @@ import { ChatMessageRow } from "./ChatMessageRow";
 import { ChatSearchBar } from "./ChatSearchBar";
 import { fetchWithApiFallback } from "../utils/apiBase";
 import { useChatMessageSearch } from "../hooks/useChatMessageSearch";
+import { useOperationInboxLinks } from "../hooks/useOperationInboxLinks";
+import { usePaymentVerifications } from "../hooks/usePaymentVerifications";
+import { useOperationTasks } from "../hooks/useOperationTasks";
+import { useOperationStudentDirectory } from "../hooks/useOperationStudentDirectory";
+import { OperationInstructorSidebar } from "./OperationInstructorSidebar";
+import { OperationStudentSidebar } from "./OperationStudentSidebar";
+import { OperationStudentHistoryModal } from "./OperationStudentHistoryModal";
+import { SendToFinanceModal } from "./SendToFinanceModal";
+import { OperationTaskModal } from "./OperationTaskModal";
+import { OperationTaskDetailModal } from "./OperationTaskDetailModal";
+import { FinancePaymentsPanel } from "./FinancePaymentsPanel";
+import { type PreviewableReceipt, ReceiptPreviewModal } from "./ReceiptPreviewModal";
+import {
+  type OperationTask,
+  canEditOperationTasksRole,
+} from "../utils/operationTasks";
+import {
+  type OperationStudentPanelProgress,
+  type InstructorReturnContext,
+  type InstructorSidebarTab,
+  type InstructorSidebarViewState,
+  type OperationInstructorRosterStudent,
+  type OperationRenewalSubFilter,
+  type StudentSidebarTab,
+  compareOperationRenewalUrgency,
+  computeOperationRenewalCounts,
+  getActiveInstructorReturnContext,
+  getOperationStatusTokenStyle,
+  isDisplayableStudentStatus,
+  isInstructorChatSummary,
+  isPhoneLikeDisplayName,
+  isStudentChatSummary,
+  matchesOperationRenewalFilter,
+  resolveInstructorSidebarTab,
+  resolveStudentSidebarTab,
+} from "../utils/operationInstructorSidebar";
+import {
+  type CreatePaymentVerificationInput,
+  type ReviewPaymentVerificationInput,
+  canReviewPaymentVerificationRole,
+  canSubmitPaymentVerificationRole,
+  extractRecentReceiptCandidates,
+  formatPaidTimelineText,
+  getStudentPaymentActionMeta,
+  interleaveTimelinePayments,
+} from "../utils/paymentVerifications";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 import { useMobileKeyboardViewport } from "../hooks/useMobileKeyboardViewport";
 import {
@@ -141,6 +188,7 @@ import {
   getGroupConversationCount,
   getUnreadConversationCount,
   isGroupConversation,
+  isHiddenEmptyWhatsAppChat,
   buildMarkAsDonePatch,
   buildReopenDonePatch,
   buildArchivePatch,
@@ -353,6 +401,44 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const [instructorSidebarTabs, setInstructorSidebarTabs] = useState<
+    Record<string, InstructorSidebarTab>
+  >({});
+  const [studentSidebarTabs, setStudentSidebarTabs] = useState<
+    Record<string, StudentSidebarTab>
+  >({});
+  const [renewalSubFilter, setRenewalSubFilter] =
+    useState<OperationRenewalSubFilter>("all");
+  const [historyModalStudent, setHistoryModalStudent] = useState<{
+    studentId: string;
+    studentName: string;
+  } | null>(null);
+  const [sendToFinanceStudent, setSendToFinanceStudent] =
+    useState<OperationStudentPanelProgress | null>(null);
+  const [createTaskStudent, setCreateTaskStudent] =
+    useState<OperationStudentPanelProgress | null>(null);
+  const [selectedSidebarTaskId, setSelectedSidebarTaskId] = useState<string | null>(null);
+  const [previewReceiptDoc, setPreviewReceiptDoc] =
+    useState<PreviewableReceipt | null>(null);
+  const [cancellingPaymentId, setCancellingPaymentId] = useState<string | null>(null);
+  const [financeView, setFinanceView] = useState<"chats" | "payments">("chats");
+  const [instructorViewStates, setInstructorViewStates] = useState<
+    Record<string, InstructorSidebarViewState>
+  >({});
+  const [instructorReturnContext, setInstructorReturnContext] =
+    useState<InstructorReturnContext<InboxFilter> | null>(null);
+  const [openingStudentId, setOpeningStudentId] = useState<string | null>(null);
+  const {
+    summaryMap: operationSummaryMap,
+    loadInstructorRoster,
+    prefetchInstructorRoster,
+    getInstructorRosterState,
+    loadConversationPanel,
+    prefetchConversationPanel,
+    getConversationPanelState,
+    loadStudentHistory,
+    getStudentHistoryState,
+  } = useOperationInboxLinks({ enabled: isOperationInbox });
   const { isReadOnly: isGlobalReadOnly, user, token, authFetch } = useAuth();
   const { isNavCollapsed, isMdUp, isLgUp, isXlUp } = useSidebarLayout();
   const layoutScope = useMemo(() => getSidebarPreferenceScope(user), [user]);
@@ -530,6 +616,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     fetchConversationAvatar,
     queueConversationAvatars,
     openGroupMemberChat,
+    openOperationStudentInbox,
     updateConversationClaude,
     whatsappStatuses,
     whatsappStatusLoaded,
@@ -761,26 +848,58 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     return () => window.clearTimeout(timer);
   }, [inboxToast]);
 
-  const bucketCounts = useMemo(() => getInboxBucketCounts(conversations), [conversations]);
+  // WhatsApp-like behavior: hide empty 0-message 1:1 chats from Operation/Finance
+  // inbox lists & counts until the first message is sent or received.
+  const listConversations = useMemo(
+    () =>
+      isDedicatedWaInbox
+        ? conversations.filter((conv) => !isHiddenEmptyWhatsAppChat(conv, inboxMode))
+        : conversations,
+    [isDedicatedWaInbox, conversations, inboxMode]
+  );
+
+  const bucketCounts = useMemo(
+    () => getInboxBucketCounts(listConversations),
+    [listConversations]
+  );
   const groupCount = useMemo(
-    () => (isDedicatedWaInbox ? getGroupConversationCount(conversations) : 0),
-    [isDedicatedWaInbox, conversations]
+    () => (isDedicatedWaInbox ? getGroupConversationCount(listConversations) : 0),
+    [isDedicatedWaInbox, listConversations]
   );
   const unreadConvCount = useMemo(
-    () => (isDedicatedWaInbox ? getUnreadConversationCount(conversations) : 0),
-    [isDedicatedWaInbox, conversations]
+    () => (isDedicatedWaInbox ? getUnreadConversationCount(listConversations) : 0),
+    [isDedicatedWaInbox, listConversations]
   );
   const savedConvCount = useMemo(
-    () => (canDownloadChat ? getSavedConversationCount(conversations) : 0),
-    [canDownloadChat, conversations]
+    () => (canDownloadChat ? getSavedConversationCount(listConversations) : 0),
+    [canDownloadChat, listConversations]
   );
-  const activeBucketTotal = useMemo(
+  const operationRenewalCounts = useMemo(
     () =>
-      activeFilter === "Groups"
-        ? groupCount
-        : getFilterBucketTotal(bucketCounts, activeFilter, savedConvCount),
-    [bucketCounts, activeFilter, groupCount, savedConvCount]
+      isOperationInbox
+        ? computeOperationRenewalCounts(listConversations, operationSummaryMap)
+        : { total: 0, overdue: 0, renewalDue: 0, frozen: 0 },
+    [isOperationInbox, listConversations, operationSummaryMap]
   );
+  const activeBucketTotal = useMemo(() => {
+    if (isOperationInbox && activeFilter === "Renewals") {
+      if (renewalSubFilter === "overdue") return operationRenewalCounts.overdue;
+      if (renewalSubFilter === "renewal_due") return operationRenewalCounts.renewalDue;
+      if (renewalSubFilter === "frozen") return operationRenewalCounts.frozen;
+      return operationRenewalCounts.total;
+    }
+    return activeFilter === "Groups"
+      ? groupCount
+      : getFilterBucketTotal(bucketCounts, activeFilter, savedConvCount);
+  }, [
+    isOperationInbox,
+    activeFilter,
+    renewalSubFilter,
+    operationRenewalCounts,
+    bucketCounts,
+    groupCount,
+    savedConvCount,
+  ]);
 
   const labelMap = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
   const labelNameMap = useMemo(() => buildLabelNameMap(labels), [labels]);
@@ -814,9 +933,15 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   // ── Pre-date filter conversations (tab filter + search query) for live preset badge counts ──
   const tabAndSearchFilteredConvs = useMemo(() => {
     const q = deferredSearchQuery.trim();
-    return conversations.filter((conv) => {
+    return listConversations.filter((conv) => {
       if (!matchesInboxFilter(conv, activeFilter, user?.name)) {
         return false;
+      }
+
+      if (isOperationInbox && activeFilter === "Renewals") {
+        if (!matchesOperationRenewalFilter(operationSummaryMap[conv.id], renewalSubFilter)) {
+          return false;
+        }
       }
 
       if (q && !matchLeadSearch(conv, q, labelNameMap)) {
@@ -824,7 +949,16 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       }
       return true;
     });
-  }, [conversations, activeFilter, deferredSearchQuery, user?.name, labelNameMap]);
+  }, [
+    listConversations,
+    activeFilter,
+    isOperationInbox,
+    operationSummaryMap,
+    renewalSubFilter,
+    deferredSearchQuery,
+    user?.name,
+    labelNameMap,
+  ]);
 
   // Compute label popover counts lazily — skip scanning the entire list while popover is closed
   const labelFilterCounts = useMemo(() => {
@@ -879,45 +1013,66 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             matchesLabelFilter(conv.labels, effectiveSelectedLabelIds)
           );
 
-    if (datePreset === "ALL") return base;
+    const result =
+      datePreset === "ALL"
+        ? base
+        : (() => {
+            let rangeStart: number | null = null;
+            let rangeEnd: number | null = null;
 
-    let rangeStart: number | null = null;
-    let rangeEnd: number | null = null;
+            if (datePreset === "TODAY") {
+              rangeStart = dateBounds.todayStart;
+              rangeEnd = dateBounds.todayEnd;
+            } else if (datePreset === "YESTERDAY") {
+              rangeStart = dateBounds.yesterdayStart;
+              rangeEnd = dateBounds.yesterdayEnd;
+            } else if (datePreset === "LAST_7D") {
+              rangeStart = dateBounds.last7dStart;
+              rangeEnd = dateBounds.todayEnd;
+            } else if (datePreset === "CUSTOM") {
+              const fromBounds = customDateFrom ? parseLocalDayBounds(customDateFrom) : null;
+              const toBounds = customDateTo ? parseLocalDayBounds(customDateTo) : null;
+              if (fromBounds && toBounds) {
+                rangeStart = Math.min(fromBounds.start, toBounds.start);
+                rangeEnd = Math.max(fromBounds.end, toBounds.end);
+              } else if (fromBounds) {
+                rangeStart = fromBounds.start;
+                rangeEnd = fromBounds.end;
+              } else if (toBounds) {
+                rangeStart = toBounds.start;
+                rangeEnd = toBounds.end;
+              } else {
+                return base;
+              }
+            }
 
-    if (datePreset === "TODAY") {
-      rangeStart = dateBounds.todayStart;
-      rangeEnd = dateBounds.todayEnd;
-    } else if (datePreset === "YESTERDAY") {
-      rangeStart = dateBounds.yesterdayStart;
-      rangeEnd = dateBounds.yesterdayEnd;
-    } else if (datePreset === "LAST_7D") {
-      rangeStart = dateBounds.last7dStart;
-      rangeEnd = dateBounds.todayEnd;
-    } else if (datePreset === "CUSTOM") {
-      const fromBounds = customDateFrom ? parseLocalDayBounds(customDateFrom) : null;
-      const toBounds = customDateTo ? parseLocalDayBounds(customDateTo) : null;
-      if (fromBounds && toBounds) {
-        rangeStart = Math.min(fromBounds.start, toBounds.start);
-        rangeEnd = Math.max(fromBounds.end, toBounds.end);
-      } else if (fromBounds) {
-        rangeStart = fromBounds.start;
-        rangeEnd = fromBounds.end;
-      } else if (toBounds) {
-        rangeStart = toBounds.start;
-        rangeEnd = toBounds.end;
-      } else {
-        return base;
-      }
+            return base.filter((conv) => {
+              const ts = conv.lastMessageAt || 0;
+              if (!ts) return false;
+              if (rangeStart !== null && ts < rangeStart) return false;
+              if (rangeEnd !== null && ts > rangeEnd) return false;
+              return true;
+            });
+          })();
+
+    if (isOperationInbox && activeFilter === "Renewals") {
+      return [...result].sort((a, b) =>
+        compareOperationRenewalUrgency(a, b, operationSummaryMap)
+      );
     }
 
-    return base.filter((conv) => {
-      const ts = conv.lastMessageAt || 0;
-      if (!ts) return false;
-      if (rangeStart !== null && ts < rangeStart) return false;
-      if (rangeEnd !== null && ts > rangeEnd) return false;
-      return true;
-    });
-  }, [tabAndSearchFilteredConvs, effectiveSelectedLabelIds, datePreset, dateBounds, customDateFrom, customDateTo]);
+    return result;
+  }, [
+    tabAndSearchFilteredConvs,
+    effectiveSelectedLabelIds,
+    datePreset,
+    dateBounds,
+    customDateFrom,
+    customDateTo,
+    isOperationInbox,
+    activeFilter,
+    operationSummaryMap,
+  ]);
 
   // Only compute cross-bucket search hints when the current view is actually empty
   const crossBucketSearchCounts = useMemo(() => {
@@ -925,13 +1080,13 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     if (!q || filteredConversations.length > 0) return { done: 0, archived: 0 };
     let done = 0;
     let archived = 0;
-    for (const conv of conversations) {
+    for (const conv of listConversations) {
       if (!matchLeadSearch(conv, q, labelNameMap)) continue;
       if (isConversationArchived(conv)) archived += 1;
       else if (isConversationDone(conv)) done += 1;
     }
     return { done, archived };
-  }, [conversations, deferredSearchQuery, labelNameMap, filteredConversations.length]);
+  }, [listConversations, deferredSearchQuery, labelNameMap, filteredConversations.length]);
 
   const listFilterResetKey = `${activeFilter}|${datePreset}|${customDateFrom}|${customDateTo}|${deferredSearchQuery}|${effectiveSelectedLabelIds.join(",")}`;
   const effectiveListScrollTop =
@@ -1804,9 +1959,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   );
 
   const handleSelectMemberConversation = useCallback(
-    (targetConvId: string) => {
+    (targetConvId: string, options?: { preserveInstructorReturn?: boolean }) => {
       if (!targetConvId) return;
-      if (activeFilter === "Groups") {
+      if (!options?.preserveInstructorReturn) {
+        setInstructorReturnContext(null);
+      }
+      if (activeFilter !== "All") {
         setActiveFilter("All");
       }
       setGroupInfoModalState({ open: false, initialMember: null });
@@ -2167,6 +2325,13 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     [setLightboxImage]
   );
 
+  const handleOpenReceiptPreview = useCallback(
+    (doc: PreviewableReceipt) => {
+      setPreviewReceiptDoc(doc);
+    },
+    []
+  );
+
   const handleCopyMessage = useCallback((messageId: string, text: string) => {
     if (!text || typeof navigator === "undefined") return;
     navigator.clipboard?.writeText(text).catch(() => {});
@@ -2221,17 +2386,384 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       if (!canAutoFocusChatComposerInBrowser()) {
         blurActiveTextInput();
       }
+      setInstructorReturnContext(null);
       setActiveChatId(id);
       setMobileView("chat");
       setShowDetailsPanel(false);
       if (isDedicatedWaInbox) {
         markConversationAsRead(id);
       }
+      if (isOperationInbox) {
+        const summary = operationSummaryMap[id];
+        if (isInstructorChatSummary(summary)) {
+          void loadInstructorRoster(summary.instructorId);
+        } else if (isStudentChatSummary(summary)) {
+          void loadConversationPanel(id);
+        }
+      }
     },
-    [setActiveChatId, isDedicatedWaInbox, markConversationAsRead]
+    [
+      setActiveChatId,
+      isDedicatedWaInbox,
+      markConversationAsRead,
+      isOperationInbox,
+      operationSummaryMap,
+      loadInstructorRoster,
+      loadConversationPanel,
+    ]
   );
 
+  const handlePrefetchConv = useCallback(
+    (id: string) => {
+      prefetchChatMessages(id);
+      if (isOperationInbox) {
+        const summary = operationSummaryMap[id];
+        if (isInstructorChatSummary(summary)) {
+          prefetchInstructorRoster(summary.instructorId);
+        } else if (isStudentChatSummary(summary)) {
+          prefetchConversationPanel(id);
+        }
+      }
+    },
+    [
+      prefetchChatMessages,
+      isOperationInbox,
+      operationSummaryMap,
+      prefetchInstructorRoster,
+      prefetchConversationPanel,
+    ]
+  );
+
+  const operationAvatarByConvId = useMemo(() => {
+    if (!isOperationInbox) return {} as Record<string, string | null>;
+    const map: Record<string, string | null> = {};
+    for (const c of operationConversations) {
+      if (c.isGroup) continue;
+      const url = getConversationAvatarUrl(c);
+      if (url && !failedAvatarUrls[url]) {
+        map[c.id] = url;
+      }
+    }
+    return map;
+  }, [isOperationInbox, operationConversations, failedAvatarUrls]);
+
+  const operationNameByConvId = useMemo(() => {
+    if (!isOperationInbox) return {} as Record<string, string | null>;
+    const map: Record<string, string | null> = {};
+    for (const c of operationConversations) {
+      const preferred =
+        c.leadName && !isPhoneLikeDisplayName(c.leadName)
+          ? c.leadName.trim()
+          : c.name && !isPhoneLikeDisplayName(c.name)
+          ? c.name.trim()
+          : null;
+      if (preferred) {
+        map[c.id] = preferred;
+      }
+    }
+    return map;
+  }, [isOperationInbox, operationConversations]);
+
+  const activeOperationSummary =
+    isOperationInbox && activeConv ? operationSummaryMap[activeConv.id] ?? null : null;
+  const activeInstructorSummary = isInstructorChatSummary(activeOperationSummary)
+    ? activeOperationSummary
+    : null;
+  const activeStudentSummary = isStudentChatSummary(activeOperationSummary)
+    ? activeOperationSummary
+    : null;
+  const activeInstructorId = activeInstructorSummary?.instructorId ?? null;
+  const activeInstructorRosterState = getInstructorRosterState(activeInstructorId);
+  const activeStudentPanelState = getConversationPanelState(
+    activeStudentSummary && activeConv ? activeConv.id : null
+  );
+  const activeHistoryState = getStudentHistoryState(historyModalStudent?.studentId);
+  const activeInstructorReturn = useMemo(
+    () => getActiveInstructorReturnContext(instructorReturnContext, activeConv?.id),
+    [instructorReturnContext, activeConv?.id]
+  );
+
+  const saveInstructorViewState = useCallback(
+    (convId: string, nextState: InstructorSidebarViewState) => {
+      setInstructorViewStates((prev) => {
+        const curr = prev[convId];
+        if (
+          curr &&
+          curr.searchOpen === nextState.searchOpen &&
+          curr.searchQuery === nextState.searchQuery &&
+          curr.trackFilter === nextState.trackFilter &&
+          curr.showPausedSection === nextState.showPausedSection &&
+          curr.scrollTop === nextState.scrollTop
+        ) {
+          return prev;
+        }
+        return { ...prev, [convId]: nextState };
+      });
+    },
+    []
+  );
+
+  const handleSelectInstructorStudent = useCallback(
+    async (
+      student: OperationInstructorRosterStudent,
+      viewState: InstructorSidebarViewState
+    ) => {
+      const originConv = activeConv;
+      const originConvId = originConv?.id ?? null;
+      const originDisplayName = originConv
+        ? getEditableLeadDisplayName(originConv)
+        : activeInstructorSummary?.instructorName ?? "Instructor";
+      const originPreviousFilter = activeFilter;
+      const originOverlayOpen = !canDockDetails;
+
+      if (originConvId) {
+        saveInstructorViewState(originConvId, viewState);
+        setInstructorSidebarTabs((prev) =>
+          prev[originConvId] === "students" ? prev : { ...prev, [originConvId]: "students" }
+        );
+      }
+
+      const navigateToStudent = (targetConvId: string) => {
+        handleSelectMemberConversation(targetConvId, { preserveInstructorReturn: true });
+        if (originConvId && targetConvId !== originConvId) {
+          setInstructorReturnContext({
+            instructorConvId: originConvId,
+            instructorDisplayName: originDisplayName,
+            studentConvId: targetConvId,
+            previousFilter: originPreviousFilter,
+            restoreOverlayPanel: originOverlayOpen,
+          });
+        } else {
+          setInstructorReturnContext(null);
+        }
+      };
+
+      if (student.directConversationId) {
+        navigateToStudent(student.directConversationId);
+        return;
+      }
+      if (isReadOnly || openingStudentId) return;
+
+      setOpeningStudentId(student.studentId);
+      try {
+        const res = await openOperationStudentInbox(student.studentId);
+        if (!res.ok || !res.conversationId) {
+          setInboxToast({
+            type: "error",
+            message: res.error || "Could not open 1:1 WhatsApp chat for this student.",
+          });
+          return;
+        }
+        // Only navigate if the user is still on the originating instructor chat
+        if (originConvId && activeConvRef.current?.id !== originConvId) {
+          return;
+        }
+        navigateToStudent(res.conversationId);
+        if (activeInstructorId) {
+          void loadInstructorRoster(activeInstructorId, { force: true, silent: true });
+        }
+      } finally {
+        setOpeningStudentId(null);
+      }
+    },
+    [
+      activeConv,
+      activeInstructorSummary?.instructorName,
+      activeFilter,
+      canDockDetails,
+      saveInstructorViewState,
+      handleSelectMemberConversation,
+      isReadOnly,
+      openingStudentId,
+      openOperationStudentInbox,
+      activeInstructorId,
+      loadInstructorRoster,
+    ]
+  );
+
+  // Trigger initial load when an instructor chat is already selected as summaryMap hydrates
+  useEffect(() => {
+    if (!isOperationInbox || !activeInstructorId) return;
+    if (activeInstructorRosterState.status === "idle") {
+      void loadInstructorRoster(activeInstructorId);
+    }
+  }, [
+    isOperationInbox,
+    activeInstructorId,
+    activeInstructorRosterState.status,
+    loadInstructorRoster,
+  ]);
+
+  // Trigger initial load when a student chat is selected or summaryMap hydrates
+  const activeStudentConvId = activeStudentSummary && activeConv ? activeConv.id : null;
+  const activePrimaryStudentId = activeStudentSummary?.studentIds?.[0] ?? null;
+  const canSendPaymentToFinance =
+    isOperationInbox && !isReadOnly && canSubmitPaymentVerificationRole(user?.role);
+  const canCreateOperationTask =
+    isOperationInbox && !isReadOnly && canEditOperationTasksRole(user?.role);
+  const canReviewFinancePayments =
+    isFinanceInbox && !isReadOnly && canReviewPaymentVerificationRole(user?.role);
+
+  const studentPaymentVerifications = usePaymentVerifications({
+    enabled: isOperationInbox && Boolean(activeStudentConvId),
+    studentId:
+      activeStudentSummary && activeStudentSummary.studentIds.length === 1
+        ? activePrimaryStudentId
+        : null,
+    conversationId:
+      activeStudentSummary && activeStudentSummary.studentIds.length > 1
+        ? activeStudentConvId
+        : null,
+  });
+
+  const activeChatTasks = useOperationTasks({
+    enabled: isOperationInbox && Boolean(activeStudentConvId),
+    conversationId: activeStudentConvId || "",
+  });
+
+  const { students: taskStudentOptions, loading: loadingTaskStudents } =
+    useOperationStudentDirectory({
+      enabled: isOperationInbox && Boolean(createTaskStudent),
+    });
+
+  const activeOpenChatTasks = useMemo(
+    () => activeChatTasks.items.filter((t) => t.status !== "done"),
+    [activeChatTasks.items]
+  );
+
+  const selectedSidebarTask: OperationTask | null = useMemo(
+    () =>
+      selectedSidebarTaskId
+        ? activeChatTasks.items.find((t) => t.id === selectedSidebarTaskId) ?? null
+        : null,
+    [activeChatTasks.items, selectedSidebarTaskId]
+  );
+
+  const financePaymentQueue = usePaymentVerifications({
+    enabled: isFinanceInbox,
+  });
+
+  const activeReceiptCandidates = useMemo(
+    () =>
+      isOperationInbox && activeConv
+        ? extractRecentReceiptCandidates(activeConv.messages || [])
+        : [],
+    [isOperationInbox, activeConv]
+  );
+
+  const handleCreatePaymentVerification = useCallback(
+    async (payload: CreatePaymentVerificationInput) => {
+      const res = await studentPaymentVerifications.createRequest(payload);
+      if (res.ok) {
+        setInboxToast({
+          type: "success",
+          message: `Payment check (${payload.amountSar.toLocaleString()} SAR) sent to Finance`,
+        });
+      }
+      return res;
+    },
+    [studentPaymentVerifications]
+  );
+
+  const handleCancelPaymentVerification = useCallback(
+    async (requestId: string) => {
+      if (cancellingPaymentId) return;
+      setCancellingPaymentId(requestId);
+      try {
+        const res = await studentPaymentVerifications.cancelRequest(requestId);
+        if (res.ok) {
+          setInboxToast({ type: "success", message: "Pending payment check cancelled" });
+        } else {
+          setInboxToast({
+            type: "error",
+            message: res.error || "Could not cancel payment check.",
+          });
+        }
+      } finally {
+        setCancellingPaymentId(null);
+      }
+    },
+    [cancellingPaymentId, studentPaymentVerifications]
+  );
+
+  const handleReviewFinancePayment = useCallback(
+    async (requestId: string, payload: ReviewPaymentVerificationInput) => {
+      const res = await financePaymentQueue.reviewRequest(requestId, payload);
+      if (res.ok) {
+        setInboxToast({
+          type: "success",
+          message:
+            payload.status === "paid"
+              ? "Payment confirmed as Paid — Operations updated automatically"
+              : "Payment marked as Not Paid — Operations notified",
+        });
+      }
+      return res;
+    },
+    [financePaymentQueue]
+  );
+
+  useEffect(() => {
+    if (!isOperationInbox || !activeStudentConvId) return;
+    if (activeStudentPanelState.status === "idle") {
+      void loadConversationPanel(activeStudentConvId);
+    }
+  }, [
+    isOperationInbox,
+    activeStudentConvId,
+    activeStudentPanelState.status,
+    loadConversationPanel,
+  ]);
+
+  const handleOpenStudentFullHistory = useCallback(
+    (studentId: string) => {
+      if (!studentId) return;
+      const panelData =
+        activeStudentPanelState.status === "idle" ? null : activeStudentPanelState.data;
+      const foundStudent = panelData?.students?.find((s) => s.studentId === studentId);
+      const fallbackName =
+        foundStudent?.studentName ||
+        activeStudentSummary?.studentNames?.[0] ||
+        (activeConv ? getEditableLeadDisplayName(activeConv) : "");
+      setHistoryModalStudent({ studentId, studentName: fallbackName });
+      void loadStudentHistory(studentId);
+    },
+    [activeStudentPanelState, activeStudentSummary, activeConv, loadStudentHistory]
+  );
+
+  // Queue WhatsApp 1:1 profile picture resolution for assigned students missing a cached WA photo
+  const activeInstructorTab =
+    activeConv && activeInstructorSummary
+      ? resolveInstructorSidebarTab(instructorSidebarTabs, activeConv.id)
+      : "details";
+  useEffect(() => {
+    if (!isOperationInbox || !activeInstructorId || activeInstructorTab !== "students") return;
+    const rosterData =
+      activeInstructorRosterState.status === "idle" ? null : activeInstructorRosterState.data;
+    if (!rosterData) return;
+
+    const missingDirectIds: string[] = [];
+    for (const student of [...rosterData.activeStudents, ...rosterData.pausedOrFrozenStudents]) {
+      const cid = student.directConversationId;
+      if (!cid) continue;
+      if (!operationAvatarByConvId[cid] && !student.whatsappProfilePic) {
+        missingDirectIds.push(cid);
+      }
+    }
+    if (missingDirectIds.length > 0) {
+      queueConversationAvatars(missingDirectIds);
+    }
+  }, [
+    isOperationInbox,
+    activeInstructorId,
+    activeInstructorTab,
+    activeInstructorRosterState,
+    operationAvatarByConvId,
+    queueConversationAvatars,
+  ]);
+
   const handleBackToList = useCallback(() => {
+    setInstructorReturnContext(null);
     setMobileView("list");
     setShowDetailsPanel(false);
     setGroupInfoModalState({ open: false, initialMember: null });
@@ -2242,6 +2774,47 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   useEffect(() => {
     bucketCtxRef.current = { conversations, activeChatId, activeFilter };
   }, [conversations, activeChatId, activeFilter]);
+
+  const handleReturnToInstructor = useCallback(() => {
+    const ctx = activeInstructorReturn;
+    if (!ctx) return;
+
+    if (!canAutoFocusChatComposerInBrowser()) {
+      blurActiveTextInput();
+    }
+
+    const { conversations: currConvs, activeFilter: currFilter } = bucketCtxRef.current;
+    const instructorConv = currConvs.find((c) => c.id === ctx.instructorConvId);
+    if (
+      ctx.previousFilter !== currFilter &&
+      instructorConv &&
+      matchesInboxFilter(instructorConv, ctx.previousFilter, user?.name)
+    ) {
+      setActiveFilter(ctx.previousFilter);
+    }
+
+    setInstructorReturnContext(null);
+    setGroupInfoModalState({ open: false, initialMember: null });
+    setInstructorSidebarTabs((prev) =>
+      prev[ctx.instructorConvId] === "students"
+        ? prev
+        : { ...prev, [ctx.instructorConvId]: "students" }
+    );
+    setActiveChatId(ctx.instructorConvId);
+    setMobileView("chat");
+    if (canDockDetails) {
+      setPersistedDetailsCollapsed(false);
+      setShowDetailsPanel(false);
+    } else if (ctx.restoreOverlayPanel) {
+      setShowDetailsPanel(true);
+    }
+  }, [
+    activeInstructorReturn,
+    user?.name,
+    setActiveChatId,
+    canDockDetails,
+    setPersistedDetailsCollapsed,
+  ]);
 
   const applyInboxBucketChange = useCallback(
     (
@@ -2590,6 +3163,13 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     onBack: handleBackToList,
     scope: "mobile",
   });
+  // Instructor -> Student return layer works on desktop browser Back AND mobile hardware/swipe Back
+  useMobileBackLayer({
+    id: `inbox-instructor-return-${inboxMode}`,
+    active: Boolean(activeInstructorReturn),
+    onBack: handleReturnToInstructor,
+    scope: "always",
+  });
   useMobileBackLayer({
     id: `inbox-details-${inboxMode}`,
     active: detailsPresentation.mode === "overlay" && !showGroupInfoSide,
@@ -2641,6 +3221,20 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       className="flex h-full overflow-hidden"
       style={{ background: "var(--bg-page)", color: "var(--text-primary)" }}
     >
+      {isFinanceInbox && financeView === "payments" ? (
+        <FinancePaymentsPanel
+          items={financePaymentQueue.items}
+          summary={financePaymentQueue.summary}
+          loading={financePaymentQueue.loading}
+          error={financePaymentQueue.error}
+          canReview={canReviewFinancePayments}
+          onSwitchToChats={() => setFinanceView("chats")}
+          onRetry={() => void financePaymentQueue.refresh()}
+          onReview={handleReviewFinancePayment}
+          onOpenReceiptPreview={(receipt) => setPreviewReceiptDoc(receipt)}
+        />
+      ) : (
+      <>
       {/* ── LEFT: Conversations List ── */}
       <div
         className={`
@@ -2698,6 +3292,49 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </button>
             )}
           </div>
+
+          {/* Finance Inbox Workspace Switch: Chats | Payments */}
+          {isFinanceInbox && (
+            <div
+              role="tablist"
+              aria-label="Finance workspace views"
+              className="flex items-stretch gap-3 border-b -mx-3 md:-mx-3.5 px-3 md:px-3.5"
+              style={{ borderColor: "var(--border-main)" }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={true}
+                className="relative pb-2 text-[12.5px] font-semibold cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
+              >
+                <span>Chats</span>
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 inset-x-0 h-[2px] rounded-full"
+                  style={{ background: "var(--bg-banner)" }}
+                />
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={false}
+                onClick={() => setFinanceView("payments")}
+                className="relative pb-2 inline-flex items-center gap-1.5 text-[12.5px] font-semibold transition-colors cursor-pointer hover:text-[var(--text-primary)]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <span>Payments</span>
+                {financePaymentQueue.summary.pendingCount > 0 && (
+                  <span
+                    className="text-[11.5px] font-bold tabular-nums"
+                    style={{ color: "var(--label-amber-text)" }}
+                  >
+                    {financePaymentQueue.summary.pendingCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
 
           {/* Row 2: Mobile inline Search + Labels + Dates on one compact line; Desktop keeps full 2-column Labels + Dates */}
           <div className="relative flex items-center gap-1.5">
@@ -2825,6 +3462,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                         <p className="text-[11px] px-2 py-3 text-center" style={{ color: "var(--text-muted)" }}>
                           {isFinanceInbox
                             ? "No Finance labels yet. Add labels from any chat\u2019s details panel."
+                            : isOperationInbox
+                            ? "No labels yet. Add labels from any student or instructor details panel."
                             : "No labels yet. Add labels from any lead\u2019s details panel."}
                         </p>
                       ) : filteredLabelOptions.length === 0 ? (
@@ -3113,6 +3752,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           {/* Row 3: Adaptive Single-Row Quick Filters (All + Top 3 Most-Used) + Grouped More Menu */}
           {(() => {
             const getFilterPillCount = (filter: InboxFilter): number | null => {
+              if (filter === "Renewals") return operationRenewalCounts.total;
               if (filter === "Saved") return savedConvCount;
               if (filter === "DONE") return bucketCounts.done;
               if (filter === "Archived") return bucketCounts.archived;
@@ -3339,6 +3979,86 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </div>
             );
           })()}
+
+          {/* Row 4 (Renewals sub-filters): Overdue · Renewal due · Frozen */}
+          {isOperationInbox && activeFilter === "Renewals" && (
+            <div
+              className="flex items-center gap-1 overflow-x-auto no-scrollbar pt-0.5"
+              role="tablist"
+              aria-label="Renewal status filters"
+            >
+              {(
+                [
+                  {
+                    id: "all" as const,
+                    label: "All",
+                    count: operationRenewalCounts.total,
+                    activeStyle: {
+                      background: "var(--bg-selected)",
+                      borderColor: "var(--label-blue-border)",
+                      color: "var(--bg-banner)",
+                    },
+                  },
+                  {
+                    id: "overdue" as const,
+                    label: "Overdue",
+                    count: operationRenewalCounts.overdue,
+                    activeStyle: {
+                      background: "var(--label-red-bg)",
+                      borderColor: "var(--label-red-border)",
+                      color: "var(--label-red-text)",
+                    },
+                  },
+                  {
+                    id: "renewal_due" as const,
+                    label: "Renewal due",
+                    count: operationRenewalCounts.renewalDue,
+                    activeStyle: {
+                      background: "var(--label-amber-bg)",
+                      borderColor: "var(--label-amber-border)",
+                      color: "var(--label-amber-text)",
+                    },
+                  },
+                  {
+                    id: "frozen" as const,
+                    label: "Frozen",
+                    count: operationRenewalCounts.frozen,
+                    activeStyle: {
+                      background: "var(--label-blue-bg)",
+                      borderColor: "var(--label-blue-border)",
+                      color: "var(--label-blue-text)",
+                    },
+                  },
+                ]
+              ).map((chip) => {
+                const selected = renewalSubFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setRenewalSubFilter(chip.id)}
+                    className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 min-h-[24px] rounded-md border transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                    style={
+                      selected
+                        ? chip.activeStyle
+                        : {
+                            background: "transparent",
+                            borderColor: "var(--border-main)",
+                            color: "var(--text-secondary)",
+                          }
+                    }
+                  >
+                    <span>{chip.label}</span>
+                    <span className="text-[10px] font-bold tabular-nums opacity-85">
+                      {chip.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Persistent Batch Export Bar on Saved Tab */}
@@ -3569,6 +4289,14 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   ? isDedicatedWaInbox
                     ? "No conversations found"
                     : "No leads found"
+                  : activeFilter === "Renewals"
+                  ? renewalSubFilter === "overdue"
+                    ? "No overdue students"
+                    : renewalSubFilter === "renewal_due"
+                    ? "No renewals due"
+                    : renewalSubFilter === "frozen"
+                    ? "No frozen students"
+                    : "No renewals needed"
                   : activeFilter === "Saved"
                   ? "No saved conversations"
                   : activeFilter === "Groups"
@@ -3592,6 +4320,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   ? `No conversations in ${activeFilter} with ${labelFilterDisplayText}`
                   : isDateFiltered
                   ? `No conversations in ${activeFilter} for ${dateFilterDisplayLabel}`
+                  : activeFilter === "Renewals"
+                  ? "Linked student chats that are overdue, due for renewal, or frozen appear here automatically."
                   : activeFilter === "Saved"
                   ? "Open a conversation and choose Save to download from the Actions menu."
                   : activeFilter === "Groups"
@@ -3696,6 +4426,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 const convSaved = Boolean(conv.savedForAgent);
                 const cardAvatarUrl = getConversationAvatarUrl(conv);
                 const isCardAvatarFailed = Boolean(cardAvatarUrl && failedAvatarUrls[cardAvatarUrl]);
+                const cardOpSummary = isOperationInbox ? operationSummaryMap[conv.id] : null;
+                const cardOperationStatus =
+                  isStudentChatSummary(cardOpSummary) &&
+                  isDisplayableStudentStatus(cardOpSummary.overallStatus)
+                    ? cardOpSummary.overallStatus
+                    : null;
                 const subtitle = conv.isGroup
                   ? `Group · ${conv.agent}`
                   : conv.leadName && conv.leadName !== conv.name
@@ -3722,8 +4458,9 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     isReadOnly={isReadOnly}
                     canDownloadChat={canDownloadChat}
                     labels={labels}
+                    operationStatus={cardOperationStatus}
                     onSelect={handleSelectConv}
-                    onPrefetch={prefetchChatMessages}
+                    onPrefetch={handlePrefetchConv}
                     onMeasureHeight={handleMeasureCardHeight}
                     onApplyBucketChange={applyInboxBucketChange}
                     onMarkAsUnread={
@@ -3822,8 +4559,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               <div className="flex items-center gap-1.5 md:gap-2 min-w-0 flex-1">
                 <button
                   type="button"
-                  onClick={handleBackToList}
-                  aria-label="Back to conversations"
+                  onClick={activeInstructorReturn ? handleReturnToInstructor : handleBackToList}
+                  aria-label={
+                    activeInstructorReturn
+                      ? `Back to ${activeInstructorReturn.instructorDisplayName}`
+                      : "Back to conversations"
+                  }
                   className="md:hidden min-w-[36px] min-h-[36px] flex items-center justify-center -ml-1.5 shrink-0 rounded-md transition-colors"
                   style={{ color: "var(--text-secondary)" }}
                 >
@@ -4076,6 +4817,66 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               </div>
             </div>
 
+            {/* Return to Instructor Sidebar Bar */}
+            {activeInstructorReturn && (
+              <div
+                className="px-2.5 sm:px-4 md:px-6 min-h-[44px] sm:min-h-[34px] flex items-center justify-between gap-2 shrink-0"
+                style={{
+                  background: "var(--bg-panel)",
+                  borderBottom: "1px solid var(--border-main)",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={handleReturnToInstructor}
+                  title={`Return to ${activeInstructorReturn.instructorDisplayName} · Students`}
+                  className="group min-w-0 flex-1 min-h-[44px] sm:min-h-[34px] flex items-center gap-1.5 text-start cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                >
+                  <ArrowLeft
+                    className="w-3.5 h-3.5 shrink-0 transition-transform group-hover:-translate-x-0.5"
+                    style={{ color: "var(--bg-banner)" }}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className="text-[12px] font-medium shrink-0"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Back to
+                  </span>
+                  <span
+                    dir="auto"
+                    className="text-[12.5px] font-semibold truncate group-hover:underline"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {activeInstructorReturn.instructorDisplayName}
+                  </span>
+                  <span
+                    className="text-[12px] shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                    aria-hidden="true"
+                  >
+                    ·
+                  </span>
+                  <span
+                    className="text-[12px] font-medium shrink-0"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    Students
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInstructorReturnContext(null)}
+                  aria-label="Dismiss return bar"
+                  title="Dismiss"
+                  className="min-w-[44px] min-h-[44px] sm:min-w-[26px] sm:min-h-[26px] -me-1.5 flex items-center justify-center rounded-md transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] shrink-0"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Done / Archived State Strip */}
             {(isConversationArchived(activeConv) || isConversationDone(activeConv)) && (
               <div
@@ -4210,6 +5011,14 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                           ? "No messages in this conversation yet."
                           : activeConv.isGroup
                           ? "No messages synced in this group yet. Send a message below, or new group messages will appear here live."
+                          : isOperationInbox
+                          ? `No messages in this conversation yet. Send a WhatsApp message below to start chatting with this ${
+                              activeInstructorSummary
+                                ? "instructor"
+                                : activeStudentSummary
+                                ? "student"
+                                : "contact"
+                            }.`
                           : "No messages in this conversation yet. Send a WhatsApp message below to start chatting with this lead."}
                       </p>
                       {activeConv.notes && (
@@ -4255,7 +5064,57 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   </button>
                 </div>
               )}
-              {renderedActiveMessages.map((msg, msgIdx) => {
+              {interleaveTimelinePayments(
+                renderedActiveMessages,
+                isOperationInbox ? studentPaymentVerifications.items : []
+              ).map((entry) => {
+                if (entry.kind === "payment") {
+                  const p = entry.payment;
+                  const isPaid = p.status === "paid";
+                  return (
+                    <div key={`pv-marker-${p.id}`} className="flex justify-center py-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activeConv) {
+                            setStudentSidebarTabs((prev) => ({
+                              ...prev,
+                              [activeConv.id]: "package",
+                            }));
+                            handleExpandDetailsPanel();
+                          }
+                        }}
+                        title="Open Package tab to view payment details"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11.5px] font-semibold transition-opacity hover:opacity-85 cursor-pointer max-w-full"
+                        style={
+                          isPaid
+                            ? {
+                                background: "var(--label-green-bg)",
+                                borderColor: "var(--label-green-border)",
+                                color: "var(--label-green-text)",
+                              }
+                            : {
+                                background: "var(--label-red-bg)",
+                                borderColor: "var(--label-red-border)",
+                                color: "var(--label-red-text)",
+                              }
+                        }
+                      >
+                        {isPaid ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        )}
+                        <span className="truncate">
+                          {formatPaidTimelineText(p)}
+                          {!isPaid && p.financeNote ? ` · ${p.financeNote}` : ""}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                }
+
+                const { msg, msgIdx } = entry;
                 const isSearchMatch =
                   chatSearch.isOpen && chatSearch.matchedMessageIds.has(msg.id);
                 return (
@@ -4296,6 +5155,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   onCopy={handleCopyMessage}
                   onScrollToMessage={scrollToMessage}
                   onOpenLightbox={handleOpenLightbox}
+                  onPreviewDocument={handleOpenReceiptPreview}
                 />
                 );
               })}
@@ -4470,7 +5330,17 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           {/* Collapsed Right Edge Rail (md+): keeps details one click away without crushing chat */}
           {detailsPresentation.showCollapsedRail && (
             <aside
-              aria-label={isGroupConversation(activeConv) ? "Group details rail" : "Lead details rail"}
+              aria-label={
+                isGroupConversation(activeConv)
+                  ? "Group details rail"
+                  : isOperationInbox
+                  ? activeInstructorSummary
+                    ? "Instructor details rail"
+                    : activeStudentSummary
+                    ? "Student details rail"
+                    : "Contact details rail"
+                  : "Lead details rail"
+              }
               className="hidden md:flex flex-col items-center w-[44px] shrink-0 py-3 gap-2.5 select-none"
               style={{
                 background: "var(--bg-panel)",
@@ -4512,6 +5382,64 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   <Users className="w-4 h-4" />
                 </button>
               )}
+
+              {activeInstructorSummary && (
+                <>
+                  <div className="w-5 h-px" style={{ background: "var(--border-main)" }} aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInstructorSidebarTabs((prev) => ({ ...prev, [activeConv.id]: "students" }));
+                      handleExpandDetailsPanel();
+                    }}
+                    aria-label={`View ${activeInstructorSummary.assignedStudentsCount} assigned students`}
+                    title={`Assigned students (${activeInstructorSummary.assignedStudentsCount})`}
+                    className="relative w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <Users className="w-4 h-4" />
+                    {activeInstructorSummary.assignedStudentsCount > 0 && (
+                      <span
+                        className="absolute -top-0.5 -end-0.5 min-w-[15px] h-[15px] px-1 rounded-full text-[9px] font-bold text-white flex items-center justify-center tabular-nums"
+                        style={{
+                          background: "var(--bg-banner)",
+                        }}
+                      >
+                        {activeInstructorSummary.assignedStudentsCount}
+                      </span>
+                    )}
+                  </button>
+                </>
+              )}
+
+              {activeStudentSummary && !activeInstructorSummary && (
+                <>
+                  <div className="w-5 h-px" style={{ background: "var(--border-main)" }} aria-hidden="true" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudentSidebarTabs((prev) => ({ ...prev, [activeConv.id]: "package" }));
+                      handleExpandDetailsPanel();
+                    }}
+                    aria-label="View student package status"
+                    title={
+                      isDisplayableStudentStatus(activeStudentSummary.overallStatus)
+                        ? `Package status: ${
+                            getOperationStatusTokenStyle(activeStudentSummary.overallStatus).label
+                          }`
+                        : "Package status"
+                    }
+                    className="relative w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                    style={{
+                      color: isDisplayableStudentStatus(activeStudentSummary.overallStatus)
+                        ? getOperationStatusTokenStyle(activeStudentSummary.overallStatus).dot
+                        : "var(--text-secondary)",
+                    }}
+                  >
+                    <Layers className="w-4 h-4" />
+                  </button>
+                </>
+              )}
             </aside>
           )}
 
@@ -4529,63 +5457,29 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
           )}
 
           {/* Expanded Details Panel (docked side-by-side or slide-over overlay) */}
-          {isDetailsPanelOpen && (
-            <div
-              className={
-                detailsPresentation.mode === "docked"
-                  ? `flex flex-col h-full shrink-0 relative ${
-                      showGroupInfoSide
-                        ? "overflow-hidden p-0 w-[320px] xl:w-[340px] 2xl:w-[360px]"
-                        : "overflow-y-auto p-5 w-[292px] xl:w-[300px]"
-                    }`
-                  : `flex flex-col h-full shrink-0 fixed right-0 top-0 bottom-0 z-50 shadow-2xl animate-panel-fade ${
-                      showGroupInfoSide
-                        ? "overflow-hidden p-0 w-[92vw] sm:w-[360px]"
-                        : "overflow-y-auto p-5 w-[85vw] sm:w-[320px]"
-                    }`
-              }
-              style={{
-                background: "var(--bg-panel)",
-                borderInlineStart: "1px solid var(--border-main)",
-                ...(detailsPresentation.mode === "overlay"
-                  ? {
-                      paddingTop: showGroupInfoSide
-                        ? "env(safe-area-inset-top, 0px)"
-                        : "calc(env(safe-area-inset-top, 0px) + 1.25rem)",
-                      paddingBottom: showGroupInfoSide
-                        ? "env(safe-area-inset-bottom, 0px)"
-                        : "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
-                    }
-                  : {}),
-              }}
-            >
-              {showGroupInfoSide ? (
-                <GroupInfoPanel
-                  groupConv={activeConv}
-                  allInboxConversations={operationConversations}
-                  initialMember={groupInfoModalState.initialMember}
-                  isLoadingParticipants={isLoadingParticipants}
-                  isExporting={downloadingConvId === activeConv.id}
-                  isReadOnly={isReadOnly}
-                  onClose={() => {
-                    setGroupInfoModalState({ open: false, initialMember: null });
-                    setShowDetailsPanel(false);
-                  }}
-                  onSwitchToCrmDetails={handleExpandDetailsPanel}
-                  onExportChat={canDownloadChat ? () => handleDownloadConversation(activeConv) : undefined}
-                  onRefreshParticipants={handleRefreshParticipants}
-                  onFetchMemberProfile={fetchGroupMemberProfile}
-                  onFetchMemberAvatars={fetchGroupMemberAvatars}
-                  onOpenMemberChat={(member) =>
-                    openGroupMemberChat(activeConv.id, member, activeConv.name)
-                  }
-                  onSelectConversation={handleSelectMemberConversation}
-                />
-              ) : (
+          {isDetailsPanelOpen && (() => {
+            const showInstructorTabs = Boolean(!showGroupInfoSide && activeInstructorSummary);
+            const showStudentTabs = Boolean(
+              !showGroupInfoSide && !showInstructorTabs && activeStudentSummary
+            );
+            const useFullBleedSidebar =
+              showGroupInfoSide || showInstructorTabs || showStudentTabs;
+
+            const crmDetailsBody = (
                 <>
                   <EditableLeadName
               conversationId={activeConv.id}
-              label={isGroupConversation(activeConv) ? "Group Name" : "Lead Name"}
+              label={
+                isGroupConversation(activeConv)
+                  ? "Group Name"
+                  : isOperationInbox
+                  ? activeInstructorSummary
+                    ? "Instructor Name"
+                    : activeStudentSummary
+                    ? "Student Name"
+                    : "Contact Name"
+                  : "Lead Name"
+              }
               displayName={getEditableLeadDisplayName(activeConv)}
               secondaryText={
                 isGroupConversation(activeConv) || isGroupConversation(activeConv.phone)
@@ -4600,20 +5494,22 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 patchConversation(activeConv.id, buildLeadNamePatchUpdates(newName))
               }
               rightSlot={
-                <button
-                  type="button"
-                  onClick={handleCollapseDetailsPanel}
-                  aria-label={detailsPresentation.mode === "docked" ? "Collapse contact details" : "Close contact details"}
-                  title={detailsPresentation.mode === "docked" ? "Collapse details" : "Close details"}
-                  className="min-w-[44px] min-h-[44px] md:min-w-[30px] md:min-h-[30px] flex items-center justify-center -mr-1.5 rounded-md transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  {detailsPresentation.mode === "docked" ? (
-                    <PanelRightClose className="w-4 h-4" />
-                  ) : (
-                    <X className="w-5 h-5" />
-                  )}
-                </button>
+                showInstructorTabs || showStudentTabs ? undefined : (
+                  <button
+                    type="button"
+                    onClick={handleCollapseDetailsPanel}
+                    aria-label={detailsPresentation.mode === "docked" ? "Collapse contact details" : "Close contact details"}
+                    title={detailsPresentation.mode === "docked" ? "Collapse details" : "Close details"}
+                    className="min-w-[44px] min-h-[44px] md:min-w-[30px] md:min-h-[30px] flex items-center justify-center -mr-1.5 rounded-md transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {detailsPresentation.mode === "docked" ? (
+                      <PanelRightClose className="w-4 h-4" />
+                    ) : (
+                      <X className="w-5 h-5" />
+                    )}
+                  </button>
+                )
               }
             />
 
@@ -4621,6 +5517,31 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               conversationId={activeConv.id}
               labelIds={activeConv.labels}
               labelScope={activeLabelScope}
+              entityNoun={isOperationInbox ? "chat" : "lead"}
+              leadingBadge={
+                isOperationInbox &&
+                activeStudentSummary &&
+                isDisplayableStudentStatus(activeStudentSummary.overallStatus)
+                  ? (() => {
+                      const statusStyle = getOperationStatusTokenStyle(
+                        activeStudentSummary.overallStatus
+                      );
+                      return (
+                        <span
+                          title={`Package status: ${statusStyle.label}`}
+                          className="inline-flex items-center px-2.5 py-0.5 min-h-[24px] rounded-[6px] text-[11px] font-semibold leading-tight border shrink-0 whitespace-nowrap"
+                          style={{
+                            background: statusStyle.bg,
+                            borderColor: statusStyle.border,
+                            color: statusStyle.text,
+                          }}
+                        >
+                          {statusStyle.label}
+                        </span>
+                      );
+                    })()
+                  : null
+              }
               isReadOnly={isReadOnly}
               onUpdateLabels={(nextIds) => patchConversation(activeConv.id, { labels: nextIds })}
             />
@@ -5395,11 +6316,221 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               Conversation cv-{activeConv.name.toLowerCase()}
             </div>
                 </>
+            );
+
+            return (
+            <div
+              className={
+                detailsPresentation.mode === "docked"
+                  ? `flex flex-col h-full shrink-0 relative ${
+                      useFullBleedSidebar ? "overflow-hidden p-0" : "overflow-y-auto p-5"
+                    } ${
+                      showGroupInfoSide
+                        ? "w-[320px] xl:w-[340px] 2xl:w-[360px]"
+                        : "w-[292px] xl:w-[300px]"
+                    }`
+                  : `flex flex-col h-full shrink-0 fixed right-0 top-0 bottom-0 z-50 shadow-2xl animate-panel-fade ${
+                      useFullBleedSidebar ? "overflow-hidden p-0" : "overflow-y-auto p-5"
+                    } ${
+                      showGroupInfoSide
+                        ? "w-[92vw] sm:w-[360px]"
+                        : "w-[85vw] sm:w-[320px]"
+                    }`
+              }
+              style={{
+                background: "var(--bg-panel)",
+                borderInlineStart: "1px solid var(--border-main)",
+                ...(detailsPresentation.mode === "overlay"
+                  ? {
+                      paddingTop: useFullBleedSidebar
+                        ? "env(safe-area-inset-top, 0px)"
+                        : "calc(env(safe-area-inset-top, 0px) + 1.25rem)",
+                      paddingBottom: useFullBleedSidebar
+                        ? "env(safe-area-inset-bottom, 0px)"
+                        : "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)",
+                    }
+                  : {}),
+              }}
+            >
+              {showGroupInfoSide ? (
+                <GroupInfoPanel
+                  groupConv={activeConv}
+                  allInboxConversations={operationConversations}
+                  initialMember={groupInfoModalState.initialMember}
+                  isLoadingParticipants={isLoadingParticipants}
+                  isExporting={downloadingConvId === activeConv.id}
+                  isReadOnly={isReadOnly}
+                  onClose={() => {
+                    setGroupInfoModalState({ open: false, initialMember: null });
+                    setShowDetailsPanel(false);
+                  }}
+                  onSwitchToCrmDetails={handleExpandDetailsPanel}
+                  onExportChat={canDownloadChat ? () => handleDownloadConversation(activeConv) : undefined}
+                  onRefreshParticipants={handleRefreshParticipants}
+                  onFetchMemberProfile={fetchGroupMemberProfile}
+                  onFetchMemberAvatars={fetchGroupMemberAvatars}
+                  onOpenMemberChat={(member) =>
+                    openGroupMemberChat(activeConv.id, member, activeConv.name)
+                  }
+                  onSelectConversation={handleSelectMemberConversation}
+                />
+              ) : showInstructorTabs && activeInstructorSummary ? (
+                <OperationInstructorSidebar
+                  key={activeConv.id}
+                  instructorSummary={activeInstructorSummary}
+                  rosterState={activeInstructorRosterState}
+                  activeTab={resolveInstructorSidebarTab(instructorSidebarTabs, activeConv.id)}
+                  initialViewState={instructorViewStates[activeConv.id] ?? null}
+                  avatarByConversationId={operationAvatarByConvId}
+                  crmNameByConversationId={operationNameByConvId}
+                  openingStudentId={openingStudentId}
+                  isReadOnly={isReadOnly}
+                  onChangeTab={(nextTab) =>
+                    setInstructorSidebarTabs((prev) => ({ ...prev, [activeConv.id]: nextTab }))
+                  }
+                  onSnapshotViewState={(viewState) =>
+                    saveInstructorViewState(activeConv.id, viewState)
+                  }
+                  onRetryLoadRoster={() => {
+                    void loadInstructorRoster(activeInstructorSummary.instructorId, { force: true });
+                  }}
+                  onSelectStudent={(student, viewState) => {
+                    void handleSelectInstructorStudent(student, viewState);
+                  }}
+                  onClosePanel={handleCollapseDetailsPanel}
+                  isDocked={detailsPresentation.mode === "docked"}
+                  detailsContent={crmDetailsBody}
+                />
+              ) : showStudentTabs && activeStudentSummary ? (
+                <OperationStudentSidebar
+                  key={activeConv.id}
+                  studentSummary={activeStudentSummary}
+                  panelState={activeStudentPanelState}
+                  activeTab={resolveStudentSidebarTab(studentSidebarTabs, activeConv.id)}
+                  paymentRequests={studentPaymentVerifications.items}
+                  openTasks={activeOpenChatTasks}
+                  canSendToFinance={canSendPaymentToFinance}
+                  canCreateTask={canCreateOperationTask}
+                  cancellingPaymentId={cancellingPaymentId}
+                  onChangeTab={(nextTab) =>
+                    setStudentSidebarTabs((prev) => ({ ...prev, [activeConv.id]: nextTab }))
+                  }
+                  onRetryLoadPanel={() => {
+                    void loadConversationPanel(activeConv.id, { force: true });
+                  }}
+                  onOpenFullHistory={handleOpenStudentFullHistory}
+                  onOpenSendToFinance={(student) => setSendToFinanceStudent(student)}
+                  onOpenCreateTask={(student) => setCreateTaskStudent(student)}
+                  onSelectTask={(task) => setSelectedSidebarTaskId(task.id)}
+                  onCancelPaymentRequest={(requestId) => {
+                    void handleCancelPaymentVerification(requestId);
+                  }}
+                  onOpenReceiptPreview={(receipt) => setPreviewReceiptDoc(receipt)}
+                  onClosePanel={handleCollapseDetailsPanel}
+                  isDocked={detailsPresentation.mode === "docked"}
+                  detailsContent={crmDetailsBody}
+                />
+              ) : (
+                crmDetailsBody
               )}
             </div>
-          )}
+            );
+          })()}
         </>
       )}
+
+      </>
+      )}
+
+      {/* Block 6: Operation Student Full History Modal */}
+      {isOperationInbox && (
+        <OperationStudentHistoryModal
+          open={Boolean(historyModalStudent)}
+          historyState={activeHistoryState}
+          paymentRequests={
+            historyModalStudent
+              ? studentPaymentVerifications.items.filter(
+                  (p) => p.studentId === historyModalStudent.studentId
+                )
+              : []
+          }
+          fallbackStudentName={historyModalStudent?.studentName}
+          onOpenReceiptPreview={(receipt) => setPreviewReceiptDoc(receipt)}
+          onRetry={() => {
+            if (historyModalStudent) {
+              void loadStudentHistory(historyModalStudent.studentId, { force: true });
+            }
+          }}
+          onClose={() => setHistoryModalStudent(null)}
+        />
+      )}
+
+      {/* Operations -> Finance Payment Verification Request Modal */}
+      {isOperationInbox && activeConv && (
+        <SendToFinanceModal
+          open={Boolean(sendToFinanceStudent)}
+          title={
+            sendToFinanceStudent
+              ? getStudentPaymentActionMeta(
+                  sendToFinanceStudent,
+                  studentPaymentVerifications.items.filter(
+                    (p) => p.studentId === sendToFinanceStudent.studentId
+                  )
+                ).modalTitle
+              : "Mark as Paid"
+          }
+          student={sendToFinanceStudent}
+          conversationId={activeConv.id}
+          conversationName={getEditableLeadDisplayName(activeConv)}
+          receiptCandidates={activeReceiptCandidates}
+          onSubmit={handleCreatePaymentVerification}
+          onClose={() => setSendToFinanceStudent(null)}
+        />
+      )}
+
+      {/* Block 7: Quick + Task Modal linked automatically to current Operation chat */}
+      {isOperationInbox && activeConv && (
+        <OperationTaskModal
+          open={Boolean(createTaskStudent)}
+          assignees={activeChatTasks.assignees}
+          students={taskStudentOptions}
+          loadingStudents={loadingTaskStudents}
+          campusSuggestions={activeChatTasks.campuses}
+          initialContext={
+            createTaskStudent
+              ? {
+                  studentId: createTaskStudent.studentId,
+                  studentName: createTaskStudent.studentName,
+                  campus: createTaskStudent.branchLocation,
+                  conversationId: activeConv.id,
+                  conversationName: getEditableLeadDisplayName(activeConv),
+                }
+              : null
+          }
+          onSubmit={activeChatTasks.createTask}
+          onClose={() => setCreateTaskStudent(null)}
+        />
+      )}
+
+      {/* Block 7: Task Detail + Comments Modal opened from Operation Student Sidebar */}
+      {isOperationInbox && (
+        <OperationTaskDetailModal
+          task={selectedSidebarTask}
+          assignees={activeChatTasks.assignees}
+          canEdit={canCreateOperationTask}
+          todayKey={activeChatTasks.todayKey}
+          onUpdate={activeChatTasks.updateTask}
+          onAddComment={activeChatTasks.addComment}
+          onDelete={activeChatTasks.deleteTask}
+          onClose={() => setSelectedSidebarTaskId(null)}
+        />
+      )}
+
+      {/* Universal PDF & Image Receipt Document Preview Modal */}
+      <ReceiptPreviewModal
+        receipt={previewReceiptDoc}
+        onClose={() => setPreviewReceiptDoc(null)}
+      />
 
       {/* Full-Screen Photo Lightbox Modal */}
       {lightboxImage && (

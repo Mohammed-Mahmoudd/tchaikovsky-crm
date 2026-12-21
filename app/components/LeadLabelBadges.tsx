@@ -38,18 +38,13 @@ export const LeadLabelBadges = React.memo(function LeadLabelBadges({
           <span
             key={label.id}
             title={label.name}
-            className="inline-flex items-center gap-1 px-1.5 py-px rounded-full text-[9px] font-medium leading-tight max-w-full min-w-0 border"
+            className="inline-flex items-center px-2 py-px rounded-full text-[9px] font-medium leading-tight max-w-full min-w-0 border"
             style={{
               background: vars.background,
               borderColor: vars.borderColor,
               color: vars.color,
             }}
           >
-            <span
-              aria-hidden="true"
-              className="w-1 h-1 rounded-full shrink-0"
-              style={{ backgroundColor: vars.dotColor }}
-            />
             <span className="truncate max-w-[120px]">{label.name}</span>
           </span>
         );

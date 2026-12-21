@@ -16,6 +16,8 @@ const SAMPLE_BADGES = {
   leads: 4,
   auditions: 5,
   followUps: 1,
+  operationTasks: 6,
+  pendingPayments: 2,
 };
 
 function buildForRole(role, badgeCounts = SAMPLE_BADGES) {
@@ -34,11 +36,11 @@ describe("sidebarNav", () => {
       entries.map((entry) =>
         entry.kind === "group"
           ? {
-              kind: "group",
-              id: entry.id,
-              label: entry.label,
-              children: entry.children.map((c) => ({ label: c.label, href: c.href })),
-            }
+            kind: "group",
+            id: entry.id,
+            label: entry.label,
+            children: entry.children.map((c) => ({ label: c.label, href: c.href })),
+          }
           : { kind: "link", id: entry.id, label: entry.label, href: entry.href }
       ),
       [
@@ -61,6 +63,16 @@ describe("sidebarNav", () => {
             { label: "Pipeline", href: "/pipeline" },
             { label: "Leads", href: "/leads" },
             { label: "Follow-ups", href: "/follow-ups" },
+          ],
+        },
+        {
+          kind: "group",
+          id: "student-management",
+          label: "Student Management",
+          children: [
+            { label: "Overview", href: "/operations" },
+            { label: "Tasks", href: "/tasks" },
+            { label: "Payments", href: "/payments" },
           ],
         },
         {
@@ -89,10 +101,12 @@ describe("sidebarNav", () => {
     // Group collapsed summary badges aggregate child counts accurately
     assert.equal(entries[0].kind === "group" && entries[0].collapsedBadge?.count, 6);
     assert.equal(entries[1].kind === "group" && entries[1].collapsedBadge?.count, 10);
-    assert.equal(entries[2].kind === "group" && entries[2].collapsedBadge, undefined);
+    assert.equal(entries[2].kind === "group" && entries[2].collapsedBadge?.count, 8);
+    assert.equal(entries[2].kind === "group" && entries[2].collapsedBadge?.tone, "red");
     assert.equal(entries[3].kind === "group" && entries[3].collapsedBadge, undefined);
+    assert.equal(entries[4].kind === "group" && entries[4].collapsedBadge, undefined);
 
-    const agentChildren = entries[3].kind === "group" ? entries[3].children : [];
+    const agentChildren = entries[4].kind === "group" ? entries[4].children : [];
     assert.equal(agentChildren.find((c) => c.id === "agent-follow-up")?.separatorBefore, true);
     assert.equal(agentChildren.find((c) => c.id === "agent-studio")?.separatorBefore, undefined);
   });
@@ -139,6 +153,7 @@ describe("sidebarNav", () => {
       buildForRole("operation").map((e) => ({ kind: e.kind, label: e.label, href: e.kind === "link" ? e.href : null })),
       [
         { kind: "link", label: "Operation Inbox", href: "/operation-inbox" },
+        { kind: "link", label: "Tasks", href: "/tasks" },
         { kind: "link", label: "Profile", href: "/profile" },
       ]
     );
@@ -148,6 +163,7 @@ describe("sidebarNav", () => {
       [
         { kind: "link", label: "Finance Inbox", href: "/finance-inbox" },
         { kind: "link", label: "Pipeline", href: "/pipeline" },
+        { kind: "link", label: "Payments", href: "/payments" },
         { kind: "link", label: "Reports", href: "/reports" },
         { kind: "link", label: "Profile", href: "/profile" },
       ]
@@ -222,7 +238,7 @@ describe("sidebarNav", () => {
     assert.equal(isSidebarGroupActive(leadsGroup, "/pipeline"), true);
     assert.equal(isSidebarGroupActive(leadsGroup, "/"), false);
 
-    const agentGroup = entries[3];
+    const agentGroup = entries[4];
     assert.equal(agentGroup.kind, "group");
     if (agentGroup.kind === "group") {
       assert.equal(isSidebarGroupActive(agentGroup, "/claude-leads"), true);

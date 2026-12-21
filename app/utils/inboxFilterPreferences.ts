@@ -10,6 +10,12 @@ const PROMOTION_HYSTERESIS_MARGIN = 2;
 export const PINNED_DYNAMIC_FILTER_COUNT = 3;
 
 export const DEFAULT_PINNED_OPERATION_FILTERS: ReadonlyArray<InboxFilter> = [
+  "Renewals",
+  "Unread",
+  "Mine",
+];
+
+export const DEFAULT_PINNED_FINANCE_FILTERS: ReadonlyArray<InboxFilter> = [
   "Unread",
   "Mine",
   "Groups",
@@ -52,9 +58,9 @@ export function getInboxFilterUsageScope(
 }
 
 export function getDefaultPinnedFilters(inboxMode: InboxMode): ReadonlyArray<InboxFilter> {
-  return inboxMode === "operation" || inboxMode === "finance"
-    ? DEFAULT_PINNED_OPERATION_FILTERS
-    : DEFAULT_PINNED_ADMISSIONS_FILTERS;
+  if (inboxMode === "operation") return DEFAULT_PINNED_OPERATION_FILTERS;
+  if (inboxMode === "finance") return DEFAULT_PINNED_FINANCE_FILTERS;
+  return DEFAULT_PINNED_ADMISSIONS_FILTERS;
 }
 
 function parseUsageStore(

@@ -116,7 +116,7 @@ import {
   stabilizeArrayByItemRef,
   upsertConversationOrdered,
 } from "../utils/crmSyncHelpers";
-import { DIRECT_API_BASE, PROXY_API_BASE, getSseStreamBase } from "../utils/apiBase";
+import { DIRECT_API_BASE, PROXY_API_BASE, fetchWithApiFallback, getSseStreamBase } from "../utils/apiBase";
 import {
   clearThreadMessagesIDB,
   loadRecentThreadsFromIDB,
@@ -301,6 +301,8 @@ export type BadgeCounts = {
   leads: number;
   auditions: number;
   followUps: number;
+  operationTasks: number;
+  pendingPayments: number;
 };
 
 export type AssignableAgent = { name: string; role: string; email?: string; avatar?: string; active?: boolean };
@@ -477,6 +479,9 @@ type CRMContextType = {
     groupId: string,
     participant: GroupParticipant,
     groupName?: string
+  ) => Promise<{ ok: boolean; conversationId?: string; existed?: boolean; error?: string }>;
+  openOperationStudentInbox: (
+    studentId: string
   ) => Promise<{ ok: boolean; conversationId?: string; existed?: boolean; error?: string }>;
   pushSupported: boolean;
   pushEnabled: boolean;
@@ -4700,6 +4705,32 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             } else if (payload.type === "labels_updated") {
               // Lead label catalog modified — refresh labels immediately
               fetchLabels();
+            } else if (payload.type === "operation_links_updated") {
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("crm:operation-links-updated"));
+              }
+            } else if (payload.type === "operation_progress_updated") {
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(new CustomEvent("crm:operation-progress-updated"));
+              }
+            } else if (payload.type === "payment_verifications_updated") {
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(
+                  new CustomEvent("crm:payment-verifications-updated", { detail: payload.data })
+                );
+              }
+            } else if (payload.type === "operation_tasks_updated") {
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(
+                  new CustomEvent("crm:operation-tasks-updated", { detail: payload.data })
+                );
+              }
+            } else if (payload.type === "operation_task_notification" && payload.data) {
+              if (typeof window !== "undefined") {
+                window.dispatchEvent(
+                  new CustomEvent("crm:operation-task-notification", { detail: payload.data })
+                );
+              }
             } else if (payload.type === "presence_updated" && payload.data) {
               if (typeof window !== "undefined") {
                 window.dispatchEvent(
@@ -5140,6 +5171,144 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
     [isMetaReviewer, isEnrollmentDirectorUser, convPartitions.finance, visibleConversations]
   );
 
+  const canViewTasksBadge = Boolean(token && user && canAccessRoute(user, "/tasks"));
+  const canViewPaymentsBadge = Boolean(token && user && canAccessRoute(user, "/payments"));
+  const [studentMgmtBadges, setStudentMgmtBadges] = useState<{
+    scopeKey: string;
+    operationTasks: number;
+    pendingPayments: number;
+  }>({ scopeKey: "", operationTasks: 0, pendingPayments: 0 });
+  const studentMgmtScopeKey = `${user?.id || ""}|${canViewTasksBadge ? "1" : "0"}|${canViewPaymentsBadge ? "1" : "0"}`;
+
+  useEffect(() => {
+    if (!token || (!canViewTasksBadge && !canViewPaymentsBadge)) return;
+    let cancelled = false;
+
+    const loadTaskCount = async () => {
+      if (!canViewTasksBadge) return;
+      try {
+        const res = await fetchWithApiFallback(authFetch, "/operation-tasks/summary", {
+          cache: "no-store",
+        });
+        if (!res || !res.ok || cancelled) return;
+        const json = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          data?: { openCount?: number };
+        } | null;
+        if (!json?.success || cancelled) return;
+        const nextOpen = Math.max(0, Number(json.data?.openCount) || 0);
+        setStudentMgmtBadges((prev) => ({
+          scopeKey: studentMgmtScopeKey,
+          operationTasks: nextOpen,
+          pendingPayments: prev.scopeKey === studentMgmtScopeKey ? prev.pendingPayments : 0,
+        }));
+      } catch {
+        // Non-fatal sidebar badge refresh
+      }
+    };
+
+    const loadPendingPaymentCount = async () => {
+      if (!canViewPaymentsBadge) return;
+      try {
+        const res = await fetchWithApiFallback(
+          authFetch,
+          "/payment-verifications?status=pending&limit=1",
+          { cache: "no-store" }
+        );
+        if (!res || !res.ok || cancelled) return;
+        const json = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          data?: { summary?: { pendingCount?: number } };
+        } | null;
+        if (!json?.success || cancelled) return;
+        const nextPending = Math.max(0, Number(json.data?.summary?.pendingCount) || 0);
+        setStudentMgmtBadges((prev) => ({
+          scopeKey: studentMgmtScopeKey,
+          operationTasks: prev.scopeKey === studentMgmtScopeKey ? prev.operationTasks : 0,
+          pendingPayments: nextPending,
+        }));
+      } catch {
+        // Non-fatal sidebar badge refresh
+      }
+    };
+
+    queueMicrotask(() => {
+      void loadTaskCount();
+      void loadPendingPaymentCount();
+    });
+
+    const handleTasksLocalCount = (e: Event) => {
+      if (!canViewTasksBadge || cancelled) return;
+      const detail = (e as CustomEvent<{ openCount?: number }>).detail;
+      if (typeof detail?.openCount === "number" && Number.isFinite(detail.openCount)) {
+        const nextOpen = Math.max(0, detail.openCount);
+        setStudentMgmtBadges((prev) => ({
+          scopeKey: studentMgmtScopeKey,
+          operationTasks: nextOpen,
+          pendingPayments: prev.scopeKey === studentMgmtScopeKey ? prev.pendingPayments : 0,
+        }));
+      }
+    };
+    const handleTasksUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ openCount?: number }>).detail;
+      if (
+        canViewTasksBadge &&
+        typeof detail?.openCount === "number" &&
+        Number.isFinite(detail.openCount)
+      ) {
+        const nextOpen = Math.max(0, detail.openCount);
+        setStudentMgmtBadges((prev) => ({
+          scopeKey: studentMgmtScopeKey,
+          operationTasks: nextOpen,
+          pendingPayments: prev.scopeKey === studentMgmtScopeKey ? prev.pendingPayments : 0,
+        }));
+        return;
+      }
+      void loadTaskCount();
+    };
+    const handlePaymentsLocalCount = (e: Event) => {
+      if (!canViewPaymentsBadge || cancelled) return;
+      const detail = (e as CustomEvent<{ pendingCount?: number }>).detail;
+      if (typeof detail?.pendingCount === "number" && Number.isFinite(detail.pendingCount)) {
+        const nextPending = Math.max(0, detail.pendingCount);
+        setStudentMgmtBadges((prev) => ({
+          scopeKey: studentMgmtScopeKey,
+          operationTasks: prev.scopeKey === studentMgmtScopeKey ? prev.operationTasks : 0,
+          pendingPayments: nextPending,
+        }));
+      }
+    };
+    const handlePaymentsUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ pendingCount?: number }>).detail;
+      if (
+        canViewPaymentsBadge &&
+        typeof detail?.pendingCount === "number" &&
+        Number.isFinite(detail.pendingCount)
+      ) {
+        const nextPending = Math.max(0, detail.pendingCount);
+        setStudentMgmtBadges((prev) => ({
+          scopeKey: studentMgmtScopeKey,
+          operationTasks: prev.scopeKey === studentMgmtScopeKey ? prev.operationTasks : 0,
+          pendingPayments: nextPending,
+        }));
+        return;
+      }
+      void loadPendingPaymentCount();
+    };
+
+    window.addEventListener("crm:operation-tasks-local-count", handleTasksLocalCount);
+    window.addEventListener("crm:operation-tasks-updated", handleTasksUpdated);
+    window.addEventListener("crm:payment-verifications-local-count", handlePaymentsLocalCount);
+    window.addEventListener("crm:payment-verifications-updated", handlePaymentsUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("crm:operation-tasks-local-count", handleTasksLocalCount);
+      window.removeEventListener("crm:operation-tasks-updated", handleTasksUpdated);
+      window.removeEventListener("crm:payment-verifications-local-count", handlePaymentsLocalCount);
+      window.removeEventListener("crm:payment-verifications-updated", handlePaymentsUpdated);
+    };
+  }, [authFetch, canViewPaymentsBadge, canViewTasksBadge, studentMgmtScopeKey, token]);
+
   // Compute live badges across all pages
   const badgeCounts = useMemo<BadgeCounts>(() => {
     const today = getLocalTodayIso();
@@ -5180,8 +5349,30 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       }
     });
 
-    return { inbox, operationInbox, financeInbox, leads, auditions, followUps };
-  }, [admissionsConversations, operationConversations, financeConversations, user]);
+    const isSameScope = studentMgmtBadges.scopeKey === studentMgmtScopeKey;
+    const operationTasks = canViewTasksBadge && isSameScope ? studentMgmtBadges.operationTasks : 0;
+    const pendingPayments = canViewPaymentsBadge && isSameScope ? studentMgmtBadges.pendingPayments : 0;
+
+    return {
+      inbox,
+      operationInbox,
+      financeInbox,
+      leads,
+      auditions,
+      followUps,
+      operationTasks,
+      pendingPayments,
+    };
+  }, [
+    admissionsConversations,
+    operationConversations,
+    financeConversations,
+    user,
+    studentMgmtBadges,
+    studentMgmtScopeKey,
+    canViewTasksBadge,
+    canViewPaymentsBadge,
+  ]);
 
   // Instant optimistic update across all pages + background PATCH
   const patchConversation = useCallback(
@@ -6991,6 +7182,75 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
     [isReadOnly, createManualLead, authFetch, normalizeConversationMeta, normalizeMessages]
   );
 
+  const openOperationStudentInbox = useCallback(
+    async (
+      studentId: string
+    ): Promise<{ ok: boolean; conversationId?: string; existed?: boolean; error?: string }> => {
+      if (!studentId) {
+        return { ok: false, error: "Invalid student ID." };
+      }
+      if (isReadOnly) {
+        return { ok: false, error: "View-only account cannot start new conversations." };
+      }
+
+      try {
+        const path = `/operation-links/students/${encodeURIComponent(studentId)}/open-inbox`;
+        let res = await authFetch(`${API}${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+        }).catch(() => null);
+        if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 400 && res.status !== 404)) {
+          res = await authFetch(`${DIRECT_API}${path}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+          }).catch(() => null);
+        }
+        const json = res ? await res.json().catch(() => null) : null;
+        const payload = json?.data;
+        if (!res || !res.ok || !json?.success || !payload?.conversationId || !payload?.conversation) {
+          return { ok: false, error: json?.error || "Could not open student inbox chat." };
+        }
+
+        const confirmed = normalizeConversationMeta(payload.conversation);
+        const cachedMsgs =
+          messagesCacheRef.current.get(confirmed.id) ||
+          normalizeMessages(payload.conversation.messages || []);
+        const confirmedConv: Conversation = {
+          ...confirmed,
+          messages: cachedMsgs,
+        };
+
+        const manualMap = getStoredManualLeads();
+        manualMap[confirmed.id] = confirmedConv;
+        persistManualLeads(manualMap);
+
+        recentlyCreatedRef.current.set(confirmed.id, {
+          conv: confirmedConv,
+          expiresAt: Date.now() + 60000,
+        });
+
+        setConversations((prev) => {
+          const rest = prev.filter((c) => c.id !== confirmed.id);
+          const next = [confirmedConv, ...rest];
+          persistConversationsCache(next);
+          return next;
+        });
+
+        return {
+          ok: true,
+          conversationId: confirmed.id,
+          existed: Boolean(payload.existed),
+        };
+      } catch (err: unknown) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Could not open student inbox chat.",
+        };
+      }
+    },
+    [isReadOnly, authFetch, normalizeConversationMeta, normalizeMessages]
+  );
+
   const bulkUpdateSavedForAgent = useCallback(
     async (params: {
       senderIds?: string[];
@@ -7776,6 +8036,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       fetchConversationAvatar,
       queueConversationAvatars,
       openGroupMemberChat,
+      openOperationStudentInbox,
       pushSupported,
       pushEnabled,
       pushPermission,
@@ -7840,6 +8101,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       fetchConversationAvatar,
       queueConversationAvatars,
       openGroupMemberChat,
+      openOperationStudentInbox,
       pushSupported,
       pushEnabled,
       pushPermission,

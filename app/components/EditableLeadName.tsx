@@ -146,7 +146,7 @@ function EditableLeadNameInner({
         shouldFocusOnOpenRef.current = false;
         setSavedVisible(false);
         setDraft(normalizedNext);
-        setError(result.error || "Could not save lead name. Please try again.");
+        setError(result.error || `Could not save ${lowerLabel}. Please try again.`);
         setIsEditing(true);
       }
     });
@@ -171,6 +171,7 @@ function EditableLeadNameInner({
     }
   };
 
+  const lowerLabel = label.trim().toLowerCase() || "lead name";
   const hasPlaceholderName = isPlaceholderLeadName(displayName);
   const showSecondary =
     Boolean(secondaryText) && secondaryText?.trim() !== displayName.trim();
@@ -210,10 +211,10 @@ function EditableLeadNameInner({
             type="text"
             value={draft}
             maxLength={120}
-            aria-label="Lead name"
+            aria-label={label}
             aria-invalid={Boolean(error)}
             aria-describedby={error ? errorId : undefined}
-            placeholder="Enter lead name..."
+            placeholder={`Enter ${lowerLabel}...`}
             onChange={(e) => {
               setDraft(e.target.value);
               if (error) setError(null);
@@ -284,7 +285,7 @@ function EditableLeadNameInner({
             <button
               type="button"
               onClick={enterEditMode}
-              title="Click to edit lead name"
+              title={`Click to edit ${lowerLabel}`}
               className="group flex-1 min-w-0 text-left rounded-md px-1.5 py-1 -mx-1.5 -my-1 transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
             >
               <span
@@ -300,7 +301,7 @@ function EditableLeadNameInner({
             <button
               type="button"
               onClick={enterEditMode}
-              aria-label={hasPlaceholderName ? "Add lead name" : "Edit lead name"}
+              aria-label={hasPlaceholderName ? `Add ${lowerLabel}` : `Edit ${lowerLabel}`}
               className="inline-flex items-center justify-center gap-1 shrink-0 h-[26px] px-2 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer hover:border-[#0066FF] hover:text-[#0066FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
               style={{
                 background: "var(--bg-pill)",

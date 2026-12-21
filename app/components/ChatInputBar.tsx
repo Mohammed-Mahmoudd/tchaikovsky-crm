@@ -2101,7 +2101,11 @@ export const ChatInputBar = React.memo(function ChatInputBar({
             color: "var(--text-secondary)",
           }}
         >
-          <span>Unassigned lead · Replying will assign to you automatically</span>
+          <span>
+            {inboxMode === "operation" || inboxMode === "finance"
+              ? "Unassigned chat · Replying will assign to you automatically"
+              : "Unassigned lead · Replying will assign to you automatically"}
+          </span>
           <button
             type="button"
             onClick={onAssignToMe}

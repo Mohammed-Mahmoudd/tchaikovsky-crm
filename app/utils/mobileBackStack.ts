@@ -10,6 +10,7 @@ export interface BackStackHistoryAdapter {
   getState: () => unknown;
   getHref: () => string;
   pushState: (state: unknown, title: string, url: string) => void;
+  replaceState?: (state: unknown, title: string, url: string) => void;
   go: (delta: number) => void;
   addPopStateListener: (listener: (state: unknown) => void) => () => void;
   scheduleFlush: (fn: () => void) => void;
@@ -124,14 +125,41 @@ export class MobileBackStackController {
       id,
     };
 
-    this.adapter.pushState(
-      {
-        ...baseState,
-        [CRM_BACK_STATE_KEY]: marker,
-      },
-      "",
-      href
-    );
+    const nextState = {
+      ...baseState,
+      [CRM_BACK_STATE_KEY]: marker,
+    };
+
+    // If the current history entry is a single dead tail from a layer closed
+    // programmatically in the same commit (e.g. closing an overlay while opening
+    // a drill-down return layer), replace it in-place so no dead history entry
+    // is left behind for future Back presses.
+    const activeSeqs = new Set(this.stack.map((item) => item.seq));
+    const tailSeq =
+      this.liveHistorySeqs.length > 0
+        ? this.liveHistorySeqs[this.liveHistorySeqs.length - 1]
+        : null;
+    const prevSeq =
+      this.liveHistorySeqs.length > 1
+        ? this.liveHistorySeqs[this.liveHistorySeqs.length - 2]
+        : null;
+    const replaceState = this.adapter.replaceState;
+    const canReplaceSingleDeadTail =
+      typeof replaceState === "function" &&
+      currentMarker !== null &&
+      currentMarker.sid === this.sessionId &&
+      tailSeq !== null &&
+      currentMarker.seq === tailSeq &&
+      !activeSeqs.has(tailSeq) &&
+      (prevSeq === null || activeSeqs.has(prevSeq));
+
+    if (canReplaceSingleDeadTail && replaceState) {
+      replaceState(nextState, "", href);
+      this.liveHistorySeqs[this.liveHistorySeqs.length - 1] = seq;
+    } else {
+      this.adapter.pushState(nextState, "", href);
+      this.liveHistorySeqs.push(seq);
+    }
 
     const entry: BackLayerEntry = {
       token,
@@ -143,7 +171,6 @@ export class MobileBackStackController {
     };
 
     this.stack.push(entry);
-    this.liveHistorySeqs.push(seq);
 
     let unregistered = false;
     return (options?: UnregisterOptions) => {
@@ -257,6 +284,9 @@ function createBrowserAdapter(): BackStackHistoryAdapter {
     getHref: () => window.location.href,
     pushState: (state, title, url) => {
       window.history.pushState(state, title, url);
+    },
+    replaceState: (state, title, url) => {
+      window.history.replaceState(state, title, url);
     },
     go: (delta) => {
       window.history.go(delta);

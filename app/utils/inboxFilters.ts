@@ -13,6 +13,19 @@ export const INBOX_FILTERS = [
 
 export const OPERATION_INBOX_FILTERS = [
   "All",
+  "Renewals",
+  "Unread",
+  "Mine",
+  "Unassigned",
+  "Open",
+  "Resolved",
+  "Groups",
+  "DONE",
+  "Archived",
+] as const;
+
+export const FINANCE_INBOX_FILTERS = [
+  "All",
   "Unread",
   "Mine",
   "Unassigned",
@@ -26,6 +39,7 @@ export const OPERATION_INBOX_FILTERS = [
 export type InboxFilter =
   | (typeof INBOX_FILTERS)[number]
   | (typeof OPERATION_INBOX_FILTERS)[number]
+  | (typeof FINANCE_INBOX_FILTERS)[number]
   | "Saved";
 export type InboxMode = "admissions" | "operation" | "finance";
 
@@ -40,7 +54,11 @@ export function getInboxFilters(
   canUseSaved: boolean
 ): ReadonlyArray<InboxFilter> {
   const base: ReadonlyArray<InboxFilter> =
-    isDedicatedWhatsAppInboxMode(inboxMode) ? OPERATION_INBOX_FILTERS : INBOX_FILTERS;
+    inboxMode === "operation"
+      ? OPERATION_INBOX_FILTERS
+      : inboxMode === "finance"
+      ? FINANCE_INBOX_FILTERS
+      : INBOX_FILTERS;
   if (!canUseSaved) return base;
   const doneIdx = base.indexOf("DONE");
   if (doneIdx === -1) return [...base, "Saved"];
@@ -93,6 +111,48 @@ export interface InboxConversationLike {
   savedForAgentAt?: string | null;
   savedForAgentBy?: string | null;
   unreadCount?: number | null;
+  messages?: ReadonlyArray<unknown> | null;
+  firstMessageAt?: number | null;
+  firstIncomingAt?: number | null;
+  lastOutgoingAt?: number | null;
+  lastMessageText?: string | null;
+}
+
+/**
+ * Returns true if the conversation has at least one real message (loaded in `messages[]`,
+ * persisted via `firstMessageAt` / `firstIncomingAt` / `lastOutgoingAt`, or indicated by
+ * `lastMessageText` / `unreadCount`). Newly opened empty 1:1 chats return `false`.
+ */
+export function hasConversationMessages(
+  conv?: InboxConversationLike | null
+): boolean {
+  if (!conv) return false;
+  if (Array.isArray(conv.messages) && conv.messages.length > 0) return true;
+  if (typeof conv.firstMessageAt === "number" && conv.firstMessageAt > 0) return true;
+  if (typeof conv.firstIncomingAt === "number" && conv.firstIncomingAt > 0) return true;
+  if (typeof conv.lastOutgoingAt === "number" && conv.lastOutgoingAt > 0) return true;
+  if (typeof conv.lastMessageText === "string" && conv.lastMessageText.trim().length > 0) {
+    return true;
+  }
+  if ((Number(conv.unreadCount) || 0) > 0) return true;
+  return false;
+}
+
+/**
+ * Returns true when a zero-message 1:1 chat in a dedicated WhatsApp inbox (`operation`
+ * or `finance`) should be hidden from the inbox list until the first message is sent
+ * or received—matching WhatsApp behavior while keeping groups and Admissions leads visible.
+ */
+export function isHiddenEmptyWhatsAppChat(
+  conv: InboxConversationLike | null | undefined,
+  inboxMode: InboxMode
+): boolean {
+  if (!conv || !isDedicatedWhatsAppInboxMode(inboxMode)) return false;
+  if (isGroupConversation(conv)) return false;
+  if (isConversationArchived(conv) || isConversationDone(conv) || Boolean(conv.savedForAgent)) {
+    return false;
+  }
+  return !hasConversationMessages(conv);
 }
 
 /** Resolves the active inbox mode for an inbox pathname, or null on non-inbox routes. */
@@ -240,6 +300,8 @@ export function matchesInboxFilter(
       return isGroupConversation(conv);
     case "Unread":
       return (Number(conv.unreadCount) || 0) > 0;
+    case "Renewals":
+      return true;
     case "WA":
       return conv.channel === "WA";
     case "IG":

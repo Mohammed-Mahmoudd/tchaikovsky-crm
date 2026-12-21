@@ -4,11 +4,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { User, Users } from "lucide-react";
 import { getChatAvatarInitials } from "../utils/conversationAvatar";
 
-export type ConversationAvatarSize = "md" | "lg";
+export type ConversationAvatarSize = "sm" | "md" | "lg";
 
 export interface ConversationAvatarProps {
   conversationId: string;
   src?: string | null;
+  fallbackSrc?: string | null;
   name?: string | null;
   leadName?: string | null;
   isGroup?: boolean;
@@ -24,6 +25,7 @@ const AVATAR_SIZE_CLASSES: Record<
   ConversationAvatarSize,
   { container: string; icon: string }
 > = {
+  sm: { container: "w-8 h-8 text-[11px]", icon: "w-4 h-4" },
   md: { container: "w-10 h-10 text-[13px]", icon: "w-[18px] h-[18px]" },
   lg: { container: "w-12 h-12 text-[14px]", icon: "w-5 h-5" },
 };
@@ -36,6 +38,7 @@ const AVATAR_SIZE_CLASSES: Record<
 export const ConversationAvatar = React.memo(function ConversationAvatar({
   conversationId,
   src,
+  fallbackSrc,
   name,
   leadName,
   isGroup = false,
@@ -46,9 +49,21 @@ export const ConversationAvatar = React.memo(function ConversationAvatar({
   onImageError,
   className = "",
 }: ConversationAvatarProps) {
-  const cleanSrc = typeof src === "string" && src.trim() && !isFailed ? src.trim() : null;
+  const primarySrc = typeof src === "string" && src.trim() && !isFailed ? src.trim() : null;
+  const secondarySrc =
+    typeof fallbackSrc === "string" && fallbackSrc.trim() && fallbackSrc.trim() !== primarySrc
+      ? fallbackSrc.trim()
+      : null;
+  const [failedUrls, setFailedUrls] = useState<Record<string, true>>({});
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
+
+  const cleanSrc =
+    primarySrc && !failedUrls[primarySrc]
+      ? primarySrc
+      : secondarySrc && !failedUrls[secondarySrc]
+      ? secondarySrc
+      : null;
 
   useEffect(() => {
     if (!cleanSrc) return;
@@ -95,6 +110,7 @@ export const ConversationAvatar = React.memo(function ConversationAvatar({
 
       {cleanSrc && (
         <img
+          key={cleanSrc}
           ref={imgRef}
           src={cleanSrc}
           alt=""
@@ -104,7 +120,10 @@ export const ConversationAvatar = React.memo(function ConversationAvatar({
           onLoad={() => setLoadedSrc(cleanSrc)}
           onError={() => {
             setLoadedSrc(null);
-            onImageError?.(conversationId, cleanSrc);
+            setFailedUrls((prev) => (prev[cleanSrc] ? prev : { ...prev, [cleanSrc]: true }));
+            if (cleanSrc === primarySrc) {
+              onImageError?.(conversationId, cleanSrc);
+            }
           }}
           className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-150 ${isLoaded ? "opacity-100" : "opacity-0"
             }`}

@@ -43,6 +43,16 @@ describe("inboxFilterPreferences", () => {
         inboxMode: "operation",
         usageCounts: {},
       }),
+      ["Renewals", "Unread", "Mine"]
+    );
+
+    const finFilters = getInboxFilters("finance", true);
+    assert.deepEqual(
+      computeInitialPinnedDynamicFilters({
+        availableFilters: finFilters,
+        inboxMode: "finance",
+        usageCounts: {},
+      }),
       ["Unread", "Mine", "Groups"]
     );
 
@@ -81,7 +91,7 @@ describe("inboxFilterPreferences", () => {
       inboxMode: "operation",
       usageCounts: counts,
     });
-    assert.deepEqual(pinned, ["Unread", "Mine", "Groups"]);
+    assert.deepEqual(pinned, ["Renewals", "Unread", "Mine"]);
 
     // Clicking an already-pinned tab increments usage without jumping slot order mid-session
     counts = recordInboxFilterSelection(counts, "Mine");
@@ -93,7 +103,7 @@ describe("inboxFilterPreferences", () => {
       usageCounts: counts,
       justSelected: "Mine",
     });
-    assert.deepEqual(pinned, ["Unread", "Mine", "Groups"]);
+    assert.deepEqual(pinned, ["Renewals", "Unread", "Mine"]);
 
     // Clicking an overflow filter once does NOT displace a pinned tab (hysteresis = 2)
     counts = recordInboxFilterSelection(counts, "Unassigned");
@@ -104,9 +114,9 @@ describe("inboxFilterPreferences", () => {
       usageCounts: counts,
       justSelected: "Unassigned",
     });
-    assert.deepEqual(pinned, ["Unread", "Mine", "Groups"]);
+    assert.deepEqual(pinned, ["Renewals", "Unread", "Mine"]);
 
-    // Clicking it a second time beats the 0-click weakest slot (Groups) by >= 2 -> promotes cleanly
+    // Clicking it a second time beats the 0-click weakest slot (Unread) by >= 2 -> promotes cleanly
     counts = recordInboxFilterSelection(counts, "Unassigned");
     pinned = reconcilePinnedDynamicFilters({
       currentPinned: pinned,
@@ -115,18 +125,18 @@ describe("inboxFilterPreferences", () => {
       usageCounts: counts,
       justSelected: "Unassigned",
     });
-    assert.deepEqual(pinned, ["Unread", "Mine", "Unassigned"]);
+    assert.deepEqual(pinned, ["Renewals", "Unassigned", "Mine"]);
   });
 
   it("partitions pinned filters and grouped More menu cleanly into views and folders", () => {
     const opFilters = getInboxFilters("operation", true);
     const parts = partitionInboxFilters({
       availableFilters: opFilters,
-      pinnedDynamicFilters: ["Unread", "Mine", "Groups"],
+      pinnedDynamicFilters: ["Renewals", "Unread", "Mine"],
     });
 
-    assert.deepEqual(parts.pinnedFilters, ["All", "Unread", "Mine", "Groups"]);
-    assert.deepEqual(parts.overflowViewFilters, ["Unassigned", "Open", "Resolved"]);
+    assert.deepEqual(parts.pinnedFilters, ["All", "Renewals", "Unread", "Mine"]);
+    assert.deepEqual(parts.overflowViewFilters, ["Unassigned", "Open", "Resolved", "Groups"]);
     assert.deepEqual(parts.overflowFolderFilters, ["Saved", "DONE", "Archived"]);
   });
 

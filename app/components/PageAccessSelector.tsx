@@ -13,6 +13,7 @@ import {
 const PAGE_GROUPS: ReadonlyArray<PageAccessGroup> = [
   "Inbox",
   "Leads Management",
+  "Student Management",
   "Reports",
 ];
 

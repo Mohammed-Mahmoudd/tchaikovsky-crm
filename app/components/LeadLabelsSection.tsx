@@ -36,6 +36,8 @@ export interface LeadLabelsSectionProps {
   conversationId: string;
   labelIds?: ReadonlyArray<string>;
   labelScope?: LeadLabelScope;
+  entityNoun?: "lead" | "chat";
+  leadingBadge?: React.ReactNode;
   isReadOnly?: boolean;
   onUpdateLabels: (nextLabelIds: string[]) => Promise<{ ok: boolean; error?: string } | void>;
 }
@@ -98,6 +100,8 @@ function ColorSwatchPicker({
 function LeadLabelsSectionInner({
   labelIds,
   labelScope = "default",
+  entityNoun = "lead",
+  leadingBadge = null,
   isReadOnly = false,
   onUpdateLabels,
 }: LeadLabelsSectionProps) {
@@ -242,7 +246,7 @@ function LeadLabelsSectionInner({
     setAssignError(null);
     const res = await onUpdateLabels(nextIds);
     if (res && res.ok === false) {
-      setAssignError(res.error || "Could not update lead labels. Please try again.");
+      setAssignError(res.error || "Could not update labels. Please try again.");
     }
   };
 
@@ -396,25 +400,23 @@ function LeadLabelsSectionInner({
       </div>
 
       {/* Assigned label pills */}
-      {assignedLabels.length > 0 ? (
+      {leadingBadge || assignedLabels.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5">
+          {leadingBadge}
           {assignedLabels.map((label) => {
             const vars = getLeadLabelCssVars(label.color);
             return (
               <span
                 key={label.id}
-                className="inline-flex items-center gap-1 ps-2 pe-1 py-0.5 rounded-full text-[11px] font-medium max-w-full border"
+                className={`inline-flex items-center gap-1 ${
+                  isReadOnly ? "px-2.5" : "ps-2.5 pe-1"
+                } py-0.5 rounded-full text-[11px] font-medium max-w-full border`}
                 style={{
                   background: vars.background,
                   borderColor: vars.borderColor,
                   color: vars.color,
                 }}
               >
-                <span
-                  aria-hidden="true"
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: vars.dotColor }}
-                />
                 <span className="truncate max-w-[160px]" title={label.name}>
                   {label.name}
                 </span>
@@ -769,18 +771,13 @@ function LeadLabelsSectionInner({
                   const previewVars = getLeadLabelCssVars(createColor);
                   return (
                     <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border max-w-[180px]"
+                      className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border max-w-[180px]"
                       style={{
                         background: previewVars.background,
                         borderColor: previewVars.borderColor,
                         color: previewVars.color,
                       }}
                     >
-                      <span
-                        aria-hidden="true"
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: previewVars.dotColor }}
-                      />
                       <span className="truncate">
                         {createName.trim() || "New label"}
                       </span>
@@ -903,13 +900,19 @@ function LeadLabelsSectionInner({
                             ? deleteImpactCount === 1
                               ? "Finance conversation"
                               : "Finance conversations"
-                            : deleteImpactCount === 1
-                              ? "lead"
-                              : "leads"
+                            : entityNoun === "chat"
+                              ? deleteImpactCount === 1
+                                ? "chat"
+                                : "chats"
+                              : deleteImpactCount === 1
+                                ? "lead"
+                                : "leads"
                         }.`
                       : isFinanceScope
                         ? "This permanently deletes the Finance label. No Finance conversations currently use it."
-                        : "This permanently deletes the label. No leads currently use it."}
+                        : entityNoun === "chat"
+                          ? "This permanently deletes the label. No chats currently use it."
+                          : "This permanently deletes the label. No leads currently use it."}
                   </p>
                 </div>
               </div>

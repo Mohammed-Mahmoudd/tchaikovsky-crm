@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   Image as ImageIcon,
   Pencil,
@@ -55,6 +56,7 @@ interface MessageAttachmentRecord {
   fileName?: string;
   title?: string;
   fileSize?: number;
+  mimeType?: string;
   payload?: {
     url?: string;
     title?: string;
@@ -96,6 +98,7 @@ export interface ChatMessageRowProps {
   onCopy: (messageId: string, text: string) => void;
   onScrollToMessage: (targetId: string) => void;
   onOpenLightbox: (img: { url: string; fileName: string }) => void;
+  onPreviewDocument?: (doc: { url: string; fileName: string; mimeType?: string }) => void;
   searchHighlightQuery?: string;
   isActiveSearchMatch?: boolean;
 }
@@ -134,6 +137,7 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
   onCopy,
   onScrollToMessage,
   onOpenLightbox,
+  onPreviewDocument,
   searchHighlightQuery,
   isActiveSearchMatch = false,
 }: ChatMessageRowProps) {
@@ -611,6 +615,15 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                         const ext = displayFileName.includes(".")
                           ? displayFileName.split(".").pop()?.toUpperCase().slice(0, 5) || "FILE"
                           : "FILE";
+                        const canPreviewDoc = Boolean(url && onPreviewDocument);
+                        const handlePreviewDoc = () => {
+                          if (!url || !onPreviewDocument) return;
+                          onPreviewDocument({
+                            url,
+                            fileName: displayFileName,
+                            mimeType: att.mimeType,
+                          });
+                        };
                         return (
                           <div
                             key={idx}
@@ -620,67 +633,135 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                               borderColor: "var(--file-card-border)",
                             }}
                           >
-                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                              <div
-                                className="w-10 h-10 rounded-lg flex flex-col items-center justify-center shrink-0 border"
-                                style={{
-                                  background: "var(--file-icon-bg)",
-                                  borderColor: "var(--file-icon-border)",
-                                  color: "var(--file-icon-color)",
-                                }}
+                            {canPreviewDoc ? (
+                              <button
+                                type="button"
+                                onClick={handlePreviewDoc}
+                                title={`Preview ${displayFileName}`}
+                                className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer hover:opacity-85 transition-opacity"
                               >
-                                <FileText className="w-4 h-4" />
-                                <span className="text-[8px] font-extrabold leading-none mt-0.5">
-                                  {ext}
-                                </span>
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <p
-                                  className="text-[12px] font-semibold truncate"
+                                <div
+                                  className="w-10 h-10 rounded-lg flex flex-col items-center justify-center shrink-0 border"
                                   style={{
-                                    color: msg.isIncoming
-                                      ? "var(--text-chat-incoming)"
-                                      : "var(--text-chat-outgoing)",
-                                  }}
-                                  title={displayFileName}
-                                >
-                                  {searchHighlight
-                                    ? renderHighlightedText(
-                                        displayFileName,
-                                        searchHighlight,
-                                        `doc-fn-${msg.id}-${idx}`
-                                      )
-                                    : displayFileName}
-                                </p>
-                                <p
-                                  className="text-[10px] mt-0.5 opacity-80"
-                                  style={{
-                                    color: msg.isIncoming
-                                      ? "var(--text-secondary)"
-                                      : "var(--text-chat-outgoing)",
+                                    background: "var(--file-icon-bg)",
+                                    borderColor: "var(--file-icon-border)",
+                                    color: "var(--file-icon-color)",
                                   }}
                                 >
-                                  {fileSizeStr ? `${ext} · ${fileSizeStr}` : `${ext} Document`}
-                                </p>
+                                  <FileText className="w-4 h-4" />
+                                  <span className="text-[8px] font-extrabold leading-none mt-0.5">
+                                    {ext}
+                                  </span>
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p
+                                    className="text-[12px] font-semibold truncate"
+                                    style={{
+                                      color: msg.isIncoming
+                                        ? "var(--text-chat-incoming)"
+                                        : "var(--text-chat-outgoing)",
+                                    }}
+                                    title={displayFileName}
+                                  >
+                                    {searchHighlight
+                                      ? renderHighlightedText(
+                                          displayFileName,
+                                          searchHighlight,
+                                          `doc-fn-${msg.id}-${idx}`
+                                        )
+                                      : displayFileName}
+                                  </p>
+                                  <p
+                                    className="text-[10px] mt-0.5 opacity-80"
+                                    style={{
+                                      color: msg.isIncoming
+                                        ? "var(--text-secondary)"
+                                        : "var(--text-chat-outgoing)",
+                                    }}
+                                  >
+                                    {fileSizeStr ? `${ext} · ${fileSizeStr}` : `${ext} Document`}
+                                  </p>
+                                </div>
+                              </button>
+                            ) : (
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <div
+                                  className="w-10 h-10 rounded-lg flex flex-col items-center justify-center shrink-0 border"
+                                  style={{
+                                    background: "var(--file-icon-bg)",
+                                    borderColor: "var(--file-icon-border)",
+                                    color: "var(--file-icon-color)",
+                                  }}
+                                >
+                                  <FileText className="w-4 h-4" />
+                                  <span className="text-[8px] font-extrabold leading-none mt-0.5">
+                                    {ext}
+                                  </span>
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p
+                                    className="text-[12px] font-semibold truncate"
+                                    style={{
+                                      color: msg.isIncoming
+                                        ? "var(--text-chat-incoming)"
+                                        : "var(--text-chat-outgoing)",
+                                    }}
+                                    title={displayFileName}
+                                  >
+                                    {searchHighlight
+                                      ? renderHighlightedText(
+                                          displayFileName,
+                                          searchHighlight,
+                                          `doc-fn-${msg.id}-${idx}`
+                                        )
+                                      : displayFileName}
+                                  </p>
+                                  <p
+                                    className="text-[10px] mt-0.5 opacity-80"
+                                    style={{
+                                      color: msg.isIncoming
+                                        ? "var(--text-secondary)"
+                                        : "var(--text-chat-outgoing)",
+                                    }}
+                                  >
+                                    {fileSizeStr ? `${ext} · ${fileSizeStr}` : `${ext} Document`}
+                                  </p>
+                                </div>
                               </div>
-                            </div>
+                            )}
 
                             {url && (
                               <div className="flex items-center gap-1 shrink-0">
-                                <a
-                                  href={url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  title="Open file"
-                                  className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
-                                  style={{
-                                    color: msg.isIncoming
-                                      ? "var(--text-primary)"
-                                      : "var(--text-chat-outgoing)",
-                                  }}
-                                >
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                </a>
+                                {canPreviewDoc ? (
+                                  <button
+                                    type="button"
+                                    onClick={handlePreviewDoc}
+                                    title="Preview document"
+                                    className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/15 transition-colors cursor-pointer"
+                                    style={{
+                                      color: msg.isIncoming
+                                        ? "var(--text-primary)"
+                                        : "var(--text-chat-outgoing)",
+                                    }}
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                ) : (
+                                  <a
+                                    href={url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="Open file"
+                                    className="p-1.5 rounded-lg hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+                                    style={{
+                                      color: msg.isIncoming
+                                        ? "var(--text-primary)"
+                                        : "var(--text-chat-outgoing)",
+                                    }}
+                                  >
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
                                 <a
                                   href={downloadUrl}
                                   download={displayFileName}

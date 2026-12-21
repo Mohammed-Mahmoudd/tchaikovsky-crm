@@ -26,6 +26,9 @@ function createFakeBrowser(initialHref = "https://crm.example.com/") {
       entries.push({ href: url, state });
       index = entries.length - 1;
     },
+    replaceState: (state, _title, url) => {
+      entries[index] = { href: url, state };
+    },
     go: (delta) => {
       const nextIndex = Math.max(0, Math.min(entries.length - 1, index + delta));
       if (nextIndex === index) return;
@@ -212,5 +215,96 @@ test("mobileBackStack: browser Forward press after closing layer does not crash 
   browser.pressForward();
   assert.equal(backCount, 1);
   assert.equal(controller.getDepth(), 0);
+});
+
+test("mobileBackStack: swapping an overlay layer for a drill-down layer in one tick leaves zero dead Back stops", () => {
+  const browser = createFakeBrowser("https://crm.example.com/operation");
+  const controller = new MobileBackStackController(browser.adapter, "sess-7");
+  const events = [];
+
+  // Mobile: open instructor chat -> open Students overlay
+  controller.pushLayer("inbox-chat", () => events.push("back-to-list"));
+  const closeOverlay = controller.pushLayer("inbox-details", () =>
+    events.push("close-overlay")
+  );
+  assert.equal(browser.getLength(), 3);
+
+  // Tap student from overlay: same React commit closes overlay & activates instructor-return
+  closeOverlay();
+  let reopenOverlayUnregister = null;
+  controller.pushLayer("inbox-instructor-return", () => {
+    events.push("return-to-instructor");
+    // Returning to instructor on mobile re-opens the Students overlay
+    reopenOverlayUnregister = controller.pushLayer("inbox-details", () =>
+      events.push("close-restored-overlay")
+    );
+  });
+  browser.flushMicrotasks();
+
+  // History entry was replaced in-place (still length 3, zero dead entries)
+  assert.equal(browser.getLength(), 3);
+  assert.equal(browser.getIndex(), 2);
+  assert.deepEqual(controller.getActiveLayerIds(), [
+    "inbox-chat",
+    "inbox-instructor-return",
+  ]);
+
+  // 1st Back: returns to instructor & re-opens Students overlay
+  browser.pressBack();
+  assert.deepEqual(events, ["return-to-instructor"]);
+  assert.equal(typeof reopenOverlayUnregister, "function");
+  assert.deepEqual(controller.getActiveLayerIds(), ["inbox-chat", "inbox-details"]);
+  assert.equal(browser.getIndex(), 2);
+
+  // 2nd Back: closes the restored Students overlay (lands on instructor chat)
+  browser.pressBack();
+  assert.deepEqual(events, ["return-to-instructor", "close-restored-overlay"]);
+  assert.deepEqual(controller.getActiveLayerIds(), ["inbox-chat"]);
+  assert.equal(browser.getIndex(), 1);
+
+  // 3rd Back: returns directly to Operation Inbox list (no dead stop!)
+  browser.pressBack();
+  assert.deepEqual(events, [
+    "return-to-instructor",
+    "close-restored-overlay",
+    "back-to-list",
+  ]);
+  assert.deepEqual(controller.getActiveLayerIds(), []);
+  assert.equal(browser.getIndex(), 0);
+});
+
+test("mobileBackStack: in-app Return Bar click on mobile swaps return layer back to restored overlay cleanly", () => {
+  const browser = createFakeBrowser("https://crm.example.com/operation");
+  const controller = new MobileBackStackController(browser.adapter, "sess-8");
+  const events = [];
+
+  controller.pushLayer("inbox-chat", () => events.push("back-to-list"));
+  const closeOverlay = controller.pushLayer("inbox-details", () =>
+    events.push("close-initial-overlay")
+  );
+
+  // Navigate to student (close overlay + push return)
+  closeOverlay();
+  const closeReturn = controller.pushLayer("inbox-instructor-return", () =>
+    events.push("return-via-popstate")
+  );
+  browser.flushMicrotasks();
+
+  // User taps in-app Return Bar (close return + reopen overlay in same React commit)
+  closeReturn();
+  controller.pushLayer("inbox-details", () =>
+    events.push("close-restored-overlay")
+  );
+  browser.flushMicrotasks();
+
+  assert.equal(browser.getIndex(), 2);
+  assert.deepEqual(controller.getActiveLayerIds(), ["inbox-chat", "inbox-details"]);
+
+  // 1st Back closes overlay, 2nd Back returns to list
+  browser.pressBack();
+  assert.deepEqual(events, ["close-restored-overlay"]);
+  browser.pressBack();
+  assert.deepEqual(events, ["close-restored-overlay", "back-to-list"]);
+  assert.equal(browser.getIndex(), 0);
 });
 
