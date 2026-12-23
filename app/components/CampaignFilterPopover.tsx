@@ -29,7 +29,8 @@ function computePopoverCoords(el: HTMLElement | null): PopoverCoords {
   const vh = window.innerHeight;
   const margin = 12;
   const width = Math.min(540, Math.max(260, vw - margin * 2));
-  const left = Math.max(margin, Math.min(rect.right - width, vw - width - margin));
+  const preferredLeft = rect.left + width <= vw - margin ? rect.left : rect.right - width;
+  const left = Math.max(margin, Math.min(preferredLeft, vw - width - margin));
 
   const spaceBelow = vh - rect.bottom - margin;
   const spaceAbove = rect.top - margin;

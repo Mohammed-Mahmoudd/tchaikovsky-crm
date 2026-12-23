@@ -1294,7 +1294,7 @@ export default function LeadsPage() {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0 md:order-5">
+            <div className="flex items-center gap-1.5 shrink-0 md:order-2">
               <span
                 className="hidden sm:inline text-[9px] font-bold uppercase tracking-widest"
                 style={{ color: "var(--text-muted)" }}
@@ -1309,10 +1309,10 @@ export default function LeadsPage() {
             </div>
           </div>
 
-          <div className="hidden md:block h-4 w-[1px] shrink-0 md:order-2" style={{ background: "var(--border-main)" }} />
+          <div className="hidden md:block h-4 w-[1px] shrink-0 md:order-3" style={{ background: "var(--border-main)" }} />
 
           <div
-            className="flex gap-1 xl:gap-1.5 overflow-x-auto no-scrollbar md:overflow-visible md:flex-nowrap shrink-0 md:order-3 pb-0.5 md:pb-0"
+            className="flex gap-1 xl:gap-1.5 overflow-x-auto no-scrollbar md:overflow-visible md:flex-nowrap shrink-0 md:order-4 pb-0.5 md:pb-0"
             style={{ WebkitOverflowScrolling: "touch" }}
           >
             {stages.map((s) => (
@@ -1331,8 +1331,6 @@ export default function LeadsPage() {
               </button>
             ))}
           </div>
-
-          <div className="hidden md:block h-4 w-[1px] shrink-0 md:order-4" style={{ background: "var(--border-main)" }} />
         </div>
       </div>
 
