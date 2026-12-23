@@ -63,7 +63,8 @@ import type { GroupParticipant, MessageMention } from "../utils/groupMentions";
 import { recordRecentEmoji } from "../utils/emojiQuick";
 import { ChatMessageRow } from "./ChatMessageRow";
 import { ChatSearchBar } from "./ChatSearchBar";
-import { WebsiteLeadEmptyThreadSummary, WebsiteLeadFormFields } from "./WebsiteLeadDetails";
+import { WebsiteLeadFormFields } from "./WebsiteLeadDetails";
+import { isWebsiteLead } from "../utils/websiteLead";
 import { fetchWithApiFallback } from "../utils/apiBase";
 import { useChatMessageSearch } from "../hooks/useChatMessageSearch";
 import { useOperationInboxLinks } from "../hooks/useOperationInboxLinks";
@@ -5086,8 +5087,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                             }.`
                           : "No messages in this conversation yet. Send a WhatsApp message below to start chatting with this lead."}
                       </p>
-                      <WebsiteLeadEmptyThreadSummary conversation={activeConv} />
-                      {activeConv.notes && (
+                      {activeConv.notes && !isWebsiteLead(activeConv) && (
                         <div
                           className="mt-3 pt-3 text-left text-[11px] whitespace-pre-wrap"
                           style={{ borderTop: "1px solid var(--border-main)", color: "var(--text-secondary)" }}
