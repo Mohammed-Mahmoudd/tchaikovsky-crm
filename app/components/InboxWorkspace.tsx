@@ -597,6 +597,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     markConversationAsRead,
     markConversationAsUnread,
     createManualLead,
+    lookupWhatsAppContact,
     openWhatsAppContact,
     deleteConversation,
     editMessage,
@@ -3317,14 +3318,13 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                     onClick={() => setShowNewAdmissionsWaModal(true)}
                     aria-label="New WhatsApp contact"
                     title="New WhatsApp contact"
-                    className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-[30px] -my-2 md:my-0 flex items-center justify-center rounded-md transition-opacity hover:opacity-90 cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                    className="min-w-[44px] min-h-[44px] md:min-w-[30px] md:min-h-[30px] -my-2 md:my-0 flex items-center justify-center rounded-md transition-opacity hover:opacity-90 cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
                   >
                     <span
-                      className="h-[28px] md:h-[26px] px-2.5 rounded-md text-white text-xs font-semibold inline-flex items-center justify-center gap-1"
+                      className="w-[28px] h-[28px] md:w-[26px] md:h-[26px] rounded-md text-white inline-flex items-center justify-center"
                       style={{ background: "var(--bg-banner)" }}
                     >
-                      <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span>Add</span>
+                      <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
                     </span>
                   </button>
                 )}
@@ -7101,7 +7101,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       {!isDedicatedWaInbox && !isReadOnly && showNewAdmissionsWaModal && (
         <NewWhatsAppContactModal
           conversations={admissionsConversations}
-          isWhatsAppDisconnected={showWaDisconnectedBanner}
+          onLookupWhatsAppContact={lookupWhatsAppContact}
           onOpenWhatsAppContact={openWhatsAppContact}
           onSuccess={handleAdmissionsWhatsAppContactOpened}
           onClose={() => {

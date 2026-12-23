@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   findExistingWhatsAppConversation,
   formatWhatsAppOpenError,
+  isPhoneReadyForLiveLookup,
   normalizeWhatsAppPhone,
   resolveInboxFilterForOpenedConversation,
   validateWhatsAppContactPhone,
@@ -139,6 +140,32 @@ describe("whatsappContactLookup", () => {
     assert.match(formatWhatsAppOpenError("WHATSAPP_CHECK_TIMEOUT"), /Could not verify/i);
     assert.match(formatWhatsAppOpenError("INVALID_PHONE"), /valid phone number/i);
     assert.equal(formatWhatsAppOpenError(undefined, "Custom error"), "Custom error");
+  });
+
+  it("only triggers automatic live lookup once phone numbers are complete", () => {
+    // Mid-typing local prefixes must not trigger premature lookups
+    assert.equal(isPhoneReadyForLiveLookup("0101234"), null);
+    assert.equal(isPhoneReadyForLiveLookup("0501234"), null);
+    assert.equal(isPhoneReadyForLiveLookup("+20101234"), null);
+    assert.equal(isPhoneReadyForLiveLookup("+96650123"), null);
+
+    // Complete local & international numbers trigger cleanly
+    assert.deepEqual(isPhoneReadyForLiveLookup("01012345678"), {
+      digits: "201012345678",
+      e164: "+201012345678",
+    });
+    assert.deepEqual(isPhoneReadyForLiveLookup("0501234567"), {
+      digits: "966501234567",
+      e164: "+966501234567",
+    });
+    assert.deepEqual(isPhoneReadyForLiveLookup("+965 5512 3456"), {
+      digits: "96555123456",
+      e164: "+96555123456",
+    });
+    assert.deepEqual(isPhoneReadyForLiveLookup("+44 7700 900077"), {
+      digits: "447700900077",
+      e164: "+447700900077",
+    });
   });
 });
 

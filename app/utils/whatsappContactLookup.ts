@@ -42,6 +42,31 @@ export function normalizeWhatsAppPhone(raw: string): NormalizedWhatsAppPhone | n
   return { digits: d, e164: `+${d}` };
 }
 
+/**
+ * Returns a normalized phone when the input is complete enough for automatic
+ * real-time WhatsApp lookup, avoiding premature queries while a user is mid-typing
+ * local prefixes (e.g. `0101234` or `050123`).
+ */
+export function isPhoneReadyForLiveLookup(raw: string): NormalizedWhatsAppPhone | null {
+  const normalized = normalizeWhatsAppPhone(raw);
+  if (!normalized) return null;
+
+  const { digits } = normalized;
+  if (digits.startsWith("0")) return null;
+
+  if (/^201[0125]/.test(digits)) {
+    return digits.length === 12 ? normalized : null;
+  }
+  if (/^9665/.test(digits) || /^9715/.test(digits) || /^9627/.test(digits)) {
+    return digits.length === 12 ? normalized : null;
+  }
+  if (/^(?:965|974|973|968)/.test(digits)) {
+    return digits.length === 11 ? normalized : null;
+  }
+
+  return digits.length >= 10 && digits.length <= 15 ? normalized : null;
+}
+
 export function validateWhatsAppContactPhone(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) {

@@ -347,6 +347,35 @@ export type OpenWhatsAppContactResult = {
   error?: string;
 };
 
+export type LookupWhatsAppContactPreview = {
+  id: string;
+  name: string;
+  leadName?: string;
+  profileName?: string;
+  phone: string;
+  profilePic?: string | null;
+  agent?: string;
+  status?: string;
+  pipeline?: string;
+  isArchived?: boolean;
+  isDone?: boolean;
+  unreadCount?: number;
+  lastMessageAt?: number | null;
+  lastMessageText?: string;
+};
+
+export type LookupWhatsAppContactResult =
+  | {
+      status: "existing";
+      digits: string;
+      e164: string;
+      conversation: LookupWhatsAppContactPreview;
+    }
+  | { status: "available"; digits: string; e164: string }
+  | { status: "not_on_whatsapp"; digits: string; e164: string }
+  | { status: "disconnected"; digits: string; e164: string }
+  | { status: "unavailable"; digits: string; e164: string };
+
 type CRMContextType = {
   conversations: Conversation[];
   admissionsConversations: Conversation[];
@@ -418,6 +447,11 @@ type CRMContextType = {
     sendMode?: "draft" | "auto";
   }>;
   createManualLead: (input: CreateManualLeadInput) => Promise<CreateManualLeadResult>;
+  lookupWhatsAppContact: (input: {
+    phone: string;
+    inbox?: InboxScope;
+    signal?: AbortSignal;
+  }) => Promise<LookupWhatsAppContactResult | null>;
   openWhatsAppContact: (input: OpenWhatsAppContactInput) => Promise<OpenWhatsAppContactResult>;
   markConversationAsRead: (id: string) => Promise<void>;
   markConversationAsUnread: (id: string) => Promise<{ ok: boolean; error?: string }>;
@@ -7062,6 +7096,96 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
     [isReadOnly, user, conversations, patchConversation, authFetch, normalizeConversationMeta]
   );
 
+  const lookupWhatsAppContact = useCallback(
+    async (input: {
+      phone: string;
+      inbox?: InboxScope;
+      signal?: AbortSignal;
+    }): Promise<LookupWhatsAppContactResult | null> => {
+      if (isReadOnly) return null;
+      const normalized = normalizeWhatsAppPhone(input.phone);
+      if (!normalized) return null;
+
+      const targetInbox: InboxScope =
+        input.inbox ||
+        (isOperationRole(user?.role)
+          ? "operation"
+          : isFinanceRole(user?.role)
+          ? "finance"
+          : "admissions");
+
+      const qs = `phone=${encodeURIComponent(normalized.e164)}&inbox=${encodeURIComponent(targetInbox)}`;
+      const requestInit: RequestInit = {
+        method: "GET",
+        cache: "no-store",
+        signal: input.signal,
+      };
+
+      try {
+        let res = await authFetch(`${API}/messages/whatsapp/lookup?${qs}`, requestInit).catch(() => null);
+        if (input.signal?.aborted) return null;
+        let json = res ? await res.json().catch(() => null) : null;
+
+        if (!res || (!res.ok && res.status >= 500 && !json?.code)) {
+          const directRes = await authFetch(
+            `${DIRECT_API}/messages/whatsapp/lookup?${qs}`,
+            requestInit
+          ).catch(() => null);
+          if (input.signal?.aborted) return null;
+          if (directRes) {
+            res = directRes;
+            json = await directRes.json().catch(() => null);
+          }
+        }
+
+        if (!res || !res.ok || !json?.success || !json?.data) {
+          return {
+            status: "unavailable",
+            digits: normalized.digits,
+            e164: normalized.e164,
+          };
+        }
+
+        const data = json.data as {
+          status?: string;
+          digits?: string;
+          e164?: string;
+          conversation?: LookupWhatsAppContactPreview | null;
+        };
+
+        const digits = data.digits || normalized.digits;
+        const e164 = data.e164 || normalized.e164;
+
+        if (data.status === "existing" && data.conversation?.id) {
+          return {
+            status: "existing",
+            digits,
+            e164,
+            conversation: data.conversation,
+          };
+        }
+        if (data.status === "available") {
+          return { status: "available", digits, e164 };
+        }
+        if (data.status === "not_on_whatsapp") {
+          return { status: "not_on_whatsapp", digits, e164 };
+        }
+        if (data.status === "disconnected") {
+          return { status: "disconnected", digits, e164 };
+        }
+        return { status: "unavailable", digits, e164 };
+      } catch {
+        if (input.signal?.aborted) return null;
+        return {
+          status: "unavailable",
+          digits: normalized.digits,
+          e164: normalized.e164,
+        };
+      }
+    },
+    [isReadOnly, user?.role, authFetch]
+  );
+
   const openWhatsAppContact = useCallback(
     async (input: OpenWhatsAppContactInput): Promise<OpenWhatsAppContactResult> => {
       if (isReadOnly) {
@@ -8153,6 +8277,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       fetchConversationsForBatchExport,
       updateConversationClaude,
       createManualLead,
+      lookupWhatsAppContact,
       openWhatsAppContact,
       markConversationAsRead,
       markConversationAsUnread,
@@ -8219,6 +8344,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       fetchConversationsForBatchExport,
       updateConversationClaude,
       createManualLead,
+      lookupWhatsAppContact,
       openWhatsAppContact,
       markConversationAsRead,
       markConversationAsUnread,
