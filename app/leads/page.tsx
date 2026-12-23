@@ -91,6 +91,7 @@ type Lead = {
   channel: string;
   labels?: string[];
   isWebsiteLead?: boolean;
+  websiteInlineTag?: string;
   websiteDetail?: string;
 };
 
@@ -169,9 +170,27 @@ const LeadTableRow = memo(function LeadTableRow({
       <td
         className="py-2.5 px-4 min-w-[220px] max-w-[360px]"
         style={{ color: "var(--text-secondary)" }}
-        title={lead.sourceDisplay}
+        title={
+          lead.websiteInlineTag
+            ? `${lead.sourceDisplay} — ${lead.websiteInlineTag}`
+            : lead.sourceDisplay
+        }
       >
-        <span className="break-words leading-snug block">{lead.sourceLabel}</span>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
+          <span className="break-words">{lead.sourceLabel}</span>
+          {lead.websiteInlineTag && (
+            <span
+              className="text-[10.5px] font-medium px-1.5 py-px rounded border"
+              style={{
+                background: "var(--bg-pill)",
+                borderColor: "var(--border-main)",
+                color: "var(--text-primary)",
+              }}
+            >
+              {lead.websiteInlineTag}
+            </span>
+          )}
+        </div>
         {lead.websiteDetail && (
           <span className="text-[10px] truncate block mt-0.5" style={{ color: "var(--text-muted)" }}>
             {lead.websiteDetail}
@@ -350,9 +369,23 @@ const LeadMobileCard = memo(function LeadMobileCard({
       </div>
 
       <div className="text-[11px] min-w-0" style={{ color: "var(--text-secondary)" }} title={lead.sourceDisplay}>
-        <span className="break-words leading-snug">
-          Source: <strong style={{ color: "var(--text-primary)" }}>{lead.sourceLabel}</strong>
-        </span>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
+          <span className="break-words">
+            Source: <strong style={{ color: "var(--text-primary)" }}>{lead.sourceLabel}</strong>
+          </span>
+          {lead.websiteInlineTag && (
+            <span
+              className="text-[10px] font-medium px-1.5 py-px rounded border"
+              style={{
+                background: "var(--bg-pill)",
+                borderColor: "var(--border-main)",
+                color: "var(--text-primary)",
+              }}
+            >
+              {lead.websiteInlineTag}
+            </span>
+          )}
+        </div>
         {lead.websiteDetail && (
           <p className="text-[10px] mt-0.5 truncate" style={{ color: "var(--text-muted)" }}>
             {lead.websiteDetail}
@@ -1092,8 +1125,11 @@ export default function LeadsPage() {
     return conversations.map((c) => {
       const formattedSource = formatLeadSource(c.source);
       const webMeta = resolveWebsiteLeadMeta(c);
+      const inlineParts: string[] = [];
       const webDetailParts: string[] = [];
       if (webMeta.isWebsiteLead) {
+        if (webMeta.instrument) inlineParts.push(webMeta.instrument);
+        if (webMeta.program) inlineParts.push(webMeta.program);
         if (webMeta.languageLabel) webDetailParts.push(webMeta.languageLabel);
         if (webMeta.pageDisplay) webDetailParts.push(webMeta.pageDisplay);
       }
@@ -1115,6 +1151,7 @@ export default function LeadsPage() {
         channel: c.channel || "—",
         labels: c.labels || [],
         isWebsiteLead: webMeta.isWebsiteLead,
+        websiteInlineTag: inlineParts.length > 0 ? inlineParts.join(" · ") : undefined,
         websiteDetail: webDetailParts.length > 0 ? webDetailParts.join(" · ") : undefined,
       };
     });

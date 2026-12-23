@@ -114,7 +114,15 @@ describe("formatLeadSource", () => {
         adset: "Kids Program",
         ad: "Piano",
       }).shortDisplay,
-      "Website - Kids Program - Piano"
+      "Website"
+    );
+    assert.equal(
+      formatLeadSource({
+        campaign: "Website",
+        adset: "Kids Program",
+        ad: "Piano",
+      }).display,
+      "Website"
     );
   });
 

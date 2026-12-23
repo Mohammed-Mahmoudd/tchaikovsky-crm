@@ -226,6 +226,18 @@ export function formatLeadSource(source: ConversationSourceInput): FormattedLead
     };
   }
 
+  // Group all Website leads under one unified "Website" campaign in dropdown filters
+  if (campaign.toLowerCase() === "website") {
+    return {
+      campaign: "Website",
+      adset: "",
+      ad: "",
+      display: "Website",
+      shortDisplay: "Website",
+      isUnresolvedId: false,
+    };
+  }
+
   const hasResolvedAdId = Boolean(rawAdId);
   const adsetPart =
     rawAdset && (hasResolvedAdId || !PLACEHOLDER_ADSETS.has(rawAdset)) ? rawAdset : "";
