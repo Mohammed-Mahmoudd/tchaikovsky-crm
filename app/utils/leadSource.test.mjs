@@ -164,5 +164,21 @@ describe("formatLeadSource", () => {
       label: "KIDS40 | NOV26 v3 - KHB KIDS40 - Piano Classes (2)",
       title: `${ad1.display} (2)`,
     });
+
+    const web = formatLeadSource({ campaign: "Website", adset: "Website Form", ad: "Website Lead" });
+    const withWeb = buildCampaignFilterList([
+      { sourceDisplay: ad1.display, sourceLabel: ad1.shortDisplay },
+      { sourceDisplay: ad1.display, sourceLabel: ad1.shortDisplay },
+      { sourceDisplay: direct.display, sourceLabel: direct.shortDisplay },
+      { sourceDisplay: web.display, sourceLabel: web.shortDisplay },
+    ]);
+    assert.deepEqual(
+      withWeb.options.map((o) => [o.value, o.count]),
+      [
+        ["Website", 1],
+        ["Direct", 1],
+        [ad1.display, 2],
+      ]
+    );
   });
 });

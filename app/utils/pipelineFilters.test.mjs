@@ -233,6 +233,28 @@ describe("evaluatePipelineFilters", () => {
     const nadia = result.agentOptions.find((a) => a.value === "Nadia");
     assert.ok(nadia);
     assert.equal(nadia.count, 0);
+
+    const withWeb = evaluatePipelineFilters(
+      [
+        ...SAMPLE_LEADS,
+        {
+          id: "web-1",
+          name: "Website Lead",
+          campaignKey: "Website",
+          campaignLabel: "Website",
+          campaignFull: "Website",
+          sourceChannel: "WA",
+          stage: "New",
+          agent: "Unassigned",
+          rawCreatedAt: REF_NOW,
+        },
+      ],
+      DEFAULT_PIPELINE_FILTER_STATE,
+      { nowMs: REF_NOW }
+    );
+    assert.equal(withWeb.campaignOptions[0].value, "Website");
+    assert.equal(withWeb.campaignOptions[0].count, 1);
+    assert.equal(withWeb.campaignOptions[1].value, "Direct");
   });
 
   it("handles 5,000 leads in a single pass well under 25ms", () => {

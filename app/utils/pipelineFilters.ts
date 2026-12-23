@@ -680,6 +680,16 @@ export function evaluatePipelineFilters<T extends PipelineFilterableLead>(
   }
 
   const campaignOptions: PipelineCampaignOption[] = [];
+  const websiteCount = campaignCounts.get("Website");
+  if (websiteCount !== undefined) {
+    campaignOptions.push({
+      value: "Website",
+      label: "Website",
+      fullValue: "Website",
+      count: websiteCount,
+    });
+  }
+
   const directCount = campaignCounts.get("Direct");
   if (directCount !== undefined) {
     campaignOptions.push({
@@ -691,7 +701,7 @@ export function evaluatePipelineFilters<T extends PipelineFilterableLead>(
   }
 
   const otherCampaigns = Array.from(campaignCounts.entries())
-    .filter(([key]) => key !== "Direct")
+    .filter(([key]) => key !== "Website" && key !== "Direct")
     .sort((a, b) => {
       if (b[1] !== a[1]) return b[1] - a[1];
       const labelA = campaignMeta.get(a[0])?.label || a[0];

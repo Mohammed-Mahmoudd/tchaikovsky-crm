@@ -283,13 +283,18 @@ export function buildCampaignFilterList(
   }
 
   const options: CampaignFilterOption[] = [];
+  const websiteEntry = counts.get("Website");
+  if (websiteEntry) {
+    options.push({ value: "Website", label: websiteEntry.label, count: websiteEntry.count });
+  }
+
   const directEntry = counts.get("Direct");
   if (directEntry) {
     options.push({ value: "Direct", label: directEntry.label, count: directEntry.count });
   }
 
   const sortedOthers = Array.from(counts.entries())
-    .filter(([key]) => key !== "Direct")
+    .filter(([key]) => key !== "Website" && key !== "Direct")
     .sort((a, b) => b[1].count - a[1].count);
 
   for (const [value, info] of sortedOthers) {
