@@ -123,11 +123,16 @@ import {
   loadThreadMessagesFromIDB,
   saveThreadMessagesToIDB,
 } from "../utils/chatMessagesCache";
+import {
+  formatWhatsAppOpenError,
+  normalizeWhatsAppPhone,
+} from "../utils/whatsappContactLookup";
 
 export {
   computeUnreadFromMessages,
   getLastRealMessageDirection,
   isLastMessageFromLead,
+  normalizeWhatsAppPhone,
   type LeadLabel,
   type LeadLabelColor,
 };
@@ -327,38 +332,20 @@ export type CreateManualLeadResult = {
   error?: string;
 };
 
-const ARABIC_INDIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
-const PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
+export type OpenWhatsAppContactInput = {
+  phone: string;
+  name?: string;
+  inbox?: InboxScope;
+};
 
-export function normalizeWhatsAppPhone(raw: string): { digits: string; e164: string } | null {
-  if (!raw) return null;
-  const str = String(raw)
-    .replace(/[٠-٩]/g, (d) => String(ARABIC_INDIC_DIGITS.indexOf(d)))
-    .replace(/[۰-۹]/g, (d) => String(PERSIAN_DIGITS.indexOf(d)));
-  let d = str.replace(/\D/g, "");
-  if (!d) return null;
-
-  if (d.startsWith("00")) d = d.slice(2);
-
-  if (d.length === 11 && /^01[0125]/.test(d)) {
-    d = "20" + d.slice(1);
-  } else if (d.length === 10 && /^1[0125]/.test(d)) {
-    d = "20" + d;
-  } else if (d.length === 13 && /^2001[0125]/.test(d)) {
-    d = "20" + d.slice(3);
-  } else if (d.length === 10 && d.startsWith("05")) {
-    d = "966" + d.slice(1);
-  } else if (d.length === 9 && d.startsWith("5")) {
-    d = "966" + d;
-  } else if (d.length === 13 && d.startsWith("96605")) {
-    d = "966" + d.slice(4);
-  } else if (d.length === 13 && d.startsWith("97105")) {
-    d = "971" + d.slice(4);
-  }
-
-  if (d.length < 7 || d.length > 15) return null;
-  return { digits: d, e164: `+${d}` };
-}
+export type OpenWhatsAppContactResult = {
+  ok: boolean;
+  conversationId: string;
+  existed: boolean;
+  conversation?: Conversation;
+  code?: string;
+  error?: string;
+};
 
 type CRMContextType = {
   conversations: Conversation[];
@@ -431,6 +418,7 @@ type CRMContextType = {
     sendMode?: "draft" | "auto";
   }>;
   createManualLead: (input: CreateManualLeadInput) => Promise<CreateManualLeadResult>;
+  openWhatsAppContact: (input: OpenWhatsAppContactInput) => Promise<OpenWhatsAppContactResult>;
   markConversationAsRead: (id: string) => Promise<void>;
   markConversationAsUnread: (id: string) => Promise<{ ok: boolean; error?: string }>;
   refresh: () => Promise<void>;
@@ -7074,6 +7062,159 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
     [isReadOnly, user, conversations, patchConversation, authFetch, normalizeConversationMeta]
   );
 
+  const openWhatsAppContact = useCallback(
+    async (input: OpenWhatsAppContactInput): Promise<OpenWhatsAppContactResult> => {
+      if (isReadOnly) {
+        return {
+          ok: false,
+          conversationId: "",
+          existed: false,
+          code: "FORBIDDEN",
+          error: "View-only account cannot start WhatsApp conversations.",
+        };
+      }
+
+      const normalized = normalizeWhatsAppPhone(input.phone);
+      if (!normalized) {
+        return {
+          ok: false,
+          conversationId: "",
+          existed: false,
+          code: "INVALID_PHONE",
+          error: formatWhatsAppOpenError("INVALID_PHONE"),
+        };
+      }
+
+      const targetInbox: InboxScope =
+        input.inbox ||
+        (isOperationRole(user?.role)
+          ? "operation"
+          : isFinanceRole(user?.role)
+          ? "finance"
+          : "admissions");
+
+      const payload = {
+        phone: normalized.e164,
+        name: input.name?.trim() || undefined,
+        inbox: targetInbox,
+      };
+
+      const requestInit: RequestInit = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      };
+
+      try {
+        let res = await authFetch(`${API}/messages/whatsapp/open`, requestInit).catch(() => null);
+        let json = res ? await res.json().catch(() => null) : null;
+
+        // Fall back to direct origin only on network error or non-JSON gateway 5xx (never re-query WhatsApp on structured 4xx/503/504 JSON errors)
+        if (!res || (!res.ok && res.status >= 500 && !json?.code)) {
+          const directRes = await authFetch(`${DIRECT_API}/messages/whatsapp/open`, requestInit).catch(
+            () => null
+          );
+          if (directRes) {
+            res = directRes;
+            json = await directRes.json().catch(() => null);
+          }
+        }
+
+        if (!res || !res.ok || !json?.success || !json?.data) {
+          const code = typeof json?.code === "string" ? json.code : undefined;
+          return {
+            ok: false,
+            conversationId: "",
+            existed: false,
+            code,
+            error: formatWhatsAppOpenError(code, json?.error),
+          };
+        }
+
+        const confirmed = normalizeConversationMeta(json.data);
+        const confirmedId = confirmed.id;
+        const existed = Boolean(json.existed);
+        const mergedMetaId =
+          typeof json.mergedMetaConversationId === "string" && json.mergedMetaConversationId
+            ? json.mergedMetaConversationId
+            : null;
+
+        deletedIdsRef.current.delete(confirmedId);
+
+        const cachedMsgs = messagesCacheRef.current.get(confirmedId);
+        const rawMsgs = Array.isArray(json.data.messages) ? normalizeMessages(json.data.messages) : [];
+        const resolvedMessages =
+          cachedMsgs && cachedMsgs.length > 0
+            ? cachedMsgs
+            : rawMsgs.length > 0
+            ? rawMsgs
+            : [];
+
+        const confirmedConv: Conversation = {
+          ...confirmed,
+          messages: resolvedMessages,
+        };
+
+        if (rawMsgs.length > 0 && (!cachedMsgs || cachedMsgs.length === 0)) {
+          messagesCacheRef.current.set(confirmedId, rawMsgs);
+        }
+
+        if (!existed) {
+          const manualMap = getStoredManualLeads();
+          manualMap[confirmedId] = confirmedConv;
+          persistManualLeads(manualMap);
+
+          recentlyCreatedRef.current.set(confirmedId, {
+            conv: confirmedConv,
+            expiresAt: Date.now() + 60000,
+          });
+
+          if (!mergedMetaId && resolvedMessages.length === 0) {
+            setLoadedChatIds((prev) => (prev[confirmedId] ? prev : { ...prev, [confirmedId]: true }));
+          }
+        }
+
+        setConversations((prev) => {
+          const filtered = prev.filter(
+            (c) => c.id !== confirmedId && (!mergedMetaId || c.id !== mergedMetaId)
+          );
+          const prevExisting = prev.find((c) => c.id === confirmedId);
+          const mergedItem: Conversation = prevExisting
+            ? {
+                ...prevExisting,
+                ...confirmedConv,
+                messages:
+                  confirmedConv.messages.length > 0
+                    ? confirmedConv.messages
+                    : prevExisting.messages || [],
+              }
+            : confirmedConv;
+          const next = [mergedItem, ...filtered].sort(
+            (a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0)
+          );
+          persistConversationsCache(next);
+          return next;
+        });
+
+        return {
+          ok: true,
+          conversationId: confirmedId,
+          existed,
+          conversation: confirmedConv,
+        };
+      } catch {
+        return {
+          ok: false,
+          conversationId: "",
+          existed: false,
+          code: "NETWORK_ERROR",
+          error: "Could not reach the server. Check your connection and try again.",
+        };
+      }
+    },
+    [isReadOnly, user?.role, authFetch, normalizeConversationMeta, normalizeMessages]
+  );
+
   const openGroupMemberChat = useCallback(
     async (
       groupId: string,
@@ -8012,6 +8153,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       fetchConversationsForBatchExport,
       updateConversationClaude,
       createManualLead,
+      openWhatsAppContact,
       markConversationAsRead,
       markConversationAsUnread,
       refresh: forceRefresh,
@@ -8077,6 +8219,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       fetchConversationsForBatchExport,
       updateConversationClaude,
       createManualLead,
+      openWhatsAppContact,
       markConversationAsRead,
       markConversationAsUnread,
       forceRefresh,

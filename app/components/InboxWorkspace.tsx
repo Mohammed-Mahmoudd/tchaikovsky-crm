@@ -128,6 +128,8 @@ import { formatMetaErrorMessage, ParsedMetaError } from "../utils/errorParser";
 import EditableLeadName from "./EditableLeadName";
 import { InboxBucketActions, type InboxBucketAction } from "./InboxBucketActions";
 import { InboxNotificationsBell } from "./InboxNotificationsBell";
+import { NewWhatsAppContactModal } from "./NewWhatsAppContactModal";
+import { resolveInboxFilterForOpenedConversation } from "../utils/whatsappContactLookup";
 import {
   NotifyAdmissionModal,
   type NotifyAdmissionConversationSummary,
@@ -247,6 +249,7 @@ import {
   isLastMessageFromLead,
   type Conversation as CRMConversation,
   type Message as CRMMessage,
+  type OpenWhatsAppContactResult,
 } from "../context/CRMContext";
 import {
   useAuth,
@@ -594,6 +597,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     markConversationAsRead,
     markConversationAsUnread,
     createManualLead,
+    openWhatsAppContact,
     deleteConversation,
     editMessage,
     unsendMessage,
@@ -1500,6 +1504,53 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   const [opChatNotes, setOpChatNotes] = useState("");
   const [opChatError, setOpChatError] = useState<string | null>(null);
   const [opChatCreating, setOpChatCreating] = useState(false);
+
+  // New Admissions WhatsApp contact modal state
+  const [showNewAdmissionsWaModal, setShowNewAdmissionsWaModal] = useState(false);
+  const newAdmissionsWaBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const handleAdmissionsWhatsAppContactOpened = useCallback(
+    (result: OpenWhatsAppContactResult) => {
+      setShowNewAdmissionsWaModal(false);
+      if (!result.conversationId) return;
+
+      const nextFilter = resolveInboxFilterForOpenedConversation(
+        result.conversation,
+        activeFilter
+      );
+      if (nextFilter !== activeFilter) {
+        setActiveFilter(nextFilter);
+      }
+      if (searchQuery.trim()) {
+        setSearchQuery("");
+      }
+      if (selectedLabelIds.length > 0) {
+        setSelectedLabelIds([]);
+      }
+      if (datePreset !== "ALL") {
+        resetDateFilter();
+      }
+
+      setActiveChatId(result.conversationId);
+      setMobileView("chat");
+      setShowDetailsPanel(false);
+      setInboxToast({
+        type: "success",
+        message: result.existed
+          ? "Opened existing WhatsApp conversation."
+          : "WhatsApp conversation ready.",
+      });
+    },
+    [
+      activeFilter,
+      searchQuery,
+      setSearchQuery,
+      selectedLabelIds.length,
+      datePreset,
+      resetDateFilter,
+      setActiveChatId,
+    ]
+  );
 
   // Audition booking modal state
   const [showAuditionModal, setShowAuditionModal] = useState(false);
@@ -3256,7 +3307,29 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               )}
             </h1>
 
-            {!isDedicatedWaInbox && <InboxNotificationsBell />}
+            {!isDedicatedWaInbox && (
+              <div className="flex items-center gap-1 shrink-0">
+                <InboxNotificationsBell />
+                {!isReadOnly && (
+                  <button
+                    ref={newAdmissionsWaBtnRef}
+                    type="button"
+                    onClick={() => setShowNewAdmissionsWaModal(true)}
+                    aria-label="New WhatsApp contact"
+                    title="New WhatsApp contact"
+                    className="min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-[30px] -my-2 md:my-0 flex items-center justify-center rounded-md transition-opacity hover:opacity-90 cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                  >
+                    <span
+                      className="h-[28px] md:h-[26px] px-2.5 rounded-md text-white text-xs font-semibold inline-flex items-center justify-center gap-1"
+                      style={{ background: "var(--bg-banner)" }}
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Add</span>
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {isDedicatedWaInbox && !isReadOnly && (
               <button
@@ -7022,6 +7095,19 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                   : `Notification sent to ${count} officers.`,
             })
           }
+        />
+      )}
+
+      {!isDedicatedWaInbox && !isReadOnly && showNewAdmissionsWaModal && (
+        <NewWhatsAppContactModal
+          conversations={admissionsConversations}
+          isWhatsAppDisconnected={showWaDisconnectedBanner}
+          onOpenWhatsAppContact={openWhatsAppContact}
+          onSuccess={handleAdmissionsWhatsAppContactOpened}
+          onClose={() => {
+            setShowNewAdmissionsWaModal(false);
+            requestAnimationFrame(() => newAdmissionsWaBtnRef.current?.focus());
+          }}
         />
       )}
     </div>
