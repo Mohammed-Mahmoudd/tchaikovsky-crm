@@ -238,6 +238,9 @@ export const DirectorLeadInfoSidebar = React.memo(function DirectorLeadInfoSideb
     : "Lead details";
 
   const metaParts: string[] = [];
+  if (conversation?.formAnswers?.program) {
+    metaParts.push(conversation.formAnswers.program);
+  }
   if (conversation?.formAnswers?.instrument) {
     metaParts.push(conversation.formAnswers.instrument);
   }

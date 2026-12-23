@@ -19,6 +19,7 @@ import EditableLeadName from "./EditableLeadName";
 import LeadLabelsSection from "./LeadLabelsSection";
 import LeadCashInSection from "./LeadCashInSection";
 import PipelineStageSection from "./PipelineStageSection";
+import { WebsiteLeadFormFields } from "./WebsiteLeadDetails";
 import {
   buildLeadNamePatchUpdates,
   getEditableLeadDisplayName,
@@ -538,13 +539,14 @@ export function ConversationDetailsSidebar({
           </div>
         )}
         {conversation.formAnswers?.studentAge && (
-          <div>
+          <div className="mb-2">
             <p className="text-[10px]" style={{ color: "var(--text-secondary)" }}>student age</p>
             <p className="text-[11px] font-medium" style={{ color: "var(--text-primary)" }}>
               {conversation.formAnswers.studentAge}
             </p>
           </div>
         )}
+        <WebsiteLeadFormFields conversation={conversation} size="compact" />
       </div>
 
       {/* FOLLOW-UP */}

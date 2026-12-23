@@ -10,7 +10,8 @@ export interface AuditionActivityEntry {
     | "followup_completed"
     | "cash_recorded"
     | "note_updated"
-    | "branch_changed";
+    | "branch_changed"
+    | "website_lead";
   actor: string;
   actorRole?: string;
   summary: string;

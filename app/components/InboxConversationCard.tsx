@@ -25,6 +25,7 @@ import {
   isDisplayableStudentStatus,
 } from "../utils/operationInstructorSidebar";
 import { normalizeTimestampMs } from "../utils/time";
+import { isWebsiteLead } from "../utils/websiteLead";
 
 export interface InboxConversationCardProps {
   conv: Conversation;
@@ -170,6 +171,7 @@ export const InboxConversationCard = React.memo(function InboxConversationCard({
     ? getOperationStatusTokenStyle(operationStatus)
     : null;
   const hasLabels = Boolean(conv.labels && conv.labels.length > 0);
+  const showWebsiteBadge = !conv.isGroup && isWebsiteLead(conv);
 
   return (
     <div
@@ -336,6 +338,19 @@ export const InboxConversationCard = React.memo(function InboxConversationCard({
                 }}
               >
                 <Bookmark className="w-3 h-3" fill="currentColor" />
+              </span>
+            )}
+            {showWebsiteBadge && (
+              <span
+                title="Website lead"
+                className="text-[9px] font-bold tracking-wide px-1.5 py-0.5 rounded whitespace-nowrap border"
+                style={{
+                  background: "var(--label-teal-bg)",
+                  borderColor: "var(--label-teal-border)",
+                  color: "var(--label-teal-text)",
+                }}
+              >
+                Web
               </span>
             )}
             <span

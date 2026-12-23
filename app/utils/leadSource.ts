@@ -33,12 +33,14 @@ const PLACEHOLDER_ADSETS = new Set([
   "Facebook Ad",
   "Instagram",
   "Manual Lead",
+  "Website Form",
 ]);
 
 const PLACEHOLDER_ADS = new Set([
   "OPEN_THREAD",
   "Lead Form → WhatsApp",
   "WhatsApp Manual Lead",
+  "Website Lead",
   "Ad",
 ]);
 

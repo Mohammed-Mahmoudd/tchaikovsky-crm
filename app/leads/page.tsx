@@ -19,6 +19,7 @@ import {
   formatLeadSource,
   buildCampaignFilterList,
 } from "../utils/leadSource";
+import { resolveWebsiteLeadMeta } from "../utils/websiteLead";
 import { formatLostReasonDisplay, getLostReasonLabel } from "../utils/lostReasons";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 import { markMobileBackNavigating } from "../utils/mobileBackStack";
@@ -89,6 +90,8 @@ type Lead = {
   agent: string;
   channel: string;
   labels?: string[];
+  isWebsiteLead?: boolean;
+  websiteDetail?: string;
 };
 
 const PAGE_SIZE = 50;
@@ -141,12 +144,27 @@ const LeadTableRow = memo(function LeadTableRow({
         {lead.phone}
       </td>
       <td className="py-3 px-4 whitespace-nowrap">
-        <span
-          className="text-[10px] font-bold px-2 py-0.5 rounded-full"
-          style={{ background: "var(--bg-pill)", color: "var(--text-secondary)" }}
-        >
-          {lead.channel}
-        </span>
+        <div className="flex items-center gap-1">
+          {lead.isWebsiteLead && (
+            <span
+              title="Website lead"
+              className="text-[10px] font-bold px-1.5 py-0.5 rounded-full border"
+              style={{
+                background: "var(--label-teal-bg)",
+                borderColor: "var(--label-teal-border)",
+                color: "var(--label-teal-text)",
+              }}
+            >
+              Web
+            </span>
+          )}
+          <span
+            className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+            style={{ background: "var(--bg-pill)", color: "var(--text-secondary)" }}
+          >
+            {lead.channel}
+          </span>
+        </div>
       </td>
       <td
         className="py-2.5 px-4 min-w-[220px] max-w-[360px]"
@@ -154,6 +172,11 @@ const LeadTableRow = memo(function LeadTableRow({
         title={lead.sourceDisplay}
       >
         <span className="break-words leading-snug block">{lead.sourceLabel}</span>
+        {lead.websiteDetail && (
+          <span className="text-[10px] truncate block mt-0.5" style={{ color: "var(--text-muted)" }}>
+            {lead.websiteDetail}
+          </span>
+        )}
       </td>
       <td className="py-3 px-4 whitespace-nowrap">
         <div className="flex items-center gap-1.5">
@@ -295,6 +318,19 @@ const LeadMobileCard = memo(function LeadMobileCard({
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {lead.isWebsiteLead && (
+            <span
+              title="Website lead"
+              className="text-[10px] font-bold px-1.5 py-0.5 rounded-full border"
+              style={{
+                background: "var(--label-teal-bg)",
+                borderColor: "var(--label-teal-border)",
+                color: "var(--label-teal-text)",
+              }}
+            >
+              Web
+            </span>
+          )}
           <span
             className="text-[10px] font-bold px-2 py-0.5 rounded-full"
             style={{ background: "var(--bg-pill)", color: "var(--text-secondary)" }}
@@ -317,6 +353,11 @@ const LeadMobileCard = memo(function LeadMobileCard({
         <span className="break-words leading-snug">
           Source: <strong style={{ color: "var(--text-primary)" }}>{lead.sourceLabel}</strong>
         </span>
+        {lead.websiteDetail && (
+          <p className="text-[10px] mt-0.5 truncate" style={{ color: "var(--text-muted)" }}>
+            {lead.websiteDetail}
+          </p>
+        )}
         {lead.stage === "Lost" && lead.lostReason && (
           <p
             className="text-[11px] mt-1 truncate"
@@ -1050,6 +1091,12 @@ export default function LeadsPage() {
   const leads: Lead[] = useMemo(() => {
     return conversations.map((c) => {
       const formattedSource = formatLeadSource(c.source);
+      const webMeta = resolveWebsiteLeadMeta(c);
+      const webDetailParts: string[] = [];
+      if (webMeta.isWebsiteLead) {
+        if (webMeta.languageLabel) webDetailParts.push(webMeta.languageLabel);
+        if (webMeta.pageDisplay) webDetailParts.push(webMeta.pageDisplay);
+      }
       return {
         id: c.id,
         received: formatReceivedDate(c.createdAt),
@@ -1067,6 +1114,8 @@ export default function LeadsPage() {
         agent: c.agent || "Unassigned",
         channel: c.channel || "—",
         labels: c.labels || [],
+        isWebsiteLead: webMeta.isWebsiteLead,
+        websiteDetail: webDetailParts.length > 0 ? webDetailParts.join(" · ") : undefined,
       };
     });
   }, [conversations]);
@@ -1124,7 +1173,7 @@ export default function LeadsPage() {
               Leads
             </h1>
             <p className="hidden md:block text-[11px]" style={{ color: "var(--text-secondary)" }}>
-              Every live lead from Meta and manual WhatsApp referrals — newest first.
+              Every live lead from Meta, Website, and manual WhatsApp referrals — newest first.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-1.5 md:gap-2">
@@ -1266,7 +1315,7 @@ export default function LeadsPage() {
             <p className="text-[12px] max-w-md" style={{ color: "var(--text-secondary)" }}>
               {hasActiveFilters
                 ? "No leads match the selected filters or search query."
-                : "Leads appear automatically from Meta or when you add a referred WhatsApp lead manually."}
+                : "Leads appear automatically from Meta and the website, or when you add a referred WhatsApp lead manually."}
             </p>
             {!isReadOnly && (
               <button

@@ -360,6 +360,8 @@ function getNaturalActionPhrase(act: EnrichedActivity): string {
       return 'added note for';
     case 'branch_changed':
       return 'updated branch for';
+    case 'website_lead':
+      return 'submitted website inquiry for';
     default:
       return 'updated';
   }

@@ -127,6 +127,7 @@ import {
   formatWhatsAppOpenError,
   normalizeWhatsAppPhone,
 } from "../utils/whatsappContactLookup";
+import type { WebsiteLeadInfo } from "../utils/websiteLead";
 
 export {
   computeUnreadFromMessages,
@@ -135,6 +136,7 @@ export {
   normalizeWhatsAppPhone,
   type LeadLabel,
   type LeadLabelColor,
+  type WebsiteLeadInfo,
 };
 
 export type Channel = "WA" | "IG" | "FB";
@@ -243,9 +245,14 @@ export type Conversation = {
   formAnswers?: {
     instrument?: string;
     studentAge?: string;
+    program?: string;
+    page?: string;
+    language?: string;
+    submittedAt?: string;
     followUpNote?: string;
     notes?: string;
   };
+  websiteLead?: WebsiteLeadInfo;
   cashIn?: number;
   cashRecordedBy?: string;
   cashEntries?: CashEntry[];
@@ -289,7 +296,8 @@ export type ActivityLogEntry = {
     | "followup_completed"
     | "cash_recorded"
     | "note_updated"
-    | "branch_changed";
+    | "branch_changed"
+    | "website_lead";
   actor: string;
   actorRole?: string;
   summary: string;
@@ -702,6 +710,7 @@ function slimConversationsForStorage(convs: Conversation[], limit?: number): Con
     if (c.labels && c.labels.length > 0) item.labels = c.labels;
     if (c.branch) item.branch = c.branch;
     if (c.formAnswers && Object.keys(c.formAnswers).length > 0) item.formAnswers = c.formAnswers;
+    if (c.websiteLead && Object.keys(c.websiteLead).length > 0) item.websiteLead = c.websiteLead;
     if (c.cashIn) item.cashIn = c.cashIn;
     if (c.cashRecordedBy) item.cashRecordedBy = c.cashRecordedBy;
     if (c.cashEntries && c.cashEntries.length > 0) item.cashEntries = c.cashEntries;
@@ -1835,6 +1844,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       })(),
       branch: c.branch || "",
       formAnswers: c.formAnswers || {},
+      websiteLead: c.websiteLead || undefined,
       cashIn: (() => {
         if (Array.isArray(c.cashEntries) && c.cashEntries.length > 0) {
           return computeActiveCashTotal({ cashEntries: c.cashEntries });
@@ -2937,6 +2947,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                 hasActivePending && pending?.updates.formAnswers !== undefined
                   ? pending.updates.formAnswers
                   : normActive.formAnswers ?? c.formAnswers,
+              websiteLead: normActive.websiteLead ?? c.websiteLead,
               cashIn:
                 hasActivePending && pending?.updates.cashIn !== undefined
                   ? Number(pending.updates.cashIn) || 0
@@ -4226,7 +4237,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                 if (shouldEvict) {
                   pendingPatchesRef.current.delete(conversationId);
                 }
-                const nextList = prev.map((c) => {
+                let updatedConvForReorder: Conversation | null = null;
+                let shouldReorder = false;
+                const mappedList = prev.map((c) => {
                   if (c.id !== conversationId) return c;
                   const norm = normalizeConversationMeta(remoteConv);
                   if (norm.profilePic) {
@@ -4283,7 +4296,12 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                           avatarUrl: cachedGroup?.groupMeta?.avatarUrl || c.groupMeta?.avatarUrl,
                         }
                       : norm.groupMeta ?? cachedGroup?.groupMeta ?? c.groupMeta;
-                  return {
+                  const nextLastMessageAt = Math.max(
+                    c.lastMessageAt || 0,
+                    norm.lastMessageAt || 0,
+                    hasPending ? pending?.updates.lastMessageAt || 0 : 0
+                  );
+                  const nextConv: Conversation = {
                     ...c,
                     ...norm,
                     ...(hasPending ? pending?.updates : {}),
@@ -4304,16 +4322,21 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
                       if (a > 0 && b > 0) return Math.min(a, b);
                       return a || b || null;
                     })(),
-                    lastMessageAt: Math.max(
-                      c.lastMessageAt || 0,
-                      norm.lastMessageAt || 0,
-                      hasPending ? pending?.updates.lastMessageAt || 0 : 0
-                    ),
+                    lastMessageAt: nextLastMessageAt,
                     unreadCount: computedRemoteUnread,
                     markedUnread: effectiveMarkedUnread,
                     messages: cachedMsgs,
                   };
+                  if (nextLastMessageAt > (c.lastMessageAt || 0)) {
+                    shouldReorder = true;
+                    updatedConvForReorder = nextConv;
+                  }
+                  return nextConv;
                 });
+                const nextList =
+                  shouldReorder && updatedConvForReorder
+                    ? upsertConversationOrdered(mappedList, updatedConvForReorder)
+                    : mappedList;
                 persistConversationsCache(nextList, true);
                 return nextList;
               });

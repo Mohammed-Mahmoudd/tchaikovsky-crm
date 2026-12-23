@@ -53,6 +53,7 @@ import MessageTemplate, { parseTemplateAttachment } from "./MessageTemplate";
 import InstagramMedia from "./InstagramMedia";
 import { VoiceNotePlayer } from "./VoiceNotePlayer";
 import { ChatDateDivider } from "./ChatDateDivider";
+import { WebsiteLeadEmptyThreadSummary } from "./WebsiteLeadDetails";
 import { NotifyAdmissionButton } from "./NotifyAdmissionButton";
 import { buildChatDateDividerLabels, formatChatMessageTooltip } from "../utils/time";
 import type { LeadAgentScope } from "../utils/followupAgent";
@@ -1230,6 +1231,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
               <p className="text-[12px] leading-relaxed" style={{ color: "var(--text-secondary)" }}>
                 No messages in this conversation yet. Send a message below to start chatting with this lead.
               </p>
+              <WebsiteLeadEmptyThreadSummary conversation={activeConv} />
               {activeConv.notes && (
                 <div
                   className="mt-3 pt-3 text-left text-[11px] whitespace-pre-wrap"

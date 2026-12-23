@@ -110,6 +110,10 @@ export interface ExportConversationInput {
   formAnswers?: {
     instrument?: string;
     studentAge?: string;
+    program?: string;
+    page?: string;
+    language?: string;
+    submittedAt?: string;
     [key: string]: unknown;
   };
   auditionDate?: string;
@@ -526,11 +530,20 @@ export function formatConversationTranscript(
       headerLines.push(`Source: ${sourceText}`);
     }
     const formParts: string[] = [];
+    if (conv.formAnswers?.program) {
+      formParts.push(`Program: ${conv.formAnswers.program}`);
+    }
     if (conv.formAnswers?.instrument) {
       formParts.push(`Instrument: ${conv.formAnswers.instrument}`);
     }
     if (conv.formAnswers?.studentAge) {
       formParts.push(`Student Age: ${conv.formAnswers.studentAge}`);
+    }
+    if (conv.formAnswers?.language) {
+      formParts.push(`Language: ${conv.formAnswers.language}`);
+    }
+    if (conv.formAnswers?.page) {
+      formParts.push(`Page: ${conv.formAnswers.page}`);
     }
     if (formParts.length > 0) {
       headerLines.push(`Form Answers: ${formParts.join(" · ")}`);

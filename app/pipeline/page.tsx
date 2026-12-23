@@ -11,6 +11,7 @@ import { useBranches } from "../lib/branches";
 import { BranchSelect } from "../components/BranchSelect";
 import { ConversationChatView } from "../components/ConversationChatView";
 import { ConversationDetailsSidebar } from "../components/ConversationDetailsSidebar";
+import { WebsiteLeadFormFields } from "../components/WebsiteLeadDetails";
 import LeadCashInSection from "../components/LeadCashInSection";
 import { LostReasonPanel } from "../components/PipelineStageSection";
 import LostReasonModal from "../components/LostReasonModal";
@@ -2058,10 +2059,13 @@ function PipelinePageInner() {
                     </div>
                   )}
                   {panelConv?.formAnswers?.studentAge && (
-                    <div>
+                    <div className="mb-1.5">
                       <p className="text-[11px] mb-0.5" style={{ color: 'var(--text-secondary)' }}>student age</p>
                       <p className="text-[13px]" style={{ color: 'var(--text-primary)' }}>{panelConv.formAnswers.studentAge}</p>
                     </div>
+                  )}
+                  {panelConv && (
+                    <WebsiteLeadFormFields conversation={panelConv} size="comfortable" />
                   )}
                 </div>
               </div>

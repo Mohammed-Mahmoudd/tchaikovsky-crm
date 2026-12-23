@@ -100,6 +100,22 @@ describe("formatLeadSource", () => {
       }).shortDisplay,
       "Student Referral - Referred by: Sara"
     );
+    assert.equal(
+      formatLeadSource({
+        campaign: "Website",
+        adset: "Website Form",
+        ad: "Website Lead",
+      }).shortDisplay,
+      "Website"
+    );
+    assert.equal(
+      formatLeadSource({
+        campaign: "Website",
+        adset: "Kids Program",
+        ad: "Piano",
+      }).shortDisplay,
+      "Website - Kids Program - Piano"
+    );
   });
 
   it("formats unresolved numeric Ad IDs cleanly as Campaign #<id>", () => {

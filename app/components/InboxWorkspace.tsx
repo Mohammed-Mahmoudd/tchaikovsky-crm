@@ -63,6 +63,7 @@ import type { GroupParticipant, MessageMention } from "../utils/groupMentions";
 import { recordRecentEmoji } from "../utils/emojiQuick";
 import { ChatMessageRow } from "./ChatMessageRow";
 import { ChatSearchBar } from "./ChatSearchBar";
+import { WebsiteLeadEmptyThreadSummary, WebsiteLeadFormFields } from "./WebsiteLeadDetails";
 import { fetchWithApiFallback } from "../utils/apiBase";
 import { useChatMessageSearch } from "../hooks/useChatMessageSearch";
 import { useOperationInboxLinks } from "../hooks/useOperationInboxLinks";
@@ -5085,6 +5086,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                             }.`
                           : "No messages in this conversation yet. Send a WhatsApp message below to start chatting with this lead."}
                       </p>
+                      <WebsiteLeadEmptyThreadSummary conversation={activeConv} />
                       {activeConv.notes && (
                         <div
                           className="mt-3 pt-3 text-left text-[11px] whitespace-pre-wrap"
@@ -6045,11 +6047,12 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                 </div>
               )}
               {activeConv.formAnswers?.studentAge && (
-                <div>
+                <div className="mb-2">
                   <p className="text-[10px]" style={{ color: "var(--text-secondary)" }}>student age</p>
                   <p className="text-[11px] font-medium" style={{ color: "var(--text-primary)" }}>{activeConv.formAnswers.studentAge}</p>
                 </div>
               )}
+              <WebsiteLeadFormFields conversation={activeConv} size="compact" />
             </div>
 
             {/* Follow-up */}
