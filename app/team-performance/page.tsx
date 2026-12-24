@@ -1203,12 +1203,13 @@ const AllAgentsSidebarRow = memo(function AllAgentsSidebarRow({
       }}
     >
       <div className="flex items-center gap-2.5 min-w-0 pr-2 flex-1">
-        <img
-          src="/logo.png"
-          alt="Tchaikovsky School"
-          className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-xs"
-          style={{ border: '1px solid var(--border-input)' }}
-        />
+        <div
+          aria-hidden="true"
+          className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-xs text-white"
+          style={{ background: 'var(--bg-banner)' }}
+        >
+          <Activity className="w-[18px] h-[18px]" strokeWidth={2.2} />
+        </div>
         <div className="min-w-0 flex-1">
           <span
             className="block text-[12px] font-bold leading-tight truncate"
@@ -2958,10 +2959,12 @@ function TeamActivitiesPageInner() {
                 key={preset.id}
                 type="button"
                 onClick={preset.onClick}
-                className="min-h-[36px] sm:min-h-0 sm:h-[26px] px-2.5 sm:px-2 text-xs sm:text-[11px] font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                className={`min-h-[36px] sm:min-h-0 sm:h-[26px] px-2.5 sm:px-2 text-xs sm:text-[11px] font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)] ${
+                  preset.active ? 'text-white' : ''
+                }`}
                 style={
                   preset.active
-                    ? { background: 'var(--text-primary)', color: 'var(--bg-card)' }
+                    ? { background: 'var(--bg-banner)' }
                     : { background: 'transparent', color: 'var(--text-secondary)' }
                 }
               >
