@@ -1,10 +1,20 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useDeferredValue, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from './ThemeProvider';
-import { useAuth, canAccessRoute, canAccessInbox, isOperationRole, isFinanceRole, normalizeRole } from './AuthProvider';
+import {
+  useAuth,
+  canAccessRoute,
+  canAccessInbox,
+  getWorkspaceForPath,
+  isOperationRole,
+  isFinanceRole,
+  normalizeRole,
+  WORKSPACE_DEFINITIONS,
+  type WorkspaceKey,
+} from './AuthProvider';
 import { useSidebarLayout } from './SidebarLayoutContext';
 import {
   Search,
@@ -17,7 +27,6 @@ import {
   CheckSquare,
   CreditCard,
   GraduationCap,
-  LayoutDashboard,
   ListTodo,
   BarChart2,
   Settings,
@@ -27,6 +36,7 @@ import {
   User,
   Users,
   ChevronDown,
+  ArrowLeftRight,
   Bot,
   ShieldCheck,
   Layers,
@@ -59,20 +69,99 @@ import {
 } from '../utils/agentWorkspaceCache';
 import {
   buildSidebarNav,
+  buildWorkspaceSwitcher,
   getNextSidebarGroupToggles,
   isSidebarGroupActive,
   isSidebarGroupExpanded,
   isSidebarRouteActive,
+  resolveActiveWorkspace,
   type SidebarBadge,
-  type SidebarBadgeTone,
   type SidebarGroupItem,
   type SidebarGroupToggleMap,
   type SidebarIconKey,
 } from '../utils/sidebarNav';
+import {
+  getSeenBadgesStorageKey,
+  isSidebarBadgeHighlighted,
+  isSidebarGroupBadgeHighlighted,
+  parseSeenBadgeCounts,
+  reconcileSeenBadgeCounts,
+  type SeenBadgeCountsMap,
+} from '../utils/sidebarBadgeSeen';
 import { prefetchOperationTasks } from '../hooks/useOperationTasks';
 import { prefetchPaymentVerifications } from '../hooks/usePaymentVerifications';
 import { prefetchDueStudentsForPayments } from '../hooks/useDueStudentsForPayments';
 import { prefetchOperationsDashboard } from '../hooks/useOperationsDashboard';
+import { prefetchFinanceReports } from '../hooks/useFinanceReports';
+
+const WORKSPACE_STORAGE_KEY = 'tchaikovsky_active_workspace_v1';
+const LAST_ROUTE_STORAGE_KEY = 'tchaikovsky_workspace_last_route_v1';
+const EMPTY_SEEN_BADGES: SeenBadgeCountsMap = Object.freeze({});
+const seenBadgeListeners = new Set<() => void>();
+const seenBadgeCache = new Map<string, { raw: string | null; map: SeenBadgeCountsMap }>();
+
+function subscribeSeenBadges(listener: () => void): () => void {
+  seenBadgeListeners.add(listener);
+  const onStorage = () => listener();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
+  return () => {
+    seenBadgeListeners.delete(listener);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
+}
+
+function getSeenBadgesSnapshot(storageKey: string): SeenBadgeCountsMap {
+  if (typeof window === 'undefined') return EMPTY_SEEN_BADGES;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    const cached = seenBadgeCache.get(storageKey);
+    if (cached && cached.raw === raw) return cached.map;
+    const map = parseSeenBadgeCounts(raw);
+    seenBadgeCache.set(storageKey, { raw, map });
+    return map;
+  } catch {
+    return EMPTY_SEEN_BADGES;
+  }
+}
+
+function writeSeenBadgesSnapshot(storageKey: string, map: SeenBadgeCountsMap): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = JSON.stringify(map);
+    seenBadgeCache.set(storageKey, { raw, map });
+    window.localStorage.setItem(storageKey, raw);
+  } catch {
+    // Ignore storage errors
+  }
+  seenBadgeListeners.forEach((l) => l());
+}
+
+function readStoredWorkspace(): WorkspaceKey | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.sessionStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (val === 'admissions' || val === 'operation' || val === 'finance') return val;
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function readStoredLastRoutes(): Partial<Record<WorkspaceKey, string>> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage.getItem(LAST_ROUTE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<Record<WorkspaceKey, string>>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 interface SidebarProps {
   isMobileOpen?: boolean;
@@ -116,6 +205,10 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
   const [railSearchOpenPath, setRailSearchOpenPath] = useState<string | null>(null);
   const [railFlyout, setRailFlyout] = useState<{ groupId: string; top: number; left: number } | null>(null);
   const [groupToggles, setGroupToggles] = useState<SidebarGroupToggleMap>({});
+  const [rememberedWorkspace, setRememberedWorkspace] = useState<WorkspaceKey | null>(() => readStoredWorkspace());
+  const lastRouteByWorkspaceRef = useRef<Partial<Record<WorkspaceKey, string>>>(
+    readStoredLastRoutes()
+  );
   const navIdPrefix = useId();
 
   const showTabletOverlay = isMdUp && !isLgUp && isTabletNavOpen;
@@ -124,17 +217,72 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
   const isDropdownOpen = dropdownOpenPath === pathname;
   const activeRailSearchOpen = isRailMode && railSearchOpenPath === pathname;
 
-  const activeInboxMode = useMemo(() => getInboxModeForPath(pathname), [pathname]);
-  const activeInboxLabel = activeInboxMode ? getInboxDisplayTitle(activeInboxMode) : null;
+  const pathWorkspace = useMemo(() => getWorkspaceForPath(pathname), [pathname]);
+  const activeWorkspace: WorkspaceKey = useMemo(
+    () =>
+      resolveActiveWorkspace({
+        preferred: pathWorkspace ?? rememberedWorkspace,
+        canAccess: (href) => canAccessRoute(user, href),
+      }),
+    [pathWorkspace, rememberedWorkspace, user]
+  );
 
+  // Persist active workspace & last-visited route per workspace in sessionStorage (external sync only)
+  useEffect(() => {
+    if (!pathWorkspace) return;
+    try {
+      window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, pathWorkspace);
+      const nextRoutes = { ...lastRouteByWorkspaceRef.current, [pathWorkspace]: pathname };
+      lastRouteByWorkspaceRef.current = nextRoutes;
+      window.sessionStorage.setItem(LAST_ROUTE_STORAGE_KEY, JSON.stringify(nextRoutes));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [pathWorkspace, pathname]);
+
+  const workspaceItems = useMemo(() => {
+    const storedLastRoutes = readStoredLastRoutes();
+    if (pathWorkspace) {
+      storedLastRoutes[pathWorkspace] = pathname;
+    }
+    return buildWorkspaceSwitcher({
+      canAccess: (href) => canAccessRoute(user, href),
+      badgeCounts,
+      activeWorkspace,
+      lastRouteByWorkspace: storedLastRoutes,
+    });
+  }, [user, badgeCounts, activeWorkspace, pathWorkspace, pathname]);
+  const showWorkspaceSwitcher = workspaceItems.length > 1;
+  const activeWorkspaceMeta = useMemo(
+    () => WORKSPACE_DEFINITIONS.find((w) => w.key === activeWorkspace) ?? WORKSPACE_DEFINITIONS[0],
+    [activeWorkspace]
+  );
+  const nextWorkspaceItem = useMemo(() => {
+    if (workspaceItems.length <= 1) return null;
+    const activeIdx = workspaceItems.findIndex((w) => w.active);
+    const nextIdx = activeIdx >= 0 ? (activeIdx + 1) % workspaceItems.length : 0;
+    return workspaceItems[nextIdx] ?? null;
+  }, [workspaceItems]);
+  const inactiveWorkspaceAlerts = useMemo(() => {
+    const others = workspaceItems.filter((w) => !w.active && w.badge && w.badge.count > 0);
+    const total = others.reduce((sum, w) => sum + (w.badge?.count ?? 0), 0);
+    const title = others
+      .map((w) => `${w.label}: ${w.badge?.count ?? 0}`)
+      .join(' · ');
+    return { total, title, count: others.length };
+  }, [workspaceItems]);
+
+  const activeInboxMode = useMemo(() => getInboxModeForPath(pathname), [pathname]);
   const effectiveSearchInbox: InboxMode | null = useMemo(() => {
     if (activeInboxMode !== null) return activeInboxMode;
+    if (canAccessInbox(user, activeWorkspace)) return activeWorkspace;
     const accessible: InboxMode[] = [];
     if (canAccessInbox(user, 'admissions')) accessible.push('admissions');
     if (canAccessInbox(user, 'operation')) accessible.push('operation');
     if (canAccessInbox(user, 'finance')) accessible.push('finance');
     return accessible.length === 1 ? accessible[0] : null;
-  }, [activeInboxMode, user]);
+  }, [activeInboxMode, activeWorkspace, user]);
+  const activeInboxLabel = effectiveSearchInbox ? getInboxDisplayTitle(effectiveSearchInbox) : null;
 
   const scopedConversations =
     effectiveSearchInbox === 'finance'
@@ -154,9 +302,50 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         canAccess: (href) => canAccessRoute(user, href),
         isChairman: normalizeRole(user?.role) === 'chairman',
         badgeCounts,
+        workspace: activeWorkspace,
       }),
-    [user, badgeCounts]
+    [user, badgeCounts, activeWorkspace]
   );
+
+  const seenBadgesStorageKey = useMemo(() => getSeenBadgesStorageKey(user?.id), [user?.id]);
+  const storedSeenBadges = useSyncExternalStore(
+    subscribeSeenBadges,
+    () => getSeenBadgesSnapshot(seenBadgesStorageKey),
+    () => EMPTY_SEEN_BADGES
+  );
+  const hadPositiveBadgeInSessionRef = useRef<Set<string>>(new Set());
+
+  const reconciledSeenBadges = useMemo(
+    () =>
+      reconcileSeenBadgeCounts({
+        prev: storedSeenBadges,
+        entries: navEntries,
+        isRouteActive: (href, opts) => isSidebarRouteActive(pathname, href, opts),
+      }),
+    [storedSeenBadges, navEntries, pathname]
+  );
+
+  useEffect(() => {
+    for (const entry of navEntries) {
+      const leaves = entry.kind === 'link' ? [entry] : entry.children;
+      for (const leaf of leaves) {
+        if (leaf.badge && leaf.badge.tone !== 'banner' && leaf.badge.count > 0) {
+          hadPositiveBadgeInSessionRef.current.add(leaf.id);
+        }
+      }
+    }
+    const { next, changed } = reconcileSeenBadgeCounts({
+      prev: storedSeenBadges,
+      entries: navEntries,
+      isRouteActive: (href, opts) => isSidebarRouteActive(pathname, href, opts),
+      hadPositiveInSession: hadPositiveBadgeInSessionRef.current,
+    });
+    if (changed) {
+      writeSeenBadgesSnapshot(seenBadgesStorageKey, next);
+    }
+  }, [navEntries, pathname, seenBadgesStorageKey, storedSeenBadges]);
+
+  const effectiveSeenBadges = reconciledSeenBadges.next;
 
   const warmAgentWorkspace = useCallback(() => {
     if (normalizeRole(user?.role) !== 'chairman' || agentWarmStartedRef.current) return;
@@ -206,29 +395,61 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     }
   }, [authFetch, router, user?.role]);
 
-  const warmStudentManagement = useCallback(() => {
-    if (!user?.id) return;
-    if (canAccessRoute(user, '/operations')) {
-      router.prefetch('/operations');
-      void prefetchOperationsDashboard(authFetch, String(user.id), { force: false });
-    }
-    if (canAccessRoute(user, '/tasks')) {
-      router.prefetch('/tasks');
-      void prefetchOperationTasks(authFetch, String(user.id), { force: false });
-    }
-    if (canAccessRoute(user, '/payments')) {
-      router.prefetch('/payments');
-      void prefetchPaymentVerifications(authFetch, String(user.id), { force: false });
-      void prefetchDueStudentsForPayments(authFetch, { force: false });
-    }
-  }, [authFetch, router, user]);
+  const warmWorkspace = useCallback(
+    (ws: WorkspaceKey) => {
+      if (!user?.id) return;
+      const uid = String(user.id);
+      if (ws === 'operation') {
+        if (canAccessRoute(user, '/operation-inbox')) router.prefetch('/operation-inbox');
+        if (canAccessRoute(user, '/operations/reports')) {
+          router.prefetch('/operations/reports');
+          void prefetchOperationsDashboard(authFetch, uid, { force: false });
+        }
+        if (canAccessRoute(user, '/operations/team')) router.prefetch('/operations/team');
+        if (canAccessRoute(user, '/tasks')) {
+          router.prefetch('/tasks');
+          void prefetchOperationTasks(authFetch, uid, { force: false });
+        }
+      } else if (ws === 'finance') {
+        if (canAccessRoute(user, '/finance-inbox')) router.prefetch('/finance-inbox');
+        if (canAccessRoute(user, '/payments')) {
+          router.prefetch('/payments');
+          void prefetchPaymentVerifications(authFetch, uid, { force: false });
+          void prefetchDueStudentsForPayments(authFetch, { force: false });
+        }
+        if (canAccessRoute(user, '/finance/reports')) {
+          router.prefetch('/finance/reports');
+          void prefetchFinanceReports(authFetch, uid, { force: false });
+        }
+        if (canAccessRoute(user, '/finance/team')) router.prefetch('/finance/team');
+      } else {
+        if (canAccessRoute(user, '/')) router.prefetch('/');
+        if (canAccessRoute(user, '/auditions')) router.prefetch('/auditions');
+        if (canAccessRoute(user, '/pipeline')) router.prefetch('/pipeline');
+        if (canAccessRoute(user, '/reports')) router.prefetch('/reports');
+        if (canAccessRoute(user, '/team-performance')) router.prefetch('/team-performance');
+      }
+    },
+    [authFetch, router, user]
+  );
+
+  const warmGroup = useCallback(
+    (groupId: string) => {
+      if (groupId === 'agent') {
+        warmAgentWorkspace();
+      } else if (groupId === 'reports-operation') {
+        warmWorkspace('operation');
+      } else if (groupId === 'reports-finance') {
+        warmWorkspace('finance');
+      }
+    },
+    [warmAgentWorkspace, warmWorkspace]
+  );
 
   const handleToggleGroup = useCallback(
     (group: SidebarGroupItem, currentlyOpen: boolean, hasActiveChild: boolean) => {
-      if (group.id === 'agent' && !currentlyOpen) {
-        warmAgentWorkspace();
-      } else if (group.id === 'student-management' && !currentlyOpen) {
-        warmStudentManagement();
+      if (!currentlyOpen) {
+        warmGroup(group.id);
       }
       setGroupToggles((prev) =>
         getNextSidebarGroupToggles({
@@ -240,7 +461,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         })
       );
     },
-    [pathname, warmAgentWorkspace, warmStudentManagement]
+    [pathname, warmGroup]
   );
 
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -295,7 +516,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     return () => document.removeEventListener('pointerdown', handleClickOutside);
   }, []);
 
-  // Global keyboard shortcuts: ⌘K / Ctrl+K to focus search; Escape to dismiss rail popovers & mobile/tablet overlays
+  // Global keyboard shortcuts: ⌘K / Ctrl+K to focus search; Alt+1/2/3 to switch workspaces; Escape to dismiss overlays
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -312,6 +533,34 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
           searchInputRef.current?.select();
           setDropdownOpenPath(pathname);
         }
+      } else if (
+        showWorkspaceSwitcher &&
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        (e.key === '1' || e.key === '2' || e.key === '3')
+      ) {
+        const target = e.target as HTMLElement | null;
+        const isTyping =
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable);
+        if (isTyping) return;
+        const idx = Number(e.key) - 1;
+        const ws = workspaceItems[idx];
+        if (ws && !ws.active) {
+          e.preventDefault();
+          markTeamSidebarNavigation();
+          setRememberedWorkspace(ws.key);
+          try {
+            window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, ws.key);
+          } catch {
+            // Ignore storage errors
+          }
+          router.push(ws.href);
+        }
       } else if (e.key === 'Escape') {
         setRailFlyout(null);
         setRailSearchOpenPath(null);
@@ -326,7 +575,17 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isRailMode, pathname, showTabletOverlay, setTabletNavOpen, isMobileOpen, onCloseMobile]);
+  }, [
+    isRailMode,
+    pathname,
+    showTabletOverlay,
+    setTabletNavOpen,
+    isMobileOpen,
+    onCloseMobile,
+    showWorkspaceSwitcher,
+    workspaceItems,
+    router,
+  ]);
 
   const handleCloseNavigationOverlays = useCallback(
     (navigating = false) => {
@@ -369,11 +628,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
 
   const handleToggleRailGroup = useCallback(
     (group: SidebarGroupItem, buttonEl: HTMLButtonElement) => {
-      if (group.id === 'agent') {
-        warmAgentWorkspace();
-      } else if (group.id === 'student-management') {
-        warmStudentManagement();
-      }
+      warmGroup(group.id);
       setRailSearchOpenPath(null);
       setRailFlyout((prev) => {
         if (prev?.groupId === group.id) return null;
@@ -387,7 +642,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         };
       });
     },
-    [warmAgentWorkspace, warmStudentManagement]
+    [warmGroup]
   );
 
   const handleSelectLead = useCallback(
@@ -650,8 +905,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
       <div
         aria-hidden={!isMobileOpen && !isMdUp ? true : undefined}
         className={`flex flex-col h-full inset-y-0 left-0 z-50 transition-[width,transform] duration-150 ease-out ${showTabletOverlay
-          ? 'fixed w-[244px] translate-x-0 shadow-2xl'
-          : `fixed md:relative md:shrink-0 w-[260px] ${isRailMode ? 'md:w-[60px]' : 'md:w-[244px]'
+          ? 'fixed w-[256px] translate-x-0 shadow-2xl'
+          : `fixed md:relative md:shrink-0 w-[268px] ${isRailMode ? 'md:w-[60px]' : 'md:w-[256px]'
           } ${isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`
           }`}
         style={{
@@ -661,52 +916,102 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
           paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.5rem)',
         }}
       >
-        {/* Header */}
+        {/* Header — compact brand + 1-click workspace title cycle (zero extra height) */}
         <div
-          className={`flex items-center ${isRailMode ? 'justify-center px-2 py-2.5' : 'justify-between gap-2 px-4 py-3 mb-2'
-            }`}
+          className={`flex items-center ${isRailMode ? 'justify-center px-2 py-2.5' : 'justify-between gap-2 px-4 py-3 mb-2'}`}
           style={{ borderBottom: '1px solid var(--border-sidebar)' }}
         >
-          {!isRailMode && (
-            <div className="min-w-0">
-              <h2
-                className="text-[10px] font-bold tracking-widest uppercase truncate"
-                style={{ color: 'var(--bg-banner)' }}
-              >
-                Tchaikovsky School
-              </h2>
-              <p className="text-lg font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-                CRM
-              </p>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={handleCloseClick}
-            aria-label="Close navigation menu"
-            className="md:hidden flex items-center justify-center w-9 h-9 -mr-1.5 rounded-lg transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <X className="w-[18px] h-[18px]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleCollapse}
-            aria-label={isRailMode ? 'Expand navigation' : 'Collapse navigation'}
-            aria-expanded={!isRailMode}
-            title={isRailMode ? 'Expand navigation' : 'Collapse navigation'}
-            className={`hidden md:flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${isRailMode ? 'w-10 h-10' : 'w-8 h-8'
-              }`}
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {isRailMode ? (
+          {isRailMode ? (
+            <button
+              type="button"
+              onClick={handleToggleCollapse}
+              aria-label="Expand navigation"
+              aria-expanded={false}
+              title="Expand navigation"
+              className="hidden md:flex items-center justify-center w-10 h-10 rounded-lg transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
               <PanelLeftOpen className="w-[18px] h-[18px]" />
-            ) : (
-              <PanelLeftClose className="w-[17px] h-[17px]" />
-            )}
-          </button>
+            </button>
+          ) : (
+            <>
+              <div className="min-w-0 flex-1">
+                <h2
+                  className="text-[10px] font-bold tracking-widest uppercase truncate"
+                  style={{ color: 'var(--bg-banner)' }}
+                >
+                  Tchaikovsky School CRM
+                </h2>
+
+                {showWorkspaceSwitcher && nextWorkspaceItem ? (
+                  <Link
+                    href={nextWorkspaceItem.href}
+                    onMouseEnter={() => warmWorkspace(nextWorkspaceItem.key)}
+                    onFocus={() => warmWorkspace(nextWorkspaceItem.key)}
+                    onClick={() => {
+                      markTeamSidebarNavigation();
+                      setRememberedWorkspace(nextWorkspaceItem.key);
+                      try {
+                        window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, nextWorkspaceItem.key);
+                      } catch {
+                        // Ignore storage errors
+                      }
+                      if (isMobileOpen) {
+                        handleCloseNavigationOverlays(true);
+                      }
+                    }}
+                    aria-label={`Workspace: ${activeWorkspaceMeta.label}. Click to switch to ${nextWorkspaceItem.label}`}
+                    title={
+                      inactiveWorkspaceAlerts.title
+                        ? `Switch to ${nextWorkspaceItem.label} (${inactiveWorkspaceAlerts.title})`
+                        : `Switch to ${nextWorkspaceItem.label}`
+                    }
+                    className="group inline-flex items-center gap-1.5 max-w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bg-banner)] rounded"
+                  >
+                    <span
+                      className="text-lg font-bold tracking-tight leading-snug truncate"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {activeWorkspaceMeta.label}
+                    </span>
+                    <ArrowLeftRight
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={{ color: 'var(--bg-banner)' }}
+                    />
+                  </Link>
+                ) : (
+                  <p
+                    className="text-lg font-bold tracking-tight leading-snug truncate"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {activeWorkspaceMeta.label}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCloseClick}
+                aria-label="Close navigation menu"
+                className="md:hidden flex items-center justify-center w-9 h-9 -me-1.5 rounded-lg transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <X className="w-[18px] h-[18px]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleCollapse}
+                aria-label="Collapse navigation"
+                aria-expanded={true}
+                title="Collapse navigation"
+                className="hidden md:flex items-center justify-center w-8 h-8 rounded-lg transition-colors cursor-pointer shrink-0 hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <PanelLeftClose className="w-[17px] h-[17px]" />
+              </button>
+            </>
+          )}
         </div>
 
         {/* Search */}
@@ -866,34 +1171,65 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                 exact: entry.exact,
                 activePrefixes: entry.activePrefixes,
               });
+              const badgeHighlighted = isSidebarBadgeHighlighted({
+                entryId: entry.id,
+                badge: entry.badge,
+                active,
+                seenCounts: effectiveSeenBadges,
+              });
               if (isRailMode) {
                 return (
-                  <RailNavItem
+                  <div
                     key={entry.id}
+                    className={entry.separatorBefore ? 'pt-2 w-full flex justify-center' : undefined}
+                    style={
+                      entry.separatorBefore
+                        ? { borderTop: '1px solid var(--border-sidebar)' }
+                        : undefined
+                    }
+                  >
+                    <RailNavItem
+                      href={entry.href}
+                      icon={renderSidebarIcon(entry.icon)}
+                      label={entry.label}
+                      badge={entry.badge}
+                      badgeHighlighted={badgeHighlighted}
+                      active={active}
+                      onClick={handleCloseNavigationOverlays}
+                    />
+                  </div>
+                );
+              }
+              return (
+                <div
+                  key={entry.id}
+                  className={entry.separatorBefore ? 'pt-2 mt-1' : undefined}
+                  style={
+                    entry.separatorBefore
+                      ? { borderTop: '1px solid var(--border-sidebar)' }
+                      : undefined
+                  }
+                >
+                  <NavItem
                     href={entry.href}
                     icon={renderSidebarIcon(entry.icon)}
                     label={entry.label}
                     badge={entry.badge}
+                    badgeHighlighted={badgeHighlighted}
                     active={active}
-                    onClick={handleCloseNavigationOverlays}
+                    replace={isMobileOpen && !active}
+                    onClick={() => handleCloseNavigationOverlays(!active)}
                   />
-                );
-              }
-              return (
-                <NavItem
-                  key={entry.id}
-                  href={entry.href}
-                  icon={renderSidebarIcon(entry.icon)}
-                  label={entry.label}
-                  badge={entry.badge}
-                  active={active}
-                  replace={isMobileOpen && !active}
-                  onClick={() => handleCloseNavigationOverlays(!active)}
-                />
+                </div>
               );
             }
 
             const hasActiveChild = isSidebarGroupActive(entry, pathname);
+            const groupBadgeHighlighted = isSidebarGroupBadgeHighlighted({
+              group: entry,
+              isRouteActive: (href, opts) => isSidebarRouteActive(pathname, href, opts),
+              seenCounts: effectiveSeenBadges,
+            });
             if (isRailMode) {
               const isFlyoutOpen = activeRailFlyout?.groupId === entry.id;
               return (
@@ -902,7 +1238,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                   group={entry}
                   isActive={hasActiveChild}
                   isOpen={isFlyoutOpen}
-                  onHoverGroup={entry.id === 'agent' ? warmAgentWorkspace : undefined}
+                  badgeHighlighted={groupBadgeHighlighted}
+                  onHoverGroup={() => warmGroup(entry.id)}
                   onToggle={(el) => handleToggleRailGroup(entry, el)}
                 />
               );
@@ -922,9 +1259,11 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                 pathname={pathname}
                 isExpanded={isExpanded}
                 hasActiveChild={hasActiveChild}
+                seenCounts={effectiveSeenBadges}
+                groupBadgeHighlighted={groupBadgeHighlighted}
                 replaceOnMobile={isMobileOpen}
                 onToggle={() => handleToggleGroup(entry, isExpanded, hasActiveChild)}
-                onHoverGroup={entry.id === 'agent' ? warmAgentWorkspace : undefined}
+                onHoverGroup={() => warmGroup(entry.id)}
                 onSelectChild={(navigating) => handleCloseNavigationOverlays(navigating)}
               />
             );
@@ -961,7 +1300,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                   className="w-10 h-10 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
                   style={
                     isSidebarRouteActive(pathname, '/settings')
-                      ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
+                      ? { color: 'var(--bg-banner)' }
                       : { color: 'var(--text-secondary)' }
                   }
                 >
@@ -977,8 +1316,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                 }}
                 aria-label={`${user?.name || 'User'} (${roleDisplayName}) — Profile`}
                 title={`${user?.name || 'User'} · ${roleDisplayName}`}
-                className={`w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${pathname === '/profile' ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'
-                  }`}
+                className="w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
               >
                 {user?.avatar ? (
                   <img
@@ -1036,8 +1374,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                     markTeamSidebarNavigation();
                     handleCloseNavigationOverlays(pathname !== '/profile');
                   }}
-                  className={`flex-1 min-w-0 p-1.5 flex items-center gap-2.5 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${pathname === '/profile' ? 'bg-[var(--bg-selected)]' : 'hover:bg-[var(--bg-hover)]'
-                    }`}
+                  className="flex-1 min-w-0 p-1.5 flex items-center gap-2.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
                 >
                   {user?.avatar ? (
                     <img
@@ -1088,7 +1425,7 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
                     className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] flex items-center justify-center rounded-lg transition-colors shrink-0 hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
                     style={
                       isSidebarRouteActive(pathname, '/settings')
-                        ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
+                        ? { color: 'var(--bg-banner)' }
                         : { color: 'var(--text-secondary)' }
                     }
                   >
@@ -1131,62 +1468,46 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
             {activeRailFlyoutGroup.label}
           </div>
           <div className="pt-1 space-y-0.5">
-            {activeRailFlyoutGroup.children.map((child) => (
-              <div
-                key={child.id}
-                className={child.separatorBefore ? 'mt-1.5 pt-1.5' : undefined}
-                style={
-                  child.separatorBefore
-                    ? { borderTop: '1px solid var(--border-main)' }
-                    : undefined
-                }
-              >
-                <NavItem
-                  href={child.href}
-                  icon={renderSidebarIcon(child.icon, 'sm')}
-                  label={child.label}
-                  badge={child.badge}
-                  active={isSidebarRouteActive(pathname, child.href, {
-                    exact: child.exact,
-                    activePrefixes: child.activePrefixes,
-                  })}
-                  onClick={handleCloseNavigationOverlays}
-                  nested
-                />
-              </div>
-            ))}
+            {activeRailFlyoutGroup.children.map((child) => {
+              const childActive = isSidebarRouteActive(pathname, child.href, {
+                exact: child.exact,
+                activePrefixes: child.activePrefixes,
+              });
+              const childBadgeHighlighted = isSidebarBadgeHighlighted({
+                entryId: child.id,
+                badge: child.badge,
+                active: childActive,
+                seenCounts: effectiveSeenBadges,
+              });
+              return (
+                <div
+                  key={child.id}
+                  className={child.separatorBefore ? 'mt-1.5 pt-1.5' : undefined}
+                  style={
+                    child.separatorBefore
+                      ? { borderTop: '1px solid var(--border-main)' }
+                      : undefined
+                  }
+                >
+                  <NavItem
+                    href={child.href}
+                    icon={renderSidebarIcon(child.icon, 'sm')}
+                    label={child.label}
+                    badge={child.badge}
+                    badgeHighlighted={childBadgeHighlighted}
+                    active={childActive}
+                    onClick={handleCloseNavigationOverlays}
+                    nested
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
     </>
   );
 }
-
-const BADGE_TONE_STYLES: Record<SidebarBadgeTone, React.CSSProperties> = {
-  banner: {
-    background: 'var(--bg-banner)',
-  },
-  amber: {
-    background: 'var(--label-amber-bg)',
-    border: '1px solid var(--label-amber-border)',
-    color: 'var(--label-amber-text)',
-  },
-  green: {
-    background: 'var(--label-green-bg)',
-    border: '1px solid var(--label-green-border)',
-    color: 'var(--label-green-text)',
-  },
-  red: {
-    background: 'var(--label-red-bg)',
-    border: '1px solid var(--label-red-border)',
-    color: 'var(--label-red-text)',
-  },
-  neutral: {
-    background: 'var(--bg-pill)',
-    border: '1px solid var(--border-main)',
-    color: 'var(--text-secondary)',
-  },
-};
 
 function renderSidebarIcon(icon: SidebarIconKey, size: 'md' | 'sm' = 'md') {
   const cls = size === 'sm' ? 'w-[15px] h-[15px]' : 'w-[17px] h-[17px]';
@@ -1201,8 +1522,6 @@ function renderSidebarIcon(icon: SidebarIconKey, size: 'md' | 'sm' = 'md') {
       return <Users className={cls} />;
     case 'student-management':
       return <GraduationCap className={cls} />;
-    case 'operations-overview':
-      return <LayoutDashboard className={cls} />;
     case 'tasks':
       return <CheckSquare className={cls} />;
     case 'payments':
@@ -1234,14 +1553,31 @@ function renderSidebarIcon(icon: SidebarIconKey, size: 'md' | 'sm' = 'md') {
   }
 }
 
-function NavBadge({ badge }: { badge: SidebarBadge }) {
-  const isSolidBanner = badge.tone === 'banner';
+function NavBadge({
+  badge,
+  active = false,
+  highlighted = false,
+}: {
+  badge: SidebarBadge;
+  active?: boolean;
+  highlighted?: boolean;
+}) {
+  const showBlue = highlighted || badge.tone === 'banner';
   return (
     <span
       title={badge.title}
-      className={`flex items-center justify-center min-w-[20px] h-4 px-1.5 text-[10px] font-bold rounded-full shrink-0 ${isSolidBanner ? 'text-white' : ''
-        }`}
-      style={BADGE_TONE_STYLES[badge.tone]}
+      className={`flex items-center justify-center min-w-[20px] h-[18px] px-1.5 text-[10px] font-semibold tabular-nums leading-none rounded-full shrink-0 transition-colors ${
+        showBlue ? 'text-white' : ''
+      }`}
+      style={
+        showBlue
+          ? { background: 'var(--bg-banner)' }
+          : {
+              background: 'var(--bg-pill)',
+              border: '1px solid var(--border-main)',
+              color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+            }
+      }
     >
       {badge.count}
     </span>
@@ -1254,6 +1590,8 @@ function NavGroup({
   pathname,
   isExpanded,
   hasActiveChild,
+  seenCounts,
+  groupBadgeHighlighted = false,
   replaceOnMobile = false,
   onToggle,
   onHoverGroup,
@@ -1264,6 +1602,8 @@ function NavGroup({
   pathname: string;
   isExpanded: boolean;
   hasActiveChild: boolean;
+  seenCounts: Readonly<SeenBadgeCountsMap>;
+  groupBadgeHighlighted?: boolean;
   replaceOnMobile?: boolean;
   onToggle: () => void;
   onHoverGroup?: () => void;
@@ -1280,25 +1620,35 @@ function NavGroup({
         onFocus={onHoverGroup}
         aria-expanded={isExpanded}
         aria-controls={panelId}
-        className={`w-full flex items-center justify-between gap-2 min-h-[44px] md:min-h-[34px] px-2.5 py-1.5 text-[13px] rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${hasActiveChild ? 'font-medium' : ''
+        className={`w-full flex items-center justify-between gap-1.5 min-h-[44px] md:min-h-[34px] px-2.5 py-1.5 text-[13px] rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${highlightParent ? 'font-semibold' : hasActiveChild ? 'font-medium' : ''
           }`}
-        style={
-          highlightParent
-            ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
-            : { color: hasActiveChild ? 'var(--text-primary)' : 'var(--text-secondary)' }
-        }
+        style={{
+          color: hasActiveChild ? 'var(--text-primary)' : 'var(--text-secondary)',
+        }}
       >
         <div className="min-w-0 flex items-center gap-2">
           <span
             className="shrink-0"
-            style={{ color: hasActiveChild ? 'var(--text-primary)' : 'var(--text-muted)' }}
+            style={{
+              color: highlightParent
+                ? 'var(--bg-banner)'
+                : hasActiveChild
+                  ? 'var(--text-primary)'
+                  : 'var(--text-muted)',
+            }}
           >
             {renderSidebarIcon(group.icon, 'md')}
           </span>
           <span className="truncate">{group.label}</span>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {!isExpanded && group.collapsedBadge && <NavBadge badge={group.collapsedBadge} />}
+        <div className="flex items-center gap-1 shrink-0">
+          {!isExpanded && group.collapsedBadge && (
+            <NavBadge
+              badge={group.collapsedBadge}
+              active={highlightParent}
+              highlighted={groupBadgeHighlighted}
+            />
+          )}
           <ChevronDown
             className={`w-3.5 h-3.5 shrink-0 transition-transform duration-150 ${isExpanded ? 'rotate-180' : ''
               }`}
@@ -1320,6 +1670,12 @@ function NavGroup({
               exact: child.exact,
               activePrefixes: child.activePrefixes,
             });
+            const childBadgeHighlighted = isSidebarBadgeHighlighted({
+              entryId: child.id,
+              badge: child.badge,
+              active: childActive,
+              seenCounts,
+            });
             return (
               <div
                 key={child.id}
@@ -1335,6 +1691,7 @@ function NavGroup({
                   icon={renderSidebarIcon(child.icon, 'sm')}
                   label={child.label}
                   badge={child.badge}
+                  badgeHighlighted={childBadgeHighlighted}
                   active={childActive}
                   replace={replaceOnMobile && !childActive}
                   onClick={() => onSelectChild?.(!childActive)}
@@ -1354,6 +1711,7 @@ function NavItem({
   label,
   active,
   badge,
+  badgeHighlighted = false,
   href,
   replace = false,
   onClick,
@@ -1363,6 +1721,7 @@ function NavItem({
   label: string;
   active?: boolean;
   badge?: SidebarBadge;
+  badgeHighlighted?: boolean;
   href: string;
   replace?: boolean;
   onClick?: () => void;
@@ -1372,48 +1731,56 @@ function NavItem({
     <Link
       href={href}
       replace={replace}
+      aria-current={active ? 'page' : undefined}
       onClick={() => {
         markTeamSidebarNavigation();
         onClick?.();
       }}
       className={`flex items-center justify-between gap-2 rounded-lg transition-colors text-[13px] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)] ${nested
-        ? 'min-h-[44px] md:min-h-[32px] px-2 py-1.5'
+        ? 'min-h-[44px] md:min-h-[32px] px-2.5 py-1.5'
         : 'min-h-[44px] md:min-h-[34px] px-2.5 py-1.5'
-        } ${active ? 'font-medium' : ''}`}
-      style={active ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' } : { color: 'var(--text-secondary)' }}
+        } ${active ? 'font-semibold' : ''}`}
+      style={{ color: active ? 'var(--text-primary)' : 'var(--text-secondary)' }}
     >
       <div className="min-w-0 flex items-center gap-2">
-        <span className="shrink-0" style={active ? { color: 'var(--text-primary)' } : { color: 'var(--text-muted)' }}>
+        <span className="shrink-0" style={{ color: active ? 'var(--bg-banner)' : 'var(--text-muted)' }}>
           {icon}
         </span>
         <span className="truncate">{label}</span>
       </div>
-      {badge && <NavBadge badge={badge} />}
+      {badge && <NavBadge badge={badge} active={active} highlighted={badgeHighlighted} />}
     </Link>
   );
 }
 
-function RailCornerBadge({ badge }: { badge: SidebarBadge }) {
-  const isSolidBanner = badge.tone === 'banner';
+function RailCornerBadge({
+  badge,
+  highlighted = false,
+}: {
+  badge: SidebarBadge;
+  highlighted?: boolean;
+}) {
   const label = badge.count > 99 ? '99+' : String(badge.count);
-  const baseStyle: React.CSSProperties =
-    badge.tone === 'neutral'
-      ? {
-        background: 'var(--bg-card)',
-        border: '1px solid var(--border-input)',
-        color: 'var(--text-secondary)',
-      }
-      : BADGE_TONE_STYLES[badge.tone];
-
+  const showBlue = highlighted || badge.tone === 'banner';
   return (
     <span
       aria-hidden="true"
-      className={`pointer-events-none absolute -top-1.5 -end-0.5 flex items-center justify-center min-w-[15px] h-[15px] px-1 text-[9px] font-semibold tracking-tight tabular-nums leading-none rounded-full ${isSolidBanner ? 'text-white' : ''
-        }`}
-      style={{
-        ...baseStyle,
-        boxShadow: '0 0 0 2px var(--bg-sidebar)',
-      }}
+      className={`pointer-events-none absolute -top-1.5 -end-0.5 flex items-center justify-center min-w-[15px] h-[15px] px-1 text-[9px] font-semibold tracking-tight tabular-nums leading-none rounded-full transition-colors ${
+        showBlue ? 'text-white' : ''
+      }`}
+      style={
+        showBlue
+          ? {
+              background: 'var(--bg-banner)',
+              boxShadow: '0 0 0 2px var(--bg-sidebar)',
+            }
+          : {
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-input)',
+              color: 'var(--text-secondary)',
+              boxShadow: '0 0 0 2px var(--bg-sidebar)',
+            }
+      }
     >
       {label}
     </span>
@@ -1425,6 +1792,7 @@ function RailNavItem({
   label,
   active,
   badge,
+  badgeHighlighted = false,
   href,
   onClick,
 }: {
@@ -1432,6 +1800,7 @@ function RailNavItem({
   label: string;
   active?: boolean;
   badge?: SidebarBadge;
+  badgeHighlighted?: boolean;
   href: string;
   onClick?: () => void;
 }) {
@@ -1446,17 +1815,13 @@ function RailNavItem({
       aria-label={accessibleLabel}
       aria-current={active ? 'page' : undefined}
       title={accessibleLabel}
-      className="relative w-10 h-10 flex items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
-      style={
-        active
-          ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
-          : { color: 'var(--text-secondary)' }
-      }
+      className="relative w-10 h-10 flex items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+      style={{ color: active ? 'var(--bg-banner)' : 'var(--text-secondary)' }}
     >
-      <span className="shrink-0" style={active ? { color: 'var(--text-primary)' } : { color: 'var(--text-muted)' }}>
+      <span className="shrink-0" style={{ color: active ? 'var(--bg-banner)' : 'var(--text-muted)' }}>
         {icon}
       </span>
-      {badge && <RailCornerBadge badge={badge} />}
+      {badge && <RailCornerBadge badge={badge} highlighted={badgeHighlighted} />}
     </Link>
   );
 }
@@ -1465,12 +1830,14 @@ function RailNavGroupButton({
   group,
   isActive,
   isOpen,
+  badgeHighlighted = false,
   onHoverGroup,
   onToggle,
 }: {
   group: SidebarGroupItem;
   isActive: boolean;
   isOpen: boolean;
+  badgeHighlighted?: boolean;
   onHoverGroup?: () => void;
   onToggle: (buttonEl: HTMLButtonElement) => void;
 }) {
@@ -1489,17 +1856,13 @@ function RailNavGroupButton({
       aria-haspopup="menu"
       aria-expanded={isOpen}
       title={accessibleLabel}
-      className="relative w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
-      style={
-        highlighted
-          ? { background: 'var(--bg-selected)', color: 'var(--text-primary)' }
-          : { color: 'var(--text-secondary)' }
-      }
+      className="relative w-10 h-10 flex items-center justify-center rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--bg-banner)]"
+      style={{ color: highlighted ? 'var(--bg-banner)' : 'var(--text-secondary)' }}
     >
-      <span className="shrink-0" style={highlighted ? { color: 'var(--text-primary)' } : { color: 'var(--text-muted)' }}>
+      <span className="shrink-0" style={{ color: highlighted ? 'var(--bg-banner)' : 'var(--text-muted)' }}>
         {renderSidebarIcon(group.icon, 'md')}
       </span>
-      {badge && <RailCornerBadge badge={badge} />}
+      {badge && <RailCornerBadge badge={badge} highlighted={badgeHighlighted} />}
     </button>
   );
 }

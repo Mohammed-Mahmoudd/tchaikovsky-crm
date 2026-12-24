@@ -103,8 +103,6 @@ import {
   Award,
   Users,
   X,
-  List,
-  GitCommit,
   Mail,
   Activity,
   TrendingUp,
@@ -338,8 +336,8 @@ function getNaturalActionPhrase(act: EnrichedActivity): string {
       return act.channel.includes('WA')
         ? 'sent a WhatsApp reply to'
         : act.channel.includes('IG')
-        ? 'replied on Instagram to'
-        : 'replied on Messenger to';
+          ? 'replied on Instagram to'
+          : 'replied on Messenger to';
     case 'audition_booked':
       return 'booked an audition for';
     case 'audition_outcome':
@@ -1029,131 +1027,6 @@ const TimelineEventCard = memo(function TimelineEventCard({
   );
 });
 
-const CompactEventRow = memo(function CompactEventRow({
-  act,
-  showActor = false,
-  onOpenChat,
-  onOpenSource,
-  onSelectAgent,
-}: {
-  act: EnrichedActivity;
-  showActor?: boolean;
-  onOpenChat: (conversationId: string) => void;
-  onOpenSource?: (act: EnrichedActivity) => void;
-  onSelectAgent?: (name: string) => void;
-}) {
-  const actionPhrase = getNaturalActionPhrase(act);
-  const phraseText = showActor
-    ? actionPhrase
-    : actionPhrase.charAt(0).toUpperCase() + actionPhrase.slice(1);
-
-  return (
-    <div
-      className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-black/5 dark:hover:bg-white/5 transition-colors group"
-      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 42px' }}
-    >
-      {/* Time + Actor (Team mode) + Action Phrase + Lead Name */}
-      <div className="flex items-center gap-3 min-w-0 flex-1">
-        <span
-          className="text-[11px] font-mono shrink-0 w-[58px]"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          {formatTime24Or12(act.timestamp)}
-        </span>
-
-        <div className="min-w-0 flex items-center gap-1.5 flex-wrap flex-1 text-[12px]">
-          {showActor && (
-            <button
-              type="button"
-              onClick={() => onSelectAgent?.(act.actor)}
-              className="text-[10px] font-bold px-1.5 py-0.5 rounded hover:underline cursor-pointer shrink-0"
-              style={{
-                background: 'var(--bg-pill)',
-                color: 'var(--text-primary)',
-                border: '1px solid var(--border-input)',
-              }}
-              title={`Filter by ${act.actor}`}
-            >
-              {act.actor}
-            </button>
-          )}
-          <span style={{ color: 'var(--text-secondary)' }}>
-            {phraseText}
-          </span>
-          <button
-            type="button"
-            onClick={() => (onOpenSource ? onOpenSource(act) : onOpenChat(act.conversationId))}
-            className="font-bold hover:text-[#0066FF] hover:underline cursor-pointer truncate max-w-[180px]"
-            style={{ color: 'var(--text-primary)' }}
-            title={
-              act.type === 'audition_booked' || act.type === 'audition_outcome'
-                ? 'Open audition slot in Auditions'
-                : 'Open lead in Pipeline'
-            }
-          >
-            {act.leadName}
-          </button>
-          <span
-            className="text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0"
-            style={{ background: 'var(--bg-pill)', color: 'var(--text-secondary)' }}
-          >
-            {act.channel}
-          </span>
-
-          {/* Short substance tag */}
-          {act.type === 'cash_recorded' && (
-            <span className="font-bold shrink-0" style={{ color: 'var(--text-primary)' }}>
-              · {act.summary}
-            </span>
-          )}
-          {act.type === 'message_sent' && act.detail && (
-            <span className="text-[11px] truncate max-w-xs" style={{ color: 'var(--text-muted)' }}>
-              — “{act.detail}”
-            </span>
-          )}
-          {act.type === 'audition_booked' && (
-            <span className="text-[11px] font-medium shrink-0" style={{ color: 'var(--text-secondary)' }}>
-              · {act.summary}
-            </span>
-          )}
-          {act.type === 'stage_changed' && (
-            <span className="inline-flex items-center gap-1 text-[10px] shrink-0">
-              <span
-                className="px-1.5 py-0.2 rounded font-semibold"
-                style={getStageBadgeStyle(act.fromValue || 'New')}
-              >
-                {act.fromValue || 'New'}
-              </span>
-              <ArrowRight className="w-2.5 h-2.5" style={{ color: 'var(--text-muted)' }} />
-              <span
-                className="px-1.5 py-0.2 rounded font-semibold"
-                style={getStageBadgeStyle(act.toValue || act.pipeline)}
-              >
-                {act.toValue || act.pipeline}
-              </span>
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Quick chat button */}
-      <button
-        type="button"
-        onClick={() => onOpenChat(act.conversationId)}
-        className="h-6 px-2 rounded text-[10px] font-semibold flex items-center gap-1 transition-opacity opacity-100 sm:opacity-0 sm:group-hover:opacity-100 touch-visible focus:opacity-100 cursor-pointer shrink-0"
-        style={{
-          background: 'var(--bg-pill)',
-          border: '1px solid var(--border-input)',
-          color: 'var(--text-primary)',
-        }}
-      >
-        <MessageSquare className="w-2.5 h-2.5" />
-        Chat
-      </button>
-    </div>
-  );
-});
-
 type SidebarLivePresence = {
   userId: string;
   name: string;
@@ -1204,9 +1077,8 @@ const StaffSidebarRow = memo(function StaffSidebarRow({
     <button
       type="button"
       onClick={() => onSelect(st.name)}
-      className={`w-full text-left flex items-center justify-between px-3 py-2.5 cursor-pointer transition-colors ${
-        st.active ? '' : 'opacity-70'
-      }`}
+      className={`w-full text-left flex items-center justify-between px-3 py-2.5 cursor-pointer transition-colors ${st.active ? '' : 'opacity-70'
+        }`}
       style={{
         borderBottom: '1px solid var(--border-main)',
         background: isSelected ? 'var(--bg-selected)' : undefined,
@@ -1331,16 +1203,12 @@ const AllAgentsSidebarRow = memo(function AllAgentsSidebarRow({
       }}
     >
       <div className="flex items-center gap-2.5 min-w-0 pr-2 flex-1">
-        <div
-          className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 shadow-xs"
-          style={{
-            background: 'var(--bg-pill)',
-            border: '1px solid var(--border-input)',
-            color: 'var(--text-primary)',
-          }}
-        >
-          <Users className="w-4 h-4" />
-        </div>
+        <img
+          src="/logo.png"
+          alt="Tchaikovsky School"
+          className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-xs"
+          style={{ border: '1px solid var(--border-input)' }}
+        />
         <div className="min-w-0 flex-1">
           <span
             className="block text-[12px] font-bold leading-tight truncate"
@@ -1477,11 +1345,6 @@ function TeamActivitiesPageInner() {
   );
   const [pendingScrollTop, setPendingScrollTop] = useState<number>(
     () => initialMemorySnap?.scrollTop ?? 0
-  );
-
-  // Activity presentation mode: 'timeline' (rich storytelling cards) vs 'compact' (borderless dense scanner)
-  const [feedViewStyle, setFeedViewStyle] = useState<'timeline' | 'compact'>(
-    () => initialMemorySnap?.feedViewStyle ?? 'timeline'
   );
 
   // Activity category filter
@@ -2107,12 +1970,12 @@ function TeamActivitiesPageInner() {
     const counts: FunnelCounts = isAllAgents
       ? funnelCohort.team
       : funnelCohort.byAgent.get(effectiveAgent.trim().toLowerCase()) || {
-          leads: 0,
-          booked: 0,
-          attended: 0,
-          enrolled: 0,
-          cash: 0,
-        };
+        leads: 0,
+        booked: 0,
+        attended: 0,
+        enrolled: 0,
+        cash: 0,
+      };
     return {
       totalLeads: counts.leads,
       totalBooked: counts.booked,
@@ -2477,7 +2340,7 @@ function TeamActivitiesPageInner() {
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [effectiveMainTab, hasMoreTimeline, visibleTimelineRefs.length, feedViewStyle]);
+  }, [effectiveMainTab, hasMoreTimeline, visibleTimelineRefs.length]);
 
   useEffect(() => {
     if (effectiveMainTab !== 'leads' || !hasMoreLeads) return;
@@ -2542,7 +2405,7 @@ function TeamActivitiesPageInner() {
       customEndDate,
       userPickedAgent,
       mainTab,
-      feedViewStyle,
+      feedViewStyle: 'timeline' as const,
       activitySearch,
       agentSearch,
       agentRoleFilter: 'all',
@@ -2565,7 +2428,6 @@ function TeamActivitiesPageInner() {
       customEndDate,
       userPickedAgent,
       mainTab,
-      feedViewStyle,
       activitySearch,
       agentSearch,
       selectedMetricsGroup,
@@ -2603,7 +2465,6 @@ function TeamActivitiesPageInner() {
       setCustomEndDate(stored.customEndDate);
       setUserPickedAgent(stored.userPickedAgent);
       setMainTab(stored.mainTab);
-      setFeedViewStyle(stored.feedViewStyle);
       setActivitySearch(stored.activitySearch);
       setAgentSearch(stored.agentSearch);
       setLeadsAgentFilter(stored.leadsAgentFilter ?? 'all');
@@ -2733,11 +2594,6 @@ function TeamActivitiesPageInner() {
     [buildCurrentDraftSnapshot, router]
   );
 
-  const handleFeedViewStyleChange = useCallback((style: 'timeline' | 'compact') => {
-    setFeedViewStyle(style);
-    setVisibleTimelineCount(TIMELINE_BATCH_SIZE);
-  }, []);
-
   const handleActivitySearchChange = useCallback((value: string) => {
     setActivitySearch(value);
     setVisibleTimelineCount(TIMELINE_BATCH_SIZE);
@@ -2761,31 +2617,173 @@ function TeamActivitiesPageInner() {
         style={{ background: 'var(--bg-page)', color: 'var(--text-primary)', WebkitOverflowScrolling: 'touch' }}
       >
         {/* ── Space on Left, Right & Top Container ── */}
-        <div className="px-5 sm:px-7 lg:px-8 pt-5 sm:pt-6 shrink-0">
-          {/* ── AGENT DETAILS & PROFILE CARD (Clean White Container with Space on Top, Left & Right) ── */}
+        <div className="px-5 sm:px-7 lg:px-8 pt-4 sm:pt-5 shrink-0 space-y-3">
+          {/* ── TOP-RIGHT NAVIGATION TABS (Outside the profile container) ── */}
+          <div className="flex justify-end">
+            {isSelectedOperation ? (
+              <div
+                className="inline-flex items-center gap-2 min-h-[34px] sm:h-[34px] px-3.5 text-[12px] font-semibold rounded-xl shrink-0"
+                style={{
+                  background: 'var(--bg-card)',
+                  color: 'var(--text-primary)',
+                  border: '1px solid var(--border-input)',
+                }}
+              >
+                <Activity className="w-3.5 h-3.5 shrink-0" />
+                <span>CRM Online &amp; Screen Time</span>
+              </div>
+            ) : (
+              <div
+                role="tablist"
+                aria-label="Team KPI views"
+                className="flex items-center gap-0.5 p-1 rounded-xl overflow-x-auto max-w-full"
+                style={{ background: 'var(--bg-card)', border: '1px solid var(--border-input)', WebkitOverflowScrolling: 'touch' }}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveMainTab === 'timeline'}
+                  onClick={() => handleMainTabChange('timeline')}
+                  className="min-h-[34px] sm:h-[30px] px-2.5 sm:px-3 text-[11.5px] sm:text-[12px] font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer transition-all shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                  style={
+                    effectiveMainTab === 'timeline'
+                      ? { background: 'var(--bg-pill)', color: 'var(--text-primary)', border: '1px solid var(--border-main)' }
+                      : { background: 'transparent', color: 'var(--text-secondary)', border: '1px solid transparent' }
+                  }
+                >
+                  <Clock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Timeline</span>
+                  <span
+                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums"
+                    style={{
+                      background: effectiveMainTab === 'timeline' ? 'var(--bg-card)' : 'transparent',
+                      color: effectiveMainTab === 'timeline' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      border: effectiveMainTab === 'timeline' ? '1px solid var(--border-input)' : 'none',
+                    }}
+                  >
+                    {timelineRefs.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveMainTab === 'funnel'}
+                  onClick={() => handleMainTabChange('funnel')}
+                  title={`Conversion Funnel (${funnelCalcs.overallWinRate}% Win Rate)`}
+                  className="min-h-[34px] sm:h-[30px] px-2.5 sm:px-3 text-[11.5px] sm:text-[12px] font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer transition-all shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                  style={
+                    effectiveMainTab === 'funnel'
+                      ? { background: 'var(--bg-pill)', color: 'var(--text-primary)', border: '1px solid var(--border-main)' }
+                      : { background: 'transparent', color: 'var(--text-secondary)', border: '1px solid transparent' }
+                  }
+                >
+                  <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                  <span>Conversion Funnel</span>
+                  <span
+                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums"
+                    style={{
+                      background: effectiveMainTab === 'funnel' ? 'var(--bg-card)' : 'transparent',
+                      color: effectiveMainTab === 'funnel' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      border: effectiveMainTab === 'funnel' ? '1px solid var(--border-input)' : 'none',
+                    }}
+                  >
+                    {funnelCalcs.overallWinRate}%
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveMainTab === 'leads'}
+                  onClick={() => handleMainTabChange('leads')}
+                  className="min-h-[34px] sm:h-[30px] px-2.5 sm:px-3 text-[11.5px] sm:text-[12px] font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer transition-all shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                  style={
+                    effectiveMainTab === 'leads'
+                      ? { background: 'var(--bg-pill)', color: 'var(--text-primary)', border: '1px solid var(--border-main)' }
+                      : { background: 'transparent', color: 'var(--text-secondary)', border: '1px solid transparent' }
+                  }
+                >
+                  <Users className="w-3.5 h-3.5 shrink-0" />
+                  <span>Assigned Leads</span>
+                  <span
+                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums"
+                    style={{
+                      background: effectiveMainTab === 'leads' ? 'var(--bg-card)' : 'transparent',
+                      color: effectiveMainTab === 'leads' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      border: effectiveMainTab === 'leads' ? '1px solid var(--border-input)' : 'none',
+                    }}
+                  >
+                    {agentAssignedLeads.length}
+                  </span>
+                </button>
+
+                {(() => {
+                  const scopePerf = isAllAgents ? perfMetrics?.team : selectedPerfStats;
+                  const badgeReplyMs = pickHeadlineDurationMs(
+                    scopePerf?.medianReplyMs,
+                    scopePerf?.avgReplyMs
+                  );
+                  const badgeText = !perfUnsupported && badgeReplyMs !== null
+                    ? formatResponseDuration(badgeReplyMs)
+                    : !perfUnsupported && scopePerf && scopePerf.activeMs > 0
+                      ? formatOnlineDuration(scopePerf.activeMs)
+                      : null;
+                  return (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={effectiveMainTab === 'response'}
+                      onClick={() => handleMainTabChange('response')}
+                      className="min-h-[34px] sm:h-[30px] px-2.5 sm:px-3 text-[11.5px] sm:text-[12px] font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer transition-all shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                      style={
+                        effectiveMainTab === 'response'
+                          ? { background: 'var(--bg-pill)', color: 'var(--text-primary)', border: '1px solid var(--border-main)' }
+                          : { background: 'transparent', color: 'var(--text-secondary)', border: '1px solid transparent' }
+                      }
+                    >
+                      <Activity className="w-3.5 h-3.5 shrink-0" />
+                      <span>Response Time</span>
+                      {badgeText && (
+                        <span
+                          className="text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums"
+                          style={{
+                            background: effectiveMainTab === 'response' ? 'var(--bg-card)' : 'transparent',
+                            color: effectiveMainTab === 'response' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                            border: effectiveMainTab === 'response' ? '1px solid var(--border-input)' : 'none',
+                          }}
+                        >
+                          {badgeText}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
+              </div>
+            )}
+          </div>
+
+          {/* ── AGENT DETAILS & PROFILE CARD ── */}
           <div
-            className="w-full rounded-2xl p-6 sm:p-7 transition-all shadow-xs"
+            className="w-full rounded-2xl p-5 sm:p-6 transition-all"
             style={{
               background: 'var(--bg-card)',
               border: '1px solid var(--border-main)',
+              boxShadow: 'var(--shadow-card)',
             }}
           >
             {/* Top Profile Header: All Agents Team Summary OR Selected Staff Profile */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
-              <div className="flex items-center gap-5 sm:gap-6 min-w-0 flex-1">
-                {/* Profile Picture / Team Icon Container */}
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-4 sm:gap-5 min-w-0 flex-1">
+                {/* Profile Picture / Team Logo Container */}
                 <div className="shrink-0">
                   {isAllAgents ? (
-                    <div
-                      className="w-24 h-24 sm:w-[104px] sm:h-[104px] md:w-[108px] md:h-[108px] rounded-2xl flex items-center justify-center shrink-0 shadow-xs"
-                      style={{
-                        background: 'var(--bg-pill)',
-                        border: '1px solid var(--border-main)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      <Users className="w-10 h-10" />
-                    </div>
+                    <img
+                      src="/logo.png"
+                      alt="Tchaikovsky School"
+                      className="w-16 h-16 sm:w-[80px] sm:h-[80px] md:w-[88px] md:h-[88px] rounded-2xl object-cover shrink-0 shadow-xs"
+                      style={{ border: '1px solid var(--border-main)' }}
+                    />
                   ) : (
                     <img
                       src={selectedStaffObj?.avatar || '/logo.png'}
@@ -2793,7 +2791,7 @@ function TeamActivitiesPageInner() {
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).src = '/logo.png';
                       }}
-                      className="w-24 h-24 sm:w-[104px] sm:h-[104px] md:w-[108px] md:h-[108px] rounded-2xl object-cover shrink-0 shadow-xs"
+                      className="w-16 h-16 sm:w-[80px] sm:h-[80px] md:w-[88px] md:h-[88px] rounded-2xl object-cover shrink-0 shadow-xs"
                       style={{ border: '1px solid var(--border-main)' }}
                     />
                   )}
@@ -2802,7 +2800,7 @@ function TeamActivitiesPageInner() {
                 {/* Identity & Contact/Activity Summary */}
                 <div className="min-w-0 flex-1 flex flex-col justify-center gap-1 sm:gap-1.5">
                   <div className="flex items-center gap-2.5 flex-wrap">
-                    <h1 className="text-[22px] sm:text-[24px] font-bold tracking-tight text-[var(--text-primary)] leading-tight">
+                    <h1 className="text-[20px] sm:text-[23px] font-bold tracking-tight text-[var(--text-primary)] leading-tight">
                       {isAllAgents ? 'Admissions Inbox' : selectedStaffObj?.name || effectiveAgent}
                     </h1>
                     {!isAllAgents && selectedStaffObj && !selectedStaffObj.active && (
@@ -2867,7 +2865,7 @@ function TeamActivitiesPageInner() {
                     )
                   )}
 
-                  <div className="flex items-center gap-3 text-[12px] flex-wrap mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  <div className="flex items-center gap-2.5 text-[12px] flex-wrap mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                     {isAllAgents ? (
                       <>
                         <span className="inline-flex items-center gap-1.5">
@@ -2932,483 +2930,251 @@ function TeamActivitiesPageInner() {
                 Staff ({allStaffList.length})
               </button>
             </div>
-
-            {/* Date Filter Strip */}
-            <div
-              className="mt-5 pt-4 flex flex-wrap items-center justify-between gap-2.5"
-              style={{ borderTop: '1px solid var(--border-main)' }}
-            >
-              {/* Quick Date Presets */}
-              <div
-                className="flex items-center gap-1 p-1 rounded-xl flex-wrap"
-                style={{ background: 'var(--bg-pill)', border: '1px solid var(--border-input)' }}
-              >
-                {[
-                  { id: 'all', label: 'All Time', active: filterMode === 'all', onClick: goAllTime },
-                  { id: 'today', label: 'Today', active: isToday, onClick: goToday },
-                  { id: 'yesterday', label: 'Yesterday', active: isYesterday, onClick: goYesterday },
-                  { id: 'this_week', label: 'This Week', active: isThisWeek, onClick: goThisWeek },
-                  { id: 'last_week', label: 'Last Week', active: isLastWeek, onClick: goLastWeek },
-                  { id: 'range', label: 'Custom', active: filterMode === 'range', onClick: goCustomRange },
-                ].map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={preset.onClick}
-                    className="min-h-[36px] sm:min-h-0 sm:h-[26px] px-3 sm:px-2.5 text-xs sm:text-[11px] font-semibold rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
-                    style={
-                      preset.active
-                        ? { background: 'var(--text-primary)', color: 'var(--bg-card)' }
-                        : { background: 'transparent', color: 'var(--text-secondary)' }
-                    }
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Date Stepper / Date Picker / Inline Custom Start & End Dates */}
-              <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto">
-                {filterMode === 'all' ? (
-                  <span
-                    className="inline-flex items-center gap-1.5 text-xs sm:text-[11px] font-medium px-2.5 min-h-[36px] sm:min-h-0 sm:h-[28px] rounded-[7px]"
-                    style={{ background: 'var(--bg-pill)', color: 'var(--text-secondary)' }}
-                  >
-                    <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                    Showing all dates
-                  </span>
-                ) : filterMode === 'range' ? (
-                  <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-1.5 w-full sm:w-auto">
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 min-w-0">
-                      <label
-                        htmlFor="team-custom-start-date"
-                        className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        Start
-                      </label>
-                      <input
-                        id="team-custom-start-date"
-                        type="date"
-                        value={customStartInput ?? normalizedCustomRange.startIso}
-                        onChange={(e) => handleCustomStartChange(e.target.value)}
-                        onBlur={() => setCustomStartInput(null)}
-                        className="w-full sm:w-auto min-h-[44px] sm:min-h-0 sm:h-[28px] text-base sm:text-[11px] font-medium rounded-[7px] px-2.5 sm:px-2 outline-none cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
-                        style={{
-                          background: 'var(--bg-pill)',
-                          border: '1px solid var(--border-input)',
-                          color: 'var(--text-primary)',
-                        }}
-                        aria-label="Start date"
-                        title="Range start date"
-                      />
-                    </div>
-
-                    <ArrowRight
-                      className="hidden sm:block w-3 h-3 shrink-0"
-                      style={{ color: 'var(--text-muted)' }}
-                    />
-
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-1.5 min-w-0">
-                      <label
-                        htmlFor="team-custom-end-date"
-                        className="text-[10px] font-semibold uppercase tracking-wider shrink-0"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        End
-                      </label>
-                      <input
-                        id="team-custom-end-date"
-                        type="date"
-                        value={customEndInput ?? normalizedCustomRange.endIso}
-                        min={normalizedCustomRange.startIso}
-                        onChange={(e) => handleCustomEndChange(e.target.value)}
-                        onBlur={() => setCustomEndInput(null)}
-                        className="w-full sm:w-auto min-h-[44px] sm:min-h-0 sm:h-[28px] text-base sm:text-[11px] font-medium rounded-[7px] px-2.5 sm:px-2 outline-none cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
-                        style={{
-                          background: 'var(--bg-pill)',
-                          border: '1px solid var(--border-input)',
-                          color: 'var(--text-primary)',
-                        }}
-                        aria-label="End date"
-                        title="Range end date"
-                      />
-                    </div>
-
-                    <span
-                      className="col-span-2 sm:col-span-1 justify-self-start inline-flex items-center text-[11px] font-semibold px-2 sm:h-[28px] py-1 sm:py-0 rounded-[7px] tabular-nums shrink-0"
-                      style={{
-                        background: 'var(--bg-pill)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      {rangeDayCountLabel}
-                    </span>
-                  </div>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => stepPeriod(-1)}
-                      className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-[28px] sm:w-[28px] flex items-center justify-center rounded-[7px] transition-colors cursor-pointer hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
-                      style={{
-                        background: 'var(--bg-pill)',
-                        border: '1px solid var(--border-input)',
-                        color: 'var(--text-secondary)',
-                      }}
-                      title={filterMode === 'day' ? 'Previous Day' : 'Previous Week'}
-                      aria-label={filterMode === 'day' ? 'Previous Day' : 'Previous Week'}
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    </button>
-
-                    <div
-                      className="min-h-[36px] sm:min-h-0 sm:h-[28px] px-2.5 flex items-center gap-1.5 text-xs sm:text-[11px] font-semibold rounded-[7px]"
-                      style={{
-                        background: 'var(--bg-pill)',
-                        border: '1px solid var(--border-input)',
-                        color: 'var(--text-primary)',
-                      }}
-                      title={periodDescription}
-                    >
-                      <Calendar className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
-                      <span className="whitespace-nowrap">
-                        {filterMode === 'day' ? formatDayLabel(dayStart) : formatRangeLabel(weekStart, weekEnd)}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => stepPeriod(1)}
-                      className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-[28px] sm:w-[28px] flex items-center justify-center rounded-[7px] transition-colors cursor-pointer hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
-                      style={{
-                        background: 'var(--bg-pill)',
-                        border: '1px solid var(--border-input)',
-                        color: 'var(--text-secondary)',
-                      }}
-                      title={filterMode === 'day' ? 'Next Day' : 'Next Week'}
-                      aria-label={filterMode === 'day' ? 'Next Day' : 'Next Week'}
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-
-                    <input
-                      type="date"
-                      value={isoDate(currentDate)}
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          setCurrentDate(parseIsoInputDate(e.target.value, todayStart));
-                          resetPagedWindows();
-                        }
-                      }}
-                      className="min-h-[36px] sm:min-h-0 sm:h-[28px] text-base sm:text-[11px] font-medium rounded-[7px] px-2 outline-none cursor-pointer transition-colors"
-                      style={{
-                        background: 'var(--bg-pill)',
-                        border: '1px solid var(--border-input)',
-                        color: 'var(--text-primary)',
-                      }}
-                      title={filterMode === 'day' ? 'Jump to date' : 'Jump to week containing date'}
-                      aria-label="Pick date"
-                    />
-                  </>
-                )}
-              </div>
-            </div>
           </div>
         </div>
 
-        {/* ── TABS & STREAM CONTROLS (Moved down below the card, sticky) ── */}
+        {/* ── DATE FILTER & SEARCH BAR (Sticky below profile card) ── */}
         <div
-          className="sticky top-0 z-20 px-5 sm:px-7 lg:px-8 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 flex-wrap shrink-0"
+          className="sticky top-0 z-20 px-5 sm:px-7 lg:px-8 py-3 flex flex-wrap items-center gap-2 shrink-0"
           style={{
             background: 'var(--bg-page)',
             borderBottom: '1px solid var(--border-main)',
           }}
         >
-          {/* Left: Navigation Tabs (Operation users focus strictly on CRM Online & Screen Time) */}
-          {isSelectedOperation ? (
+          {/* Quick Date Presets */}
+          <div
+            className="flex items-center gap-0.5 p-1 rounded-xl flex-wrap shrink-0"
+            style={{ background: 'var(--bg-card)', border: '1px solid var(--border-input)' }}
+          >
+            {[
+              { id: 'all', label: 'All Time', active: filterMode === 'all', onClick: goAllTime },
+              { id: 'today', label: 'Today', active: isToday, onClick: goToday },
+              { id: 'yesterday', label: 'Yesterday', active: isYesterday, onClick: goYesterday },
+              { id: 'this_week', label: 'This Week', active: isThisWeek, onClick: goThisWeek },
+              { id: 'last_week', label: 'Last Week', active: isLastWeek, onClick: goLastWeek },
+              { id: 'range', label: 'Custom', active: filterMode === 'range', onClick: goCustomRange },
+            ].map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={preset.onClick}
+                className="min-h-[36px] sm:min-h-0 sm:h-[26px] px-2.5 sm:px-2 text-xs sm:text-[11px] font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                style={
+                  preset.active
+                    ? { background: 'var(--text-primary)', color: 'var(--bg-card)' }
+                    : { background: 'transparent', color: 'var(--text-secondary)' }
+                }
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Date Stepper / Date Picker / Unified White Custom Start & End Dates (when not All Time) */}
+          {filterMode === 'range' ? (
             <div
-              className="inline-flex items-center gap-2 min-h-[34px] sm:h-[32px] px-3.5 text-[12px] font-semibold rounded-xl shrink-0"
+              className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:h-[36px] px-2.5 py-1.5 sm:py-0 rounded-xl w-full sm:w-auto shrink-0"
               style={{
                 background: 'var(--bg-card)',
-                color: 'var(--text-primary)',
                 border: '1px solid var(--border-input)',
+                color: 'var(--text-primary)',
               }}
             >
-              <Activity className="w-3.5 h-3.5 shrink-0" />
-              <span>CRM Online &amp; Screen Time</span>
-            </div>
-          ) : (
-          <div
-            className="flex items-center gap-1 p-1 rounded-xl shrink-0 overflow-x-auto max-w-full"
-            style={{ background: 'var(--bg-pill)', border: '1px solid var(--border-input)', WebkitOverflowScrolling: 'touch' }}
-          >
-            <button
-              type="button"
-              onClick={() => handleMainTabChange('timeline')}
-              className="min-h-[34px] sm:h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all shrink-0 whitespace-nowrap"
-              style={
-                effectiveMainTab === 'timeline'
-                  ? { background: 'var(--bg-card)', color: 'var(--text-primary)', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }
-                  : { background: 'transparent', color: 'var(--text-secondary)' }
-              }
-            >
-              <Clock className="w-3.5 h-3.5 shrink-0" />
-              <span>Timeline</span>
+              <input
+                id="team-custom-start-date"
+                type="date"
+                value={customStartInput ?? normalizedCustomRange.startIso}
+                onChange={(e) => handleCustomStartChange(e.target.value)}
+                onBlur={() => setCustomStartInput(null)}
+                className="flex-1 sm:flex-initial min-w-0 min-h-[40px] sm:min-h-0 sm:h-[28px] text-base sm:text-[11px] font-medium bg-transparent border-0 px-0.5 rounded-md outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                style={{ color: 'var(--text-primary)' }}
+                aria-label="Start date"
+                title="Range start date"
+              />
+
+              <ArrowRight
+                className="w-3 h-3 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
+
+              <input
+                id="team-custom-end-date"
+                type="date"
+                value={customEndInput ?? normalizedCustomRange.endIso}
+                min={normalizedCustomRange.startIso}
+                onChange={(e) => handleCustomEndChange(e.target.value)}
+                onBlur={() => setCustomEndInput(null)}
+                className="flex-1 sm:flex-initial min-w-0 min-h-[40px] sm:min-h-0 sm:h-[28px] text-base sm:text-[11px] font-medium bg-transparent border-0 px-0.5 rounded-md outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                style={{ color: 'var(--text-primary)' }}
+                aria-label="End date"
+                title="Range end date"
+              />
+
               <span
-                className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
-                style={{
-                  background: effectiveMainTab === 'timeline' ? 'var(--bg-pill)' : 'transparent',
-                  color: effectiveMainTab === 'timeline' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  border: effectiveMainTab === 'timeline' ? '1px solid var(--border-input)' : 'none',
-                }}
-              >
-                {timelineRefs.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleMainTabChange('funnel')}
-              className="min-h-[34px] sm:h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all shrink-0 whitespace-nowrap"
-              style={
-                effectiveMainTab === 'funnel'
-                  ? { background: 'var(--bg-card)', color: 'var(--text-primary)', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }
-                  : { background: 'transparent', color: 'var(--text-secondary)' }
-              }
-            >
-              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-              <span>Conversion Funnel</span>
-              <span
-                className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
-                style={{
-                  background: effectiveMainTab === 'funnel' ? 'var(--bg-pill)' : 'transparent',
-                  color: effectiveMainTab === 'funnel' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  border: effectiveMainTab === 'funnel' ? '1px solid var(--border-input)' : 'none',
-                }}
-              >
-                {funnelCalcs.overallWinRate}% Win Rate
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleMainTabChange('leads')}
-              className="min-h-[34px] sm:h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all shrink-0 whitespace-nowrap"
-              style={
-                effectiveMainTab === 'leads'
-                  ? { background: 'var(--bg-card)', color: 'var(--text-primary)', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }
-                  : { background: 'transparent', color: 'var(--text-secondary)' }
-              }
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>Assigned Leads</span>
-              <span
-                className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
-                style={{
-                  background: effectiveMainTab === 'leads' ? 'var(--bg-pill)' : 'transparent',
-                  color: effectiveMainTab === 'leads' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                  border: effectiveMainTab === 'leads' ? '1px solid var(--border-input)' : 'none',
-                }}
-              >
-                {agentAssignedLeads.length}
-              </span>
-            </button>
-
-            {(() => {
-              const scopePerf = isAllAgents ? perfMetrics?.team : selectedPerfStats;
-              const badgeReplyMs = pickHeadlineDurationMs(
-                scopePerf?.medianReplyMs,
-                scopePerf?.avgReplyMs
-              );
-              const badgeText = !perfUnsupported && badgeReplyMs !== null
-                ? formatResponseDuration(badgeReplyMs)
-                : !perfUnsupported && scopePerf && scopePerf.activeMs > 0
-                  ? formatOnlineDuration(scopePerf.activeMs)
-                  : null;
-              return (
-                <button
-                  type="button"
-                  onClick={() => handleMainTabChange('response')}
-                  className="min-h-[34px] sm:h-[30px] px-3.5 text-[12px] font-semibold rounded-lg flex items-center gap-2 cursor-pointer transition-all shrink-0 whitespace-nowrap"
-                  style={
-                    effectiveMainTab === 'response'
-                      ? { background: 'var(--bg-card)', color: 'var(--text-primary)', boxShadow: '0 1px 3px rgba(0,0,0,0.06)' }
-                      : { background: 'transparent', color: 'var(--text-secondary)' }
-                  }
-                >
-                  <Activity className="w-3.5 h-3.5" />
-                  <span>Response Time</span>
-                  {badgeText && (
-                    <span
-                      className="text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums"
-                      style={{
-                        background: effectiveMainTab === 'response' ? 'var(--bg-pill)' : 'transparent',
-                        color: effectiveMainTab === 'response' ? 'var(--text-primary)' : 'var(--text-secondary)',
-                        border: effectiveMainTab === 'response' ? '1px solid var(--border-input)' : 'none',
-                      }}
-                    >
-                      {badgeText}
-                    </span>
-                  )}
-                </button>
-              );
-            })()}
-          </div>
-          )}
-
-          {/* Right: Active Date Pill + Presentation Toggle + Agent Filter + Search */}
-          <div className="flex items-center gap-2 flex-wrap w-full lg:w-auto min-w-0 max-w-full">
-            {filterMode !== 'all' && (
-              <div
-                className="min-h-[34px] sm:min-h-0 sm:h-[28px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-1.5 text-[11px] font-semibold shrink-0"
+                className="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums shrink-0 whitespace-nowrap"
                 style={{
                   background: 'var(--bg-pill)',
+                  color: 'var(--text-secondary)',
+                }}
+                title={rangeDayCountLabel}
+              >
+                {rangeDayCount}d
+              </span>
+            </div>
+          ) : filterMode !== 'all' ? (
+            <div
+              className="flex flex-wrap sm:flex-nowrap items-center gap-1 sm:h-[36px] px-1.5 py-1 sm:py-0 rounded-xl w-full sm:w-auto shrink-0"
+              style={{
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-input)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => stepPeriod(-1)}
+                className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-[26px] sm:w-[26px] flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                style={{ color: 'var(--text-secondary)' }}
+                title={filterMode === 'day' ? 'Previous Day' : 'Previous Week'}
+                aria-label={filterMode === 'day' ? 'Previous Day' : 'Previous Week'}
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+
+              <div
+                className="px-1.5 flex items-center gap-1.5 text-xs sm:text-[11px] font-semibold"
+                style={{ color: 'var(--text-primary)' }}
+                title={periodDescription}
+              >
+                <Calendar className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+                <span className="whitespace-nowrap">
+                  {filterMode === 'day' ? formatDayLabel(dayStart) : formatRangeLabel(weekStart, weekEnd)}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => stepPeriod(1)}
+                className="min-h-[36px] min-w-[36px] sm:min-h-0 sm:min-w-0 sm:h-[26px] sm:w-[26px] flex items-center justify-center rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                style={{ color: 'var(--text-secondary)' }}
+                title={filterMode === 'day' ? 'Next Day' : 'Next Week'}
+                aria-label={filterMode === 'day' ? 'Next Day' : 'Next Week'}
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+
+              <span
+                className="hidden sm:block h-4 w-px mx-0.5 shrink-0"
+                style={{ background: 'var(--border-main)' }}
+                aria-hidden="true"
+              />
+
+              <input
+                type="date"
+                value={isoDate(currentDate)}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setCurrentDate(parseIsoInputDate(e.target.value, todayStart));
+                    resetPagedWindows();
+                  }
+                }}
+                className="min-h-[36px] sm:min-h-0 sm:h-[28px] text-base sm:text-[11px] font-medium bg-transparent border-0 px-1 rounded-md outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                style={{ color: 'var(--text-primary)' }}
+                title={filterMode === 'day' ? 'Jump to date' : 'Jump to week containing date'}
+                aria-label="Pick date"
+              />
+            </div>
+          ) : null}
+
+          {/* Assigned Leads Agent Filter (All Agents view) */}
+          {effectiveMainTab === 'leads' && isAllAgents && (
+            <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0 max-w-full shrink-0">
+              <label
+                htmlFor="assigned-leads-agent-filter"
+                className="text-[10px] font-bold uppercase tracking-wider shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Agent
+              </label>
+              <select
+                id="assigned-leads-agent-filter"
+                value={selectedLeadsAgentValue}
+                onChange={(e) => handleLeadsAgentFilterChange(e.target.value)}
+                aria-label="Filter assigned leads by agent"
+                className="flex-1 sm:flex-initial min-w-0 max-w-full sm:max-w-[180px] h-11 sm:h-[36px] px-2.5 text-base sm:text-[11px] font-medium rounded-xl outline-none cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                style={{
+                  background: selectedLeadsAgentValue !== 'all' ? 'var(--bg-selected)' : 'var(--bg-card)',
                   border: '1px solid var(--border-input)',
                   color: 'var(--text-primary)',
                 }}
-                title={
-                  filterMode === 'range'
-                    ? `Filtered by custom range: ${periodDescription} (${rangeDayCountLabel})`
-                    : `Filtered by date: ${periodDescription}`
-                }
               >
-                <Calendar className="w-3 h-3 shrink-0" style={{ color: 'var(--text-secondary)' }} />
-                <span className="max-w-[180px] truncate">{periodDescription}</span>
+                <option value="all">All agents ({assignedLeadsAgentPool.total})</option>
+                {assignedLeadsAgentPool.options.map((opt) => (
+                  <option key={opt.name} value={opt.name}>
+                    {opt.name} ({opt.count})
+                  </option>
+                ))}
+              </select>
+              {selectedLeadsAgentValue !== 'all' && (
                 <button
                   type="button"
-                  onClick={goAllTime}
-                  className="p-1 sm:p-0.5 rounded hover:opacity-70 cursor-pointer"
-                  title="Clear date filter (show All Time)"
-                  aria-label="Clear date filter"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            )}
-
-            {effectiveMainTab === 'timeline' && (
-              <div
-                className="flex items-center gap-0.5 p-0.5 rounded-[7px] shrink-0"
-                style={{ background: 'var(--bg-pill)', border: '1px solid var(--border-input)' }}
-              >
-                <button
-                  type="button"
-                  onClick={() => handleFeedViewStyleChange('timeline')}
-                  className="h-[26px] px-2.5 text-[11px] font-semibold rounded-[5px] flex items-center gap-1 cursor-pointer transition-colors"
-                  style={
-                    feedViewStyle === 'timeline'
-                      ? { background: 'var(--bg-card)', color: 'var(--text-primary)', boxShadow: '0 1px 2px rgba(0,0,0,0.06)' }
-                      : { background: 'transparent', color: 'var(--text-secondary)' }
-                  }
-                  title="Timeline storytelling view"
-                >
-                  <GitCommit className="w-3 h-3 text-[var(--text-secondary)]" />
-                  Timeline
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleFeedViewStyleChange('compact')}
-                  className="h-[26px] px-2.5 text-[11px] font-semibold rounded-[5px] flex items-center gap-1 cursor-pointer transition-colors"
-                  style={
-                    feedViewStyle === 'compact'
-                      ? { background: 'var(--bg-card)', color: 'var(--text-primary)', boxShadow: '0 1px 2px rgba(0,0,0,0.06)' }
-                      : { background: 'transparent', color: 'var(--text-secondary)' }
-                  }
-                  title="Compact scanning view"
-                >
-                  <List className="w-3 h-3" />
-                  Compact
-                </button>
-              </div>
-            )}
-
-            {effectiveMainTab === 'leads' && isAllAgents && (
-              <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0 max-w-full">
-                <label
-                  htmlFor="assigned-leads-agent-filter"
-                  className="text-[10px] font-bold uppercase tracking-wider shrink-0"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  Agent
-                </label>
-                <select
-                  id="assigned-leads-agent-filter"
-                  value={selectedLeadsAgentValue}
-                  onChange={(e) => handleLeadsAgentFilterChange(e.target.value)}
-                  aria-label="Filter assigned leads by agent"
-                  className="flex-1 sm:flex-initial min-w-0 max-w-full sm:max-w-[200px] h-11 sm:h-7 px-2.5 text-base sm:text-[11px] font-medium rounded-lg outline-none cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-[var(--text-primary)]"
-                  style={{
-                    background: selectedLeadsAgentValue !== 'all' ? 'var(--bg-selected)' : 'var(--bg-card)',
-                    border: '1px solid var(--border-input)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <option value="all">All agents ({assignedLeadsAgentPool.total})</option>
-                  {assignedLeadsAgentPool.options.map((opt) => (
-                    <option key={opt.name} value={opt.name}>
-                      {opt.name} ({opt.count})
-                    </option>
-                  ))}
-                </select>
-                {selectedLeadsAgentValue !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => handleLeadsAgentFilterChange('all')}
-                    aria-label="Clear agent filter"
-                    title="Show all agents"
-                    className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-7 sm:w-7 flex items-center justify-center rounded-lg cursor-pointer transition-colors hover:opacity-80 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-primary)]"
-                    style={{
-                      background: 'var(--bg-pill)',
-                      border: '1px solid var(--border-input)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            {(effectiveMainTab === 'timeline' || effectiveMainTab === 'leads') && (
-              <div className="relative w-full sm:w-56 max-w-full min-w-0">
-                <Search
-                  className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-                <input
-                  type="text"
-                  value={activitySearch}
-                  onChange={(e) => handleActivitySearchChange(e.target.value)}
-                  placeholder={
-                    effectiveMainTab === 'timeline'
-                      ? isAllAgents
-                        ? 'Search event, lead, staff...'
-                        : 'Search event, lead...'
-                      : isAllAgents && selectedLeadsAgentValue === 'all'
-                      ? 'Search lead, phone, staff...'
-                      : 'Search lead, phone...'
-                  }
-                  className="w-full h-[28px] pl-8 pr-6 text-[11px] rounded-[7px] outline-none transition-colors"
+                  onClick={() => handleLeadsAgentFilterChange('all')}
+                  aria-label="Clear agent filter"
+                  title="Show all agents"
+                  className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 sm:h-[36px] sm:w-[36px] flex items-center justify-center rounded-xl cursor-pointer transition-colors hover:opacity-80 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
                   style={{
                     background: 'var(--bg-card)',
                     border: '1px solid var(--border-input)',
-                    color: 'var(--text-primary)',
+                    color: 'var(--text-secondary)',
                   }}
-                />
-                {activitySearch && (
-                  <button
-                    type="button"
-                    onClick={() => handleActivitySearchChange('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Search Bar (right next to the filter, flexes to stay on the same line) */}
+          {(effectiveMainTab === 'timeline' || effectiveMainTab === 'leads') && (
+            <div className="relative w-full sm:flex-1 sm:min-w-[145px] sm:max-w-[240px] max-w-full min-w-0">
+              <Search
+                className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="text"
+                value={activitySearch}
+                onChange={(e) => handleActivitySearchChange(e.target.value)}
+                placeholder={
+                  effectiveMainTab === 'timeline'
+                    ? isAllAgents
+                      ? 'Search event, lead, staff...'
+                      : 'Search event, lead...'
+                    : isAllAgents && selectedLeadsAgentValue === 'all'
+                      ? 'Search lead, phone, staff...'
+                      : 'Search lead, phone...'
+                }
+                aria-label={effectiveMainTab === 'timeline' ? 'Search timeline events' : 'Search assigned leads'}
+                className="w-full h-[40px] sm:h-[36px] pl-9 pr-8 text-base sm:text-[12px] rounded-xl outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                style={{
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-input)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              {activitySearch && (
+                <button
+                  type="button"
+                  onClick={() => handleActivitySearchChange('')}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded cursor-pointer hover:opacity-75"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* ── Content Body (Full Width: Timeline Stream OR Conversion Funnel OR Assigned Leads) ── */}
@@ -3416,37 +3182,37 @@ function TeamActivitiesPageInner() {
           {loading ? (
             <TimelineSkeleton />
           ) : effectiveMainTab === 'timeline' ? (
-                groupedActivities.length === 0 ? (
-                  <div
-                    className="w-full rounded-2xl p-12 text-center"
-                    style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}
+            groupedActivities.length === 0 ? (
+              <div
+                className="w-full rounded-2xl p-12 text-center"
+                style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}
+              >
+                <div
+                  className="w-10 h-10 rounded-full flex items-center justify-center mx-auto mb-3"
+                  style={{ background: 'var(--bg-pill)', color: 'var(--text-muted)' }}
+                >
+                  <Clock className="w-5 h-5" />
+                </div>
+                <p className="text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                  No activities recorded
+                </p>
+                <p className="text-[12px] mt-1" style={{ color: 'var(--text-secondary)' }}>
+                  No actions recorded for {isAllAgents ? 'the team' : selectedStaffObj?.name || effectiveAgent || 'this staff member'} in {periodDescription}.
+                </p>
+                {filterMode !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={goAllTime}
+                    className="mt-4 text-[11px] font-semibold px-3 py-1.5 rounded-[6px] cursor-pointer inline-flex items-center gap-1"
+                    style={{ background: 'var(--bg-pill)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
                   >
-                    <div
-                      className="w-10 h-10 rounded-full flex items-center justify-center mx-auto mb-3"
-                      style={{ background: 'var(--bg-pill)', color: 'var(--text-muted)' }}
-                    >
-                      <Clock className="w-5 h-5" />
-                    </div>
-                    <p className="text-[14px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                      No activities recorded
-                    </p>
-                    <p className="text-[12px] mt-1" style={{ color: 'var(--text-secondary)' }}>
-                      No actions recorded for {isAllAgents ? 'the team' : selectedStaffObj?.name || effectiveAgent || 'this staff member'} in {periodDescription}.
-                    </p>
-                    {filterMode !== 'all' && (
-                      <button
-                        type="button"
-                        onClick={goAllTime}
-                        className="mt-4 text-[11px] font-semibold px-3 py-1.5 rounded-[6px] cursor-pointer inline-flex items-center gap-1"
-                        style={{ background: 'var(--bg-pill)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
-                      >
-                        View All Time Operations
-                      </button>
-                    )}
-                  </div>
-                ) : feedViewStyle === 'timeline' ? (
-                  /* ── 1. TIMELINE FEED: Incremental Windowed Stream ── */
-                  <div className="w-full space-y-8">
+                    View All Time Operations
+                  </button>
+                )}
+              </div>
+            ) : (
+              /* ── TIMELINE FEED: Incremental Windowed Stream ── */
+              <div className="w-full space-y-8">
                 {groupedActivities.map((group) => (
                   <div key={group.dateKey}>
                     {/* Day Group Header */}
@@ -3482,76 +3248,6 @@ function TeamActivitiesPageInner() {
                 <div
                   ref={timelineSentinelRef}
                   className="pt-2 pb-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px]"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  <span>
-                    Showing {displayedActivities.length} of {visibleTimelineRefs.length}{' '}
-                    {visibleTimelineRefs.length === 1 ? 'event' : 'events'}
-                  </span>
-                  {hasMoreTimeline && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVisibleTimelineCount((prev) =>
-                          Math.min(prev + TIMELINE_BATCH_SIZE, visibleTimelineRefs.length)
-                        )
-                      }
-                      className="h-8 px-3.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
-                      style={{
-                        background: 'var(--bg-card)',
-                        border: '1px solid var(--border-input)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      Show {Math.min(TIMELINE_BATCH_SIZE, visibleTimelineRefs.length - visibleTimelineCount)} more (
-                      {visibleTimelineRefs.length - visibleTimelineCount} remaining)
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              /* ── 2. COMPACT STREAM: Borderless, High-Density Scanning View (Full Width) ── */
-              <div className="w-full space-y-4">
-                <div
-                  className="w-full rounded-xl overflow-hidden shadow-xs"
-                  style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}
-                >
-                  {groupedActivities.map((group, groupIdx) => (
-                    <div key={group.dateKey}>
-                      {/* Compact Section Divider */}
-                      <div
-                        className="px-4 py-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider"
-                        style={{
-                          background: 'var(--bg-table-header)',
-                          color: 'var(--text-secondary)',
-                          borderTop: groupIdx > 0 ? '1px solid var(--border-main)' : undefined,
-                        }}
-                      >
-                        <span>{group.label}</span>
-                        <span className="font-normal" style={{ color: 'var(--text-muted)' }}>
-                          {group.items.length} events
-                        </span>
-                      </div>
-
-                      <div className="divide-y" style={{ borderColor: 'var(--border-main)' }}>
-                        {group.items.map((act) => (
-                          <CompactEventRow
-                            key={act.id}
-                            act={act}
-                            showActor={isAllAgents}
-                            onOpenChat={handleOpenChatWithPreserve}
-                            onOpenSource={handleOpenTimelineSource}
-                            onSelectAgent={handleSelectAgent}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div
-                  ref={timelineSentinelRef}
-                  className="pb-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px]"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <span>
@@ -4207,55 +3903,55 @@ function TeamActivitiesPageInner() {
                             otherRolesFunnel.attended > 0 ||
                             otherRolesFunnel.enrolled > 0 ||
                             otherRolesFunnel.cash > 0) && (
-                            <div className="p-3.5 space-y-1.5" style={{ background: 'var(--bg-table-alt)' }}>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[13px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                                  Other Roles (Director / Finance)
-                                </span>
-                                <span
-                                  className="text-[10px] font-medium px-2 py-0.5 rounded-full"
-                                  style={{ background: 'var(--bg-pill)', color: 'var(--text-muted)' }}
-                                >
-                                  Non-Admissions actor
-                                </span>
+                              <div className="p-3.5 space-y-1.5" style={{ background: 'var(--bg-table-alt)' }}>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[13px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                                    Other Roles (Director / Finance)
+                                  </span>
+                                  <span
+                                    className="text-[10px] font-medium px-2 py-0.5 rounded-full"
+                                    style={{ background: 'var(--bg-pill)', color: 'var(--text-muted)' }}
+                                  >
+                                    Non-Admissions actor
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                                  <span>
+                                    {otherRolesFunnel.leads} leads · {otherRolesFunnel.booked} booked · {otherRolesFunnel.attended} attended · {otherRolesFunnel.enrolled} enrolled
+                                  </span>
+                                  <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                                    {otherRolesFunnel.cash.toLocaleString()} SAR
+                                  </span>
+                                </div>
                               </div>
-                              <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                                <span>
-                                  {otherRolesFunnel.leads} leads · {otherRolesFunnel.booked} booked · {otherRolesFunnel.attended} attended · {otherRolesFunnel.enrolled} enrolled
-                                </span>
-                                <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                                  {otherRolesFunnel.cash.toLocaleString()} SAR
-                                </span>
-                              </div>
-                            </div>
-                          )}
+                            )}
                           {(funnelCohort.unassigned.leads > 0 ||
                             funnelCohort.unassigned.booked > 0 ||
                             funnelCohort.unassigned.attended > 0 ||
                             funnelCohort.unassigned.enrolled > 0 ||
                             funnelCohort.unassigned.cash > 0) && (
-                            <div className="p-3.5 space-y-1.5" style={{ background: 'var(--bg-table-alt)' }}>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-[13px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                                  Unassigned / Unattributed
-                                </span>
-                                <span
-                                  className="text-[10px] font-medium px-2 py-0.5 rounded-full"
-                                  style={{ background: 'var(--bg-pill)', color: 'var(--text-muted)' }}
-                                >
-                                  No staff actor
-                                </span>
+                              <div className="p-3.5 space-y-1.5" style={{ background: 'var(--bg-table-alt)' }}>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[13px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                                    Unassigned / Unattributed
+                                  </span>
+                                  <span
+                                    className="text-[10px] font-medium px-2 py-0.5 rounded-full"
+                                    style={{ background: 'var(--bg-pill)', color: 'var(--text-muted)' }}
+                                  >
+                                    No staff actor
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                                  <span>
+                                    {funnelCohort.unassigned.leads} leads · {funnelCohort.unassigned.booked} booked · {funnelCohort.unassigned.attended} attended · {funnelCohort.unassigned.enrolled} enrolled
+                                  </span>
+                                  <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                                    {funnelCohort.unassigned.cash.toLocaleString()} SAR
+                                  </span>
+                                </div>
                               </div>
-                              <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                                <span>
-                                  {funnelCohort.unassigned.leads} leads · {funnelCohort.unassigned.booked} booked · {funnelCohort.unassigned.attended} attended · {funnelCohort.unassigned.enrolled} enrolled
-                                </span>
-                                <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                                  {funnelCohort.unassigned.cash.toLocaleString()} SAR
-                                </span>
-                              </div>
-                            </div>
-                          )}
+                            )}
                         </div>
 
                         <div className="hidden sm:block overflow-x-auto w-full" style={{ WebkitOverflowScrolling: 'touch' }}>
@@ -4469,81 +4165,81 @@ function TeamActivitiesPageInner() {
                                 otherRolesFunnel.attended > 0 ||
                                 otherRolesFunnel.enrolled > 0 ||
                                 otherRolesFunnel.cash > 0) && (
-                                <tr
-                                  style={{
-                                    borderBottom: '1px solid var(--border-main)',
-                                    background: 'var(--bg-table-alt)',
-                                  }}
-                                >
-                                  <td className="py-2.5 px-4">
-                                    <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
-                                      Other Roles (Director / Finance)
-                                    </span>
-                                  </td>
-                                  <td className="py-2.5 px-3">
-                                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>—</span>
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {otherRolesFunnel.leads.toLocaleString()}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {otherRolesFunnel.booked.toLocaleString()}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {otherRolesFunnel.attended.toLocaleString()}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {otherRolesFunnel.enrolled.toLocaleString()}
-                                  </td>
-                                  <td className="py-2.5 px-4 text-right font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {otherRolesFunnel.cash.toLocaleString()}
-                                  </td>
-                                </tr>
-                              )}
+                                  <tr
+                                    style={{
+                                      borderBottom: '1px solid var(--border-main)',
+                                      background: 'var(--bg-table-alt)',
+                                    }}
+                                  >
+                                    <td className="py-2.5 px-4">
+                                      <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                        Other Roles (Director / Finance)
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-3">
+                                      <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>—</span>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {otherRolesFunnel.leads.toLocaleString()}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {otherRolesFunnel.booked.toLocaleString()}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {otherRolesFunnel.attended.toLocaleString()}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {otherRolesFunnel.enrolled.toLocaleString()}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {otherRolesFunnel.cash.toLocaleString()}
+                                    </td>
+                                  </tr>
+                                )}
                               {(funnelCohort.unassigned.leads > 0 ||
                                 funnelCohort.unassigned.booked > 0 ||
                                 funnelCohort.unassigned.attended > 0 ||
                                 funnelCohort.unassigned.enrolled > 0 ||
                                 funnelCohort.unassigned.cash > 0) && (
-                                <tr
-                                  style={{
-                                    borderBottom: '1px solid var(--border-main)',
-                                    background: 'var(--bg-table-alt)',
-                                  }}
-                                >
-                                  <td className="py-2.5 px-4">
-                                    <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
-                                      Unassigned / Unattributed
-                                    </span>
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right">
-                                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>—</span>
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {funnelCohort.unassigned.leads.toLocaleString()}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {funnelCohort.unassigned.booked.toLocaleString()}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {funnelCohort.unassigned.attended.toLocaleString()}
-                                  </td>
-                                  <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {funnelCohort.unassigned.enrolled.toLocaleString()}
-                                  </td>
-                                  <td className="py-2.5 px-4 text-right font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                                    {funnelCohort.unassigned.cash.toLocaleString()}
-                                  </td>
-                                </tr>
-                              )}
+                                  <tr
+                                    style={{
+                                      borderBottom: '1px solid var(--border-main)',
+                                      background: 'var(--bg-table-alt)',
+                                    }}
+                                  >
+                                    <td className="py-2.5 px-4">
+                                      <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                        Unassigned / Unattributed
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right">
+                                      <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>—</span>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>—</td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {funnelCohort.unassigned.leads.toLocaleString()}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {funnelCohort.unassigned.booked.toLocaleString()}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {funnelCohort.unassigned.attended.toLocaleString()}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {funnelCohort.unassigned.enrolled.toLocaleString()}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                      {funnelCohort.unassigned.cash.toLocaleString()}
+                                    </td>
+                                  </tr>
+                                )}
                             </tbody>
                             <tfoot
                               className="text-[11px] font-bold"

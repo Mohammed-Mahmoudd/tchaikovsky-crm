@@ -28,7 +28,12 @@ import {
   Calendar,
   X,
   MessageSquare,
+  Search,
+  ArrowDown,
+  ArrowUp,
 } from 'lucide-react';
+
+type CampaignSortKey = 'leads' | 'booked' | 'attended' | 'enrolled' | 'cashIn' | 'rate' | 'unqualified';
 
 type CampaignStats = {
   campaign: string;
@@ -137,6 +142,19 @@ export default function ReportsPage() {
   // Filter state: 'all' | 'day' | 'week'
   const [filterMode, setFilterMode] = useState<'all' | 'day' | 'week'>('all');
   const [currentDate, setCurrentDate] = useState<Date>(() => getDayStart(new Date()));
+  const [campaignSearch, setCampaignSearch] = useState<string>('');
+  const [campaignSort, setCampaignSort] = useState<{ key: CampaignSortKey; dir: 'asc' | 'desc' }>({
+    key: 'leads',
+    dir: 'desc',
+  });
+
+  const handleToggleCampaignSort = (key: CampaignSortKey) => {
+    setCampaignSort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' }
+        : { key, dir: 'desc' }
+    );
+  };
 
   const todayStart = useMemo(() => getDayStart(new Date()), []);
   const yesterdayStart = useMemo(() => addDays(todayStart, -1), [todayStart]);
@@ -431,6 +449,23 @@ export default function ReportsPage() {
     };
   }, [conversations, filterMode, dayStart, dayEnd, weekStart, weekEnd]);
 
+  const visibleCampaignRows = useMemo(() => {
+    const q = campaignSearch.trim().toLowerCase();
+    const filtered = q
+      ? campaignRows.filter((row) => row.campaign.toLowerCase().includes(q))
+      : campaignRows;
+    const sorted = [...filtered].sort((a, b) => {
+      const aRate = a.leads > 0 ? a.enrolled / a.leads : 0;
+      const bRate = b.leads > 0 ? b.enrolled / b.leads : 0;
+      const aVal = campaignSort.key === 'rate' ? aRate : a[campaignSort.key];
+      const bVal = campaignSort.key === 'rate' ? bRate : b[campaignSort.key];
+      const diff = aVal - bVal;
+      if (diff !== 0) return campaignSort.dir === 'desc' ? -diff : diff;
+      return b.leads - a.leads;
+    });
+    return sorted;
+  }, [campaignRows, campaignSearch, campaignSort]);
+
   const periodBadgeLabel = useMemo(() => {
     if (filterMode === 'day') {
       if (isToday) return 'Today';
@@ -466,7 +501,7 @@ export default function ReportsPage() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-[15px] font-bold leading-none mb-0.5" style={{ color: 'var(--text-primary)' }}>
-              Reports & Analytics
+              Admissions Report
             </h1>
             {periodBadgeLabel && (
               <span
@@ -659,121 +694,299 @@ export default function ReportsPage() {
           />
         </div>
 
-        {/* Lead Arrival Heatmap */}
-        <LeadArrivalHeatmap
-          data={heatmapData}
-          filterMode={filterMode}
-          periodDescription={periodDescription}
-          loading={loading}
-          onOpenChat={openChat}
-          onViewAllTime={goAllTime}
-        />
-
-        {/* Campaign Breakdown Table */}
-        <div className="rounded-xl overflow-hidden shadow-sm mb-6" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}>
-          <div className="overflow-x-auto w-full" style={{ WebkitOverflowScrolling: 'touch' }}>
-            {campaignRows.length === 0 ? (
-              <div className="p-8 text-center">
-                <p className="text-[13px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  {loading
-                    ? "Calculating metrics..."
-                    : filterMode !== 'all'
-                      ? `No conversation campaign data recorded for ${periodDescription}.`
-                      : "No conversation campaign data recorded yet."}
-                </p>
-                {!loading && filterMode !== 'all' && (
-                  <button
-                    onClick={goAllTime}
-                    className="mt-3 text-[11px] font-semibold px-3 py-1.5 rounded-[6px] transition-colors cursor-pointer"
-                    style={{ background: 'var(--bg-pill)', border: '1px solid var(--border-input)', color: '#0066FF' }}
-                  >
-                    View All Time Data
-                  </button>
-                )}
+        {/* Main Analytical Row: Full Campaigns Table (Left) + Normal-Height Sticky Timing Card (Right) */}
+        <section
+          aria-label="Campaign breakdown and lead timing"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start mb-6"
+        >
+          {/* Campaign Breakdown Card */}
+          <article
+            aria-label="Campaign performance breakdown"
+            className="lg:col-span-7 xl:col-span-8 rounded-xl flex flex-col min-w-0 overflow-hidden"
+            style={{
+              background: 'var(--bg-card)',
+              border: '1px solid var(--border-main)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            {/* Card Header: Title + Count + Compact Search */}
+            <div
+              className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0"
+              style={{ borderBottom: '1px solid var(--border-main)' }}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <h2
+                  className="text-[13px] font-bold tracking-tight truncate"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  Campaign performance
+                </h2>
+                <span
+                  className="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full text-[10px] font-semibold tabular-nums shrink-0"
+                  style={{
+                    background: 'var(--bg-pill)',
+                    border: '1px solid var(--border-main)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {visibleCampaignRows.length}
+                </span>
               </div>
-            ) : (
-              <>
-                {/* Mobile Campaign Cards (< md) */}
-                <div className="md:hidden divide-y divide-[var(--border-main)]">
-                  {campaignRows.map((c) => {
-                    const convPct = c.leads > 0 ? `${Math.round((c.enrolled / c.leads) * 100)}%` : '0%';
-                    return (
-                      <div key={c.campaign} className="p-3.5 space-y-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="text-[13px] font-semibold break-words min-w-0 flex-1" style={{ color: 'var(--text-primary)' }}>
-                            {c.campaign}
-                          </p>
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 text-blue-500" style={{ background: 'var(--bg-pill)' }}>
-                            {convPct}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-3 gap-2 text-[11px]">
-                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
-                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Leads</p>
-                            <p className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{c.leads}</p>
-                          </div>
-                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
-                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Booked</p>
-                            <p className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{c.booked}</p>
-                          </div>
-                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
-                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Attended</p>
-                            <p className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{c.attended}</p>
-                          </div>
-                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
-                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Converted</p>
-                            <p className="font-bold tabular-nums text-emerald-500">{c.enrolled}</p>
-                          </div>
-                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
-                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Cash In</p>
-                            <p className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{c.cashIn.toLocaleString()}</p>
-                          </div>
-                          <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
-                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Lost</p>
-                            <p className="font-medium tabular-nums" style={{ color: 'var(--text-secondary)' }}>{c.unqualified}</p>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
 
-                {/* Desktop Table (md+) */}
-                <table className="hidden md:table w-full text-left min-w-[720px]">
-                <thead>
-                  <tr className="text-[10px] uppercase tracking-widest font-bold" style={{ background: 'var(--bg-table-header)', color: 'var(--text-secondary)' }}>
-                    <th className="py-2.5 px-4">Campaign</th>
-                    <th className="py-2.5 px-4 text-right">Leads</th>
-                    <th className="py-2.5 px-4 text-right">Booked</th>
-                    <th className="py-2.5 px-4 text-right">Attended</th>
-                    <th className="py-2.5 px-4 text-right">Converted</th>
-                    <th className="py-2.5 px-4 text-right">Cash In</th>
-                    <th className="py-2.5 px-4 text-right">Lead → Conv</th>
-                    <th className="py-2.5 px-4 text-right">Lost / Unqualified</th>
-                  </tr>
-                </thead>
-                <tbody className="text-[12px] divide-y divide-[var(--border-main)]" style={{ color: 'var(--text-primary)' }}>
-                  {campaignRows.map((c, idx) => {
-                    const convPct = c.leads > 0 ? `${Math.round((c.enrolled / c.leads) * 100)}%` : '0%';
-                    return (
-                      <tr key={c.campaign} style={{ background: idx % 2 === 0 ? 'transparent' : 'var(--bg-card)' }}>
-                        <td className="py-3 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>{c.campaign}</td>
-                        <td className="py-3 px-4 text-right font-medium" style={{ color: 'var(--text-secondary)' }}>{c.leads}</td>
-                        <td className="py-3 px-4 text-right" style={{ color: 'var(--text-secondary)' }}>{c.booked}</td>
-                        <td className="py-3 px-4 text-right" style={{ color: 'var(--text-secondary)' }}>{c.attended}</td>
-                        <td className="py-3 px-4 text-right font-bold text-emerald-500">{c.enrolled}</td>
-                        <td className="py-3 px-4 text-right font-semibold text-emerald-600 dark:text-emerald-400">{c.cashIn.toLocaleString()}</td>
-                        <td className="py-3 px-4 text-right font-medium text-blue-500">{convPct}</td>
-                        <td className="py-3 px-4 text-right" style={{ color: 'var(--text-muted)' }}>{c.unqualified}</td>
+              {campaignRows.length > 0 && (
+                <div className="relative w-full sm:w-56 max-w-full min-w-0 shrink-0">
+                  <Search
+                    className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    value={campaignSearch}
+                    onChange={(e) => setCampaignSearch(e.target.value)}
+                    placeholder="Filter campaigns..."
+                    aria-label="Filter campaigns"
+                    className="w-full h-[38px] sm:h-[28px] pl-8 pr-7 text-base sm:text-[11px] rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                    style={{
+                      background: 'var(--bg-pill)',
+                      border: '1px solid var(--border-input)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  {campaignSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setCampaignSearch('')}
+                      aria-label="Clear campaign filter"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded cursor-pointer hover:opacity-75"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Table / Mobile Cards Body */}
+            <div className="overflow-x-auto w-full" style={{ WebkitOverflowScrolling: 'touch' }}>
+              {campaignRows.length === 0 ? (
+                <div className="h-full min-h-[240px] p-8 flex flex-col items-center justify-center text-center">
+                  <p className="text-[13px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    {loading
+                      ? "Calculating metrics..."
+                      : filterMode !== 'all'
+                        ? `No conversation campaign data recorded for ${periodDescription}.`
+                        : "No conversation campaign data recorded yet."}
+                  </p>
+                  {!loading && filterMode !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={goAllTime}
+                      className="mt-3 text-[11px] font-semibold px-3 py-1.5 rounded-[6px] transition-colors cursor-pointer"
+                      style={{ background: 'var(--bg-pill)', border: '1px solid var(--border-input)', color: 'var(--bg-banner)' }}
+                    >
+                      View All Time Data
+                    </button>
+                  )}
+                </div>
+              ) : visibleCampaignRows.length === 0 ? (
+                <div className="h-full min-h-[200px] p-8 flex flex-col items-center justify-center text-center">
+                  <p className="text-[12px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    No campaigns match &ldquo;{campaignSearch.trim()}&rdquo;.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCampaignSearch('')}
+                    className="mt-2.5 text-[11px] font-semibold px-3 py-1 rounded-md cursor-pointer"
+                    style={{ background: 'var(--bg-pill)', border: '1px solid var(--border-input)', color: 'var(--text-primary)' }}
+                  >
+                    Clear filter
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Mobile Campaign Cards (< md) */}
+                  <div className="md:hidden divide-y divide-[var(--border-main)]">
+                    {visibleCampaignRows.map((c) => {
+                      const convPct = c.leads > 0 ? `${Math.round((c.enrolled / c.leads) * 100)}%` : '0%';
+                      return (
+                        <div key={c.campaign} className="p-3.5 space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-[13px] font-semibold break-words min-w-0 flex-1" style={{ color: 'var(--text-primary)' }}>
+                              {c.campaign}
+                            </p>
+                            <span
+                              className="text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 tabular-nums"
+                              style={{ background: 'var(--bg-pill)', color: 'var(--bg-banner)' }}
+                            >
+                              {convPct}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 text-[11px]">
+                            <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Leads</p>
+                              <p className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{c.leads}</p>
+                            </div>
+                            <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Booked</p>
+                              <p className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{c.booked}</p>
+                            </div>
+                            <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Attended</p>
+                              <p className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>{c.attended}</p>
+                            </div>
+                            <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Converted</p>
+                              <p className="font-bold tabular-nums" style={{ color: 'var(--label-green-text)' }}>{c.enrolled}</p>
+                            </div>
+                            <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Cash In</p>
+                              <p className="font-semibold tabular-nums" style={{ color: 'var(--label-green-text)' }}>{c.cashIn.toLocaleString()}</p>
+                            </div>
+                            <div className="rounded-lg px-2.5 py-1.5" style={{ background: 'var(--bg-pill)' }}>
+                              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Lost</p>
+                              <p className="font-medium tabular-nums" style={{ color: 'var(--text-secondary)' }}>{c.unqualified}</p>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Table (md+) */}
+                  <table className="hidden md:table w-full text-left border-collapse">
+                    <thead>
+                      <tr
+                        className="text-[10px] uppercase tracking-wider font-bold"
+                        style={{
+                          background: 'var(--bg-table-header)',
+                          color: 'var(--text-secondary)',
+                          borderBottom: '1px solid var(--border-main)',
+                        }}
+                      >
+                        <th className="py-2.5 pl-4 pr-2">Campaign</th>
+                        {(
+                          [
+                            { key: 'leads', label: 'Leads', title: 'Total leads' },
+                            { key: 'booked', label: 'Booked', title: 'Auditions booked' },
+                            { key: 'attended', label: 'Attended', title: 'Auditions attended' },
+                            { key: 'enrolled', label: 'Conv.', title: 'Converted (Paid)' },
+                            { key: 'cashIn', label: 'Cash In', title: 'Cash collected (SAR)' },
+                            { key: 'rate', label: 'Rate', title: 'Lead to conversion rate' },
+                            { key: 'unqualified', label: 'Lost', title: 'Lost / Unqualified' },
+                          ] as const
+                        ).map((col, colIdx, arr) => {
+                          const active = campaignSort.key === col.key;
+                          const isLast = colIdx === arr.length - 1;
+                          return (
+                            <th
+                              key={col.key}
+                              className={`py-2.5 w-[1%] text-right whitespace-nowrap ${isLast ? 'pl-2 pr-4' : 'px-2'}`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCampaignSort(col.key)}
+                                title={`Sort by ${col.title}`}
+                                className="inline-flex items-center justify-end gap-1 cursor-pointer hover:opacity-80 focus-visible:outline-none focus-visible:underline"
+                                style={{ color: active ? 'var(--text-primary)' : 'var(--text-secondary)' }}
+                              >
+                                <span>{col.label}</span>
+                                {active &&
+                                  (campaignSort.dir === 'desc' ? (
+                                    <ArrowDown className="w-2.5 h-2.5 shrink-0" />
+                                  ) : (
+                                    <ArrowUp className="w-2.5 h-2.5 shrink-0" />
+                                  ))}
+                              </button>
+                            </th>
+                          );
+                        })}
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-              </>
+                    </thead>
+                    <tbody className="text-[12px] divide-y divide-[var(--border-main)]" style={{ color: 'var(--text-primary)' }}>
+                      {visibleCampaignRows.map((c) => {
+                        const convPct = c.leads > 0 ? `${Math.round((c.enrolled / c.leads) * 100)}%` : '0%';
+                        return (
+                          <tr
+                            key={c.campaign}
+                            className="transition-colors hover:bg-[var(--bg-hover)]"
+                          >
+                            <td className="py-2.5 pl-4 pr-2 font-semibold max-w-0">
+                              <span
+                                className="block truncate"
+                                title={c.campaign}
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {c.campaign}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-2 w-[1%] text-right font-medium tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                              {c.leads.toLocaleString()}
+                            </td>
+                            <td className="py-2.5 px-2 w-[1%] text-right tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                              {c.booked.toLocaleString()}
+                            </td>
+                            <td className="py-2.5 px-2 w-[1%] text-right tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                              {c.attended.toLocaleString()}
+                            </td>
+                            <td
+                              className="py-2.5 px-2 w-[1%] text-right font-bold tabular-nums whitespace-nowrap"
+                              style={{ color: c.enrolled > 0 ? 'var(--label-green-text)' : 'var(--text-muted)' }}
+                            >
+                              {c.enrolled.toLocaleString()}
+                            </td>
+                            <td
+                              className="py-2.5 px-2 w-[1%] text-right font-semibold tabular-nums whitespace-nowrap"
+                              style={{ color: c.cashIn > 0 ? 'var(--label-green-text)' : 'var(--text-muted)' }}
+                            >
+                              {c.cashIn.toLocaleString()}
+                            </td>
+                            <td
+                              className="py-2.5 px-2 w-[1%] text-right font-semibold tabular-nums whitespace-nowrap"
+                              style={{ color: c.enrolled > 0 ? 'var(--bg-banner)' : 'var(--text-muted)' }}
+                            >
+                              {convPct}
+                            </td>
+                            <td className="py-2.5 pl-2 pr-4 w-[1%] text-right tabular-nums whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+                              {c.unqualified.toLocaleString()}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </>
+              )}
+            </div>
+
+            {/* Matching Footer */}
+            {campaignRows.length > 0 && (
+              <div
+                className="mt-auto px-4 py-2 flex items-center justify-between gap-2 text-[10px] min-h-[24px] shrink-0 tabular-nums"
+                style={{ borderTop: '1px solid var(--border-main)', color: 'var(--text-secondary)' }}
+              >
+                <span className="truncate">
+                  {campaignSearch.trim()
+                    ? `Showing ${visibleCampaignRows.length} of ${campaignRows.length} campaigns`
+                    : `${campaignRows.length} ${campaignRows.length === 1 ? 'campaign' : 'campaigns'}`}
+                </span>
+                <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+                  {totalLeads.toLocaleString()} leads · {enrolled.toLocaleString()} conv · {totalCashIn.toLocaleString()} SAR
+                </span>
+              </div>
             )}
-          </div>
-        </div>
+          </article>
+
+          <LeadArrivalHeatmap
+            data={heatmapData}
+            filterMode={filterMode}
+            periodDescription={periodDescription}
+            loading={loading}
+            onOpenChat={openChat}
+            onViewAllTime={goAllTime}
+            className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-0"
+          />
+        </section>
       </div>
 
       {/* Auditions Booked Breakdown Modal */}

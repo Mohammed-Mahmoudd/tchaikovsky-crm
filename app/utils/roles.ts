@@ -18,7 +18,37 @@ export type Role =
 
 export type InboxScope = "admissions" | "operation" | "finance";
 
-export type TeamActivityGroup = "admissions" | "operation" | "other";
+export type WorkspaceKey = "admissions" | "operation" | "finance";
+
+export interface WorkspaceDefinition {
+  key: WorkspaceKey;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const WORKSPACE_DEFINITIONS: ReadonlyArray<WorkspaceDefinition> = [
+  {
+    key: "admissions",
+    label: "Admissions",
+    shortLabel: "Admissions",
+    description: "Leads, auditions, pipeline, and enrollment",
+  },
+  {
+    key: "operation",
+    label: "Operations",
+    shortLabel: "Operations",
+    description: "Existing students, sessions, and tasks",
+  },
+  {
+    key: "finance",
+    label: "Finance",
+    shortLabel: "Finance",
+    description: "Payment checks, receivables, and revenue",
+  },
+];
+
+export type TeamActivityGroup = "admissions" | "operation" | "finance" | "other";
 
 export interface TeamActivityGroupOption {
   id: TeamActivityGroup;
@@ -34,36 +64,45 @@ export const TEAM_ACTIVITY_GROUP_OPTIONS: ReadonlyArray<TeamActivityGroupOption>
   },
   {
     id: "operation",
-    label: "Operation",
-    description: "Operation team CRM online time and screen activity",
+    label: "Operations",
+    description: "Operations team inbox SLA, tasks, and online activity",
+  },
+  {
+    id: "finance",
+    label: "Finance",
+    description: "Finance team verification SLA, inbox replies, and activity",
   },
   {
     id: "other",
     label: "Other Roles",
-    description: "Enrollment Director, Finance, and Marketing",
+    description: "Enrollment Director and Marketing",
   },
 ];
 
 export type PageAccessKey =
   | "inbox_admissions"
-  | "inbox_operation"
-  | "inbox_finance"
   | "auditions"
   | "pipeline"
   | "leads"
   | "follow_ups"
-  | "operations_overview"
-  | "tasks"
-  | "payments"
   | "reports"
-  | "team_activities";
+  | "team_activities"
+  | "inbox_operation"
+  | "tasks"
+  | "operations_reports"
+  | "operations_team"
+  | "inbox_finance"
+  | "payments"
+  | "finance_reports"
+  | "finance_team";
 
-export type PageAccessGroup = "Inbox" | "Leads Management" | "Student Management" | "Reports";
+export type PageAccessGroup = "Admissions" | "Operations" | "Finance";
 
 export interface PageAccessDefinition {
   key: PageAccessKey;
   label: string;
   group: PageAccessGroup;
+  workspace: WorkspaceKey;
   route: string;
   description: string;
 }
@@ -111,89 +150,130 @@ export const CONFIGURABLE_ROLES: ReadonlyArray<ConfigurableRole> = [
 ];
 
 export const PAGE_ACCESS_CATALOG: ReadonlyArray<PageAccessDefinition> = [
+  // Admissions workspace
   {
     key: "inbox_admissions",
     label: "Admission Inbox",
-    group: "Inbox",
+    group: "Admissions",
+    workspace: "admissions",
     route: "/",
     description: "Messenger, Instagram, and Admissions WhatsApp chats",
   },
   {
-    key: "inbox_operation",
-    label: "Operation Inbox",
-    group: "Inbox",
-    route: "/operation-inbox",
-    description: "Dedicated Operation WhatsApp chats and groups",
-  },
-  {
-    key: "inbox_finance",
-    label: "Finance Inbox",
-    group: "Inbox",
-    route: "/finance-inbox",
-    description: "Dedicated Finance WhatsApp chats and finance labels",
-  },
-  {
     key: "auditions",
     label: "Auditions",
-    group: "Leads Management",
+    group: "Admissions",
+    workspace: "admissions",
     route: "/auditions",
     description: "Audition calendar, attendance, and outcomes",
   },
   {
     key: "pipeline",
     label: "Pipeline",
-    group: "Leads Management",
+    group: "Admissions",
+    workspace: "admissions",
     route: "/pipeline",
     description: "Lead stages board and conversions",
   },
   {
     key: "leads",
     label: "Leads",
-    group: "Leads Management",
+    group: "Admissions",
+    workspace: "admissions",
     route: "/leads",
     description: "Full leads table, filters, and manual lead entry",
   },
   {
     key: "follow_ups",
     label: "Follow-ups",
-    group: "Leads Management",
+    group: "Admissions",
+    workspace: "admissions",
     route: "/follow-ups",
     description: "Scheduled callbacks, joining later, and pending follow-ups",
   },
   {
-    key: "operations_overview",
-    label: "Overview",
-    group: "Student Management",
-    route: "/operations",
-    description: "School-wide active students, session health, waiting replies, and team load",
+    key: "reports",
+    label: "Admissions Report",
+    group: "Admissions",
+    workspace: "admissions",
+    route: "/reports",
+    description: "Lead funnel, arrival heatmap, campaign ROI, and new enrollment cash",
+  },
+  {
+    key: "team_activities",
+    label: "Admissions Team KPIs",
+    group: "Admissions",
+    workspace: "admissions",
+    route: "/team-performance",
+    description: "Admissions response SLA, funnel attribution, and live presence",
+  },
+
+  // Operations (Student Management) workspace — existing enrolled students, zero revenue
+  {
+    key: "inbox_operation",
+    label: "Operation Inbox",
+    group: "Operations",
+    workspace: "operation",
+    route: "/operation-inbox",
+    description: "Dedicated Operation WhatsApp student chats and parent/instructor groups",
   },
   {
     key: "tasks",
     label: "Tasks",
-    group: "Student Management",
+    group: "Operations",
+    workspace: "operation",
     route: "/tasks",
     description: "Operations team task board, personal tasks, and overdue tracking",
   },
   {
+    key: "operations_reports",
+    label: "Operations Report",
+    group: "Operations",
+    workspace: "operation",
+    route: "/operations/reports",
+    description: "Existing-student retention, session delivery trends, campus & instructor analytics",
+  },
+  {
+    key: "operations_team",
+    label: "Operations Team KPIs",
+    group: "Operations",
+    workspace: "operation",
+    route: "/operations/team",
+    description: "Operation Inbox reply SLA, task completion rate, and team presence",
+  },
+
+  // Finance workspace — payments, receivables & revenue
+  {
+    key: "inbox_finance",
+    label: "Finance Inbox",
+    group: "Finance",
+    workspace: "finance",
+    route: "/finance-inbox",
+    description: "Dedicated Finance WhatsApp chats and finance labels",
+  },
+  {
     key: "payments",
     label: "Payments",
-    group: "Student Management",
+    group: "Finance",
+    workspace: "finance",
     route: "/payments",
-    description: "Student payment verifications, receipts, and Finance confirmations",
+    description: "Student payment verification queue, receipts, and due/overdue tracking",
   },
   {
-    key: "reports",
-    label: "Reports",
-    group: "Reports",
-    route: "/reports",
-    description: "Revenue, funnel analytics, and campaign reports",
+    key: "finance_reports",
+    label: "Finance Report",
+    group: "Finance",
+    workspace: "finance",
+    route: "/finance/reports",
+    description: "Unified revenue (new enrollments + renewals), receivables exposure, and method split",
   },
   {
-    key: "team_activities",
-    label: "Team Activities",
-    group: "Reports",
-    route: "/team-performance",
-    description: "Team response times, SLA audit, and live presence",
+    key: "finance_team",
+    label: "Finance Team KPIs",
+    group: "Finance",
+    workspace: "finance",
+    route: "/finance/team",
+    description: "Payment verification turnaround SLA, Finance Inbox reply SLA, and presence",
   },
 ];
 
@@ -226,7 +306,7 @@ export const DEFAULT_ROLE_PAGES: Readonly<Record<CanonicalRole, ReadonlyArray<Pa
   ],
   operation: ["inbox_operation", "tasks"],
   enrollment_director: ["auditions"],
-  finance: ["inbox_finance", "payments", "pipeline", "reports"],
+  finance: ["inbox_finance", "payments", "finance_reports"],
   marketing: [
     "inbox_admissions",
     "auditions",
@@ -350,11 +430,20 @@ export function getPageKeyForPath(pathname: string): PageAccessKey | "agent" | n
   if (pathname === "/pipeline" || pathname.startsWith("/pipeline/")) return "pipeline";
   if (pathname === "/leads" || pathname.startsWith("/leads/")) return "leads";
   if (pathname === "/follow-ups" || pathname.startsWith("/follow-ups/")) return "follow_ups";
-  if (pathname === "/operations" || pathname.startsWith("/operations/")) {
-    return "operations_overview";
+  if (pathname === "/operations/reports" || pathname.startsWith("/operations/reports/")) {
+    return "operations_reports";
+  }
+  if (pathname === "/operations/team" || pathname.startsWith("/operations/team/")) {
+    return "operations_team";
   }
   if (pathname === "/tasks" || pathname.startsWith("/tasks/")) return "tasks";
   if (pathname === "/payments" || pathname.startsWith("/payments/")) return "payments";
+  if (pathname === "/finance/reports" || pathname.startsWith("/finance/reports/")) {
+    return "finance_reports";
+  }
+  if (pathname === "/finance/team" || pathname.startsWith("/finance/team/")) {
+    return "finance_team";
+  }
   if (pathname === "/reports" || pathname.startsWith("/reports/")) return "reports";
   if (pathname === "/team-performance" || pathname.startsWith("/team-performance/")) {
     return "team_activities";
@@ -432,7 +521,8 @@ export function normalizeTeamActivityGroup(raw?: string | null): TeamActivityGro
   if (typeof raw !== "string") return "admissions";
   const clean = raw.toLowerCase().trim();
   if (clean === "operation" || clean === "operations" || clean === "ops") return "operation";
-  if (clean === "other" || clean === "others" || clean === "other_roles" || clean === "director" || clean === "finance" || clean === "marketing") {
+  if (clean === "finance" || clean === "analyst") return "finance";
+  if (clean === "other" || clean === "others" || clean === "other_roles" || clean === "director" || clean === "marketing") {
     return "other";
   }
   return "admissions";
@@ -440,9 +530,10 @@ export function normalizeTeamActivityGroup(raw?: string | null): TeamActivityGro
 
 /**
  * Maps a CRM staff role to its Team Activities navigation group:
- * - `"admissions"`: Chairman, Admission (Advanced), Admission Officer (default view)
- * - `"operation"`: Operation team
- * - `"other"`: Enrollment Director, Finance, Marketing
+ * - `"admissions"`: Chairman, Admission (Advanced), Admission Officer
+ * - `"operation"`: Operations team
+ * - `"finance"`: Finance team
+ * - `"other"`: Enrollment Director, Marketing
  */
 export function getTeamActivityGroupForRole(role?: string | null): TeamActivityGroup {
   const norm = normalizeRole(role);
@@ -451,6 +542,9 @@ export function getTeamActivityGroupForRole(role?: string | null): TeamActivityG
   }
   if (norm === "operation") {
     return "operation";
+  }
+  if (norm === "finance") {
+    return "finance";
   }
   return "other";
 }
@@ -487,8 +581,20 @@ export function canAccessConversationInboxData(
   const norm = extractRole(subject);
   if (norm === "chairman") return true;
   const pages = getEffectivePagesForUser(subject);
-  if (inbox === "operation") return pages.includes("inbox_operation");
-  if (inbox === "finance") return pages.includes("inbox_finance");
+  if (inbox === "operation") {
+    return (
+      pages.includes("inbox_operation") ||
+      pages.includes("operations_reports") ||
+      pages.includes("operations_team")
+    );
+  }
+  if (inbox === "finance") {
+    return (
+      pages.includes("inbox_finance") ||
+      pages.includes("finance_reports") ||
+      pages.includes("finance_team")
+    );
+  }
   return pages.some((p) => ADMISSIONS_DATA_PAGE_KEYS.has(p));
 }
 
@@ -579,6 +685,46 @@ export function canAccessRoute(subject: RoleOrUserSubject, pathname: string): bo
   const pageKey = getPageKeyForPath(pathname);
   if (pageKey === null) return true;
   return hasPageAccess(subject, pageKey);
+}
+
+/** Returns the workspace (`admissions` | `operation` | `finance`) owning a route, or null for neutral routes (`/settings`, `/profile`, `/login`). */
+export function getWorkspaceForPath(pathname: string): WorkspaceKey | null {
+  if (!pathname || pathname === "/login" || pathname === "/profile" || pathname === "/settings") {
+    return null;
+  }
+  const pageKey = getPageKeyForPath(pathname);
+  if (pageKey === "agent") return "admissions";
+  if (!pageKey) return null;
+  const def = PAGE_ACCESS_CATALOG.find((p) => p.key === pageKey);
+  return def ? def.workspace : null;
+}
+
+/** Returns ordered workspaces in which the user/role has at least one accessible page. */
+export function getAccessibleWorkspacesForUser(subject: RoleOrUserSubject): WorkspaceKey[] {
+  const norm = extractRole(subject);
+  if (norm === "chairman") return ["admissions", "operation", "finance"];
+  const pages = new Set(getEffectivePagesForUser(subject));
+  const out: WorkspaceKey[] = [];
+  for (const ws of WORKSPACE_DEFINITIONS) {
+    if (PAGE_ACCESS_CATALOG.some((p) => p.workspace === ws.key && pages.has(p.key))) {
+      out.push(ws.key);
+    }
+  }
+  return out;
+}
+
+/** Returns the primary landing route for a user inside a specific workspace, or null if inaccessible. */
+export function getDefaultRouteForWorkspace(
+  subject: RoleOrUserSubject,
+  workspace: WorkspaceKey
+): string | null {
+  const workspacePages = PAGE_ACCESS_CATALOG.filter((p) => p.workspace === workspace);
+  for (const page of workspacePages) {
+    if (canAccessRoute(subject, page.route)) {
+      return page.route;
+    }
+  }
+  return null;
 }
 
 /** Returns the default landing route for a role (without per-user overrides). */

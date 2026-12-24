@@ -170,25 +170,30 @@ describe("CRM roles & permissions", () => {
     );
   });
 
-  it("grants Finance role access to /finance-inbox alongside /pipeline and /reports while blocking Operation inbox", () => {
+  it("isolates Finance role to /finance-inbox, /payments, /finance/reports while blocking Admissions pipeline and Operation inbox", () => {
     assert.equal(isFinanceRole("finance"), true);
     assert.equal(isFinanceRole("analyst"), true);
     assert.equal(isFinanceRole("operation"), false);
     assert.equal(getDefaultRouteForRole("finance"), "/finance-inbox");
 
     assert.equal(canAccessRoute("finance", "/finance-inbox"), true);
-    assert.equal(canAccessRoute("finance", "/pipeline"), true);
-    assert.equal(canAccessRoute("finance", "/reports"), true);
+    assert.equal(canAccessRoute("finance", "/payments"), true);
+    assert.equal(canAccessRoute("finance", "/finance/reports"), true);
     assert.equal(canAccessRoute("finance", "/settings"), true);
     assert.equal(canAccessRoute("finance", "/profile"), true);
-    for (const forbidden of ["/", "/operation-inbox", "/leads", "/auditions", "/follow-ups", "/team-performance", "/agent"]) {
+    for (const forbidden of ["/", "/operation-inbox", "/operations/reports", "/operations/team", "/tasks", "/pipeline", "/leads", "/auditions", "/follow-ups", "/reports", "/team-performance", "/finance/team", "/agent"]) {
       assert.equal(canAccessRoute("finance", forbidden), false, `finance must not access ${forbidden}`);
     }
 
     for (const role of ["admission_officer", "admission_advanced", "marketing", "operation", "enrollment_director"]) {
       assert.equal(canAccessRoute(role, "/finance-inbox"), false, `${role} must not access /finance-inbox`);
+      assert.equal(canAccessRoute(role, "/finance/reports"), false, `${role} must not access /finance/reports`);
     }
     assert.equal(canAccessRoute("chairman", "/finance-inbox"), true);
+    assert.equal(canAccessRoute("chairman", "/finance/reports"), true);
+    assert.equal(canAccessRoute("chairman", "/finance/team"), true);
+    assert.equal(canAccessRoute("chairman", "/operations/reports"), true);
+    assert.equal(canAccessRoute("chairman", "/operations/team"), true);
 
     assert.equal(canAccessInbox("finance", "finance"), true);
     assert.equal(canAccessInbox("finance", "admissions"), false);
@@ -196,7 +201,7 @@ describe("CRM roles & permissions", () => {
     assert.equal(canAccessInbox("chairman", "finance"), true);
 
     assert.equal(canAccessConversationInboxData("finance", "finance"), true);
-    assert.equal(canAccessConversationInboxData("finance", "admissions"), true);
+    assert.equal(canAccessConversationInboxData("finance", "admissions"), false);
     assert.equal(canAccessConversationInboxData("finance", "operation"), false);
 
     assert.equal(isAssignableForInbox("finance", "finance"), true);
@@ -327,12 +332,12 @@ describe("CRM roles & permissions", () => {
 
     // Precedence: user override > role policy > system default
     assert.deepEqual(
-      resolveEffectivePages("operation", null, { operation: ["inbox_operation", "reports"] }),
-      ["inbox_operation", "reports"]
+      resolveEffectivePages("operation", null, { operation: ["inbox_operation", "operations_reports"] }),
+      ["inbox_operation", "operations_reports"]
     );
     assert.deepEqual(
-      resolveEffectivePages("operation", ["inbox_operation", "auditions"], { operation: ["inbox_operation", "reports"] }),
-      ["inbox_operation", "auditions"]
+      resolveEffectivePages("operation", ["inbox_operation", "operations_team"], { operation: ["inbox_operation", "operations_reports"] }),
+      ["inbox_operation", "operations_team"]
     );
   });
 
@@ -391,10 +396,10 @@ describe("CRM roles & permissions", () => {
     assert.deepEqual(chairRes.member.effectivePages, CONFIGURABLE_PAGE_KEYS);
   });
 
-  it("partitions staff into Admissions (Chairman + Admissions), Operation, and Other Roles for Team Activities", () => {
+  it("partitions staff into Admissions, Operations, Finance, and Other Roles for Team KPIs", () => {
     assert.deepEqual(
       TEAM_ACTIVITY_GROUP_OPTIONS.map((o) => o.id),
-      ["admissions", "operation", "other"]
+      ["admissions", "operation", "finance", "other"]
     );
 
     assert.equal(getTeamActivityGroupForRole("chairman"), "admissions");
@@ -406,20 +411,22 @@ describe("CRM roles & permissions", () => {
     assert.equal(getTeamActivityGroupForRole("operation"), "operation");
     assert.equal(getTeamActivityGroupForRole("ops"), "operation");
 
+    assert.equal(getTeamActivityGroupForRole("finance"), "finance");
+    assert.equal(getTeamActivityGroupForRole("analyst"), "finance");
+
     assert.equal(getTeamActivityGroupForRole("enrollment_director"), "other");
-    assert.equal(getTeamActivityGroupForRole("finance"), "other");
-    assert.equal(getTeamActivityGroupForRole("analyst"), "other");
     assert.equal(getTeamActivityGroupForRole("marketing"), "other");
 
     assert.equal(matchesTeamActivityGroup("chairman", "admissions"), true);
     assert.equal(matchesTeamActivityGroup("operation", "admissions"), false);
     assert.equal(matchesTeamActivityGroup("operation", "operation"), true);
-    assert.equal(matchesTeamActivityGroup("finance", "other"), true);
+    assert.equal(matchesTeamActivityGroup("finance", "finance"), true);
+    assert.equal(matchesTeamActivityGroup("finance", "other"), false);
 
     assert.equal(normalizeTeamActivityGroup(undefined), "admissions");
     assert.equal(normalizeTeamActivityGroup("operation"), "operation");
+    assert.equal(normalizeTeamActivityGroup("finance"), "finance");
     assert.equal(normalizeTeamActivityGroup("director"), "other");
-    assert.equal(normalizeTeamActivityGroup("finance"), "other");
   });
 });
 

@@ -1,9 +1,58 @@
+import type { WorkspaceKey } from "./roles";
 import type {
   SidebarBadge,
   SidebarBadgeCounts,
   SidebarBadgeTone,
   SidebarIconKey,
 } from "./sidebarNav";
+
+const WORKSPACE_ROUTE_DEFAULTS: Readonly<Record<WorkspaceKey, ReadonlyArray<string>>> = {
+  admissions: ["/", "/auditions", "/pipeline", "/leads", "/follow-ups", "/reports", "/team-performance"],
+  operation: ["/operation-inbox", "/tasks", "/operations/reports", "/operations/team"],
+  finance: ["/finance-inbox", "/payments", "/finance/reports", "/finance/team"],
+};
+
+function inferWorkspaceFromPath(pathname: string): WorkspaceKey | null {
+  if (!pathname || pathname === "/login" || pathname === "/profile" || pathname === "/settings") {
+    return null;
+  }
+  if (
+    pathname === "/operation-inbox" ||
+    pathname.startsWith("/operation-inbox/") ||
+    pathname.startsWith("/operations/") ||
+    pathname === "/tasks" ||
+    pathname.startsWith("/tasks/")
+  ) {
+    return "operation";
+  }
+  if (
+    pathname === "/finance-inbox" ||
+    pathname.startsWith("/finance-inbox/") ||
+    pathname === "/payments" ||
+    pathname.startsWith("/payments/") ||
+    pathname === "/finance" ||
+    pathname.startsWith("/finance/")
+  ) {
+    return "finance";
+  }
+  return "admissions";
+}
+
+function resolveDockWorkspace(
+  preferred: WorkspaceKey | null | undefined,
+  canAccess: (href: string) => boolean
+): WorkspaceKey {
+  const order: ReadonlyArray<WorkspaceKey> = ["admissions", "operation", "finance"];
+  if (preferred && WORKSPACE_ROUTE_DEFAULTS[preferred].some((r) => canAccess(r))) {
+    return preferred;
+  }
+  for (const ws of order) {
+    if (WORKSPACE_ROUTE_DEFAULTS[ws].some((r) => canAccess(r))) {
+      return ws;
+    }
+  }
+  return "admissions";
+}
 
 export interface MobileInboxOption {
   id: string;
@@ -24,18 +73,20 @@ export interface MobileDockItem {
 }
 
 export interface MobileDockModel {
+  workspace: WorkspaceKey;
   items: MobileDockItem[];
-  /** Accessible inboxes shown in the Chairman-only long-press inbox menu. */
+  /** Accessible workspace inboxes shown in the multi-workspace long-press switcher menu. */
   inboxes: MobileInboxOption[];
-  /** True only for Chairman when 2+ inboxes are accessible (long-press switcher enabled). */
+  /** True for Chairman / multi-workspace users when 2+ workspace inboxes are accessible. */
   enableInboxLongPress: boolean;
   /** True when the active route lives inside the Menu drawer rather than the primary dock pills. */
   isOverflowRouteActive: boolean;
 }
 
-function isDockRouteActive(pathname: string, href: string): boolean {
+function isDockRouteActive(pathname: string, href: string, exact = false): boolean {
   if (!pathname) return false;
   if (href === "/") return pathname === "/";
+  if (exact) return pathname === href;
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
@@ -45,48 +96,45 @@ function positiveBadge(count: number, tone: SidebarBadgeTone): SidebarBadge | un
 }
 
 /**
- * Builds the compact, role-aware primary route list (up to 4 direct links) for the
+ * Builds the compact, workspace-aware primary route list (up to 4 direct links) for the
  * floating mobile bottom dock.
- * - Chairman: collapses multiple inboxes into one Inbox tab (short tap -> Admission `/`,
- *   long press -> vertical inbox switcher menu above Inbox) to keep Auditions, Pipeline,
- *   and Follow-ups directly on the dock.
- * - All other roles: renders each accessible inbox directly as its own dock tab alongside
- *   Auditions, Pipeline, etc. (no long-press switcher).
+ * - Adapts automatically to the active department (`Admissions`, `Operations`, or `Finance`).
+ * - Chairman (or multi-workspace users) can long-press the Inbox tab to jump cleanly between
+ *   Admissions, Operations, and Finance workspaces, or switch via the Menu drawer.
  */
 export function buildMobileDockNav({
   canAccess,
   isChairman,
   badgeCounts,
   pathname,
+  workspace,
 }: {
   canAccess: (href: string) => boolean;
   isChairman: boolean;
   badgeCounts: SidebarBadgeCounts;
   pathname: string;
+  workspace?: WorkspaceKey | null;
 }): MobileDockModel {
-  const items: MobileDockItem[] = [];
-
-  const canAdmissions = canAccess("/");
-  const canOperation = canAccess("/operation-inbox");
-  const canFinance = canAccess("/finance-inbox");
+  const pathWorkspace = inferWorkspaceFromPath(pathname);
+  const activeWorkspace = resolveDockWorkspace(workspace ?? pathWorkspace, canAccess);
 
   const inboxes: MobileInboxOption[] = (
     [
       {
         id: "inbox-admission",
         href: "/",
-        label: "Admission",
+        label: "Admissions",
         icon: "inbox" as SidebarIconKey,
         unreadCount: Math.max(0, badgeCounts.inbox),
-        allowed: canAdmissions,
+        allowed: canAccess("/"),
       },
       {
         id: "inbox-operation",
         href: "/operation-inbox",
-        label: "Operation",
+        label: "Operations",
         icon: "operation-inbox" as SidebarIconKey,
         unreadCount: Math.max(0, badgeCounts.operationInbox),
-        allowed: canOperation,
+        allowed: canAccess("/operation-inbox"),
       },
       {
         id: "inbox-finance",
@@ -94,7 +142,7 @@ export function buildMobileDockNav({
         label: "Finance",
         icon: "finance-inbox" as SidebarIconKey,
         unreadCount: Math.max(0, badgeCounts.financeInbox ?? 0),
-        allowed: canFinance,
+        allowed: canAccess("/finance-inbox"),
       },
     ] as const
   )
@@ -109,135 +157,143 @@ export function buildMobileDockNav({
     }));
 
   const enableInboxLongPress = isChairman && inboxes.length > 1;
+  const items: MobileDockItem[] = [];
 
-  if (inboxes.length > 0) {
-    if (enableInboxLongPress) {
-      const primaryInboxHref = canAdmissions
-        ? "/"
-        : canOperation
-          ? "/operation-inbox"
-          : "/finance-inbox";
-
-      const isOnAdmissions = canAdmissions && isDockRouteActive(pathname, "/");
-      const isOnOperation = canOperation && isDockRouteActive(pathname, "/operation-inbox");
-      const isOnFinance = canFinance && isDockRouteActive(pathname, "/finance-inbox");
-      const isInboxActive = isOnAdmissions || isOnOperation || isOnFinance;
-
-      const inboxUnread =
-        primaryInboxHref === "/"
-          ? Math.max(0, badgeCounts.inbox)
-          : primaryInboxHref === "/operation-inbox"
-            ? Math.max(0, badgeCounts.operationInbox)
-            : Math.max(0, badgeCounts.financeInbox ?? 0);
-
-      const inboxLabel = isOnOperation
-        ? "Operation"
-        : isOnFinance
-          ? "Finance"
-          : "Inbox";
-      const inboxIcon: SidebarIconKey = isOnOperation
-        ? "operation-inbox"
-        : isOnFinance
-          ? "finance-inbox"
-          : primaryInboxHref === "/operation-inbox"
-            ? "operation-inbox"
-            : primaryInboxHref === "/finance-inbox"
-              ? "finance-inbox"
-              : "inbox";
-
-      items.push({
-        id: "dock-inbox",
-        href: primaryInboxHref,
-        label: inboxLabel,
-        icon: inboxIcon,
-        active: isInboxActive,
-        badge: positiveBadge(inboxUnread, "banner"),
-      });
-    } else if (inboxes.length === 1) {
-      const single = inboxes[0];
-      items.push({
-        id: "dock-inbox",
-        href: single.href,
-        label: "Inbox",
-        icon: single.icon,
-        active: single.active,
-        badge: positiveBadge(single.unreadCount, "banner"),
-      });
-    } else {
-      // Non-Chairman roles with multiple inboxes display each accessible inbox as a direct tab
-      for (const inbox of inboxes) {
-        if (items.length >= 4) break;
-        items.push({
-          id: `dock-${inbox.id}`,
-          href: inbox.href,
-          label: inbox.label,
-          icon: inbox.icon,
-          active: inbox.active,
-          badge: positiveBadge(inbox.unreadCount, "banner"),
-        });
-      }
-    }
-  }
-
-  const workCandidates: Array<{
+  type DockCandidate = {
     id: string;
     href: string;
     label: string;
     icon: SidebarIconKey;
     badge?: SidebarBadge;
-  }> = [
-    {
-      id: "dock-auditions",
-      href: "/auditions",
-      label: "Auditions",
-      icon: "auditions",
-      badge: positiveBadge(badgeCounts.auditions, "green"),
-    },
-    {
-      id: "dock-pipeline",
-      href: "/pipeline",
-      label: "Pipeline",
-      icon: "pipeline",
-    },
-    {
-      id: "dock-follow-ups",
-      href: "/follow-ups",
-      label: "Follow-ups",
-      icon: "follow-ups",
-      badge: positiveBadge(badgeCounts.followUps, "red"),
-    },
-    {
-      id: "dock-leads",
-      href: "/leads",
-      label: "Leads",
-      icon: "leads",
-      badge: positiveBadge(badgeCounts.leads, "amber"),
-    },
-    {
-      id: "dock-reports",
-      href: "/reports",
-      label: "Reports",
-      icon: "reports",
-    },
-    {
-      id: "dock-team",
-      href: "/team-performance",
-      label: "Team",
-      icon: "team-activities",
-    },
-  ];
+    exact?: boolean;
+  };
 
-  for (const candidate of workCandidates) {
+  let candidates: DockCandidate[] = [];
+
+  if (activeWorkspace === "operation") {
+    candidates = [
+      {
+        id: "dock-inbox",
+        href: "/operation-inbox",
+        label: "Inbox",
+        icon: "operation-inbox",
+        badge: positiveBadge(badgeCounts.operationInbox, "banner"),
+      },
+      {
+        id: "dock-tasks",
+        href: "/tasks",
+        label: "Tasks",
+        icon: "tasks",
+        badge: positiveBadge(badgeCounts.operationTasks ?? 0, "red"),
+      },
+      {
+        id: "dock-operations-reports",
+        href: "/operations/reports",
+        label: "Report",
+        icon: "reports",
+      },
+      {
+        id: "dock-operations-team",
+        href: "/operations/team",
+        label: "Team",
+        icon: "team-activities",
+      },
+    ];
+  } else if (activeWorkspace === "finance") {
+    candidates = [
+      {
+        id: "dock-inbox",
+        href: "/finance-inbox",
+        label: "Inbox",
+        icon: "finance-inbox",
+        badge: positiveBadge(badgeCounts.financeInbox ?? 0, "banner"),
+      },
+      {
+        id: "dock-payments",
+        href: "/payments",
+        label: "Payments",
+        icon: "payments",
+        badge: positiveBadge(badgeCounts.pendingPayments ?? 0, "amber"),
+      },
+      {
+        id: "dock-finance-reports",
+        href: "/finance/reports",
+        label: "Report",
+        icon: "reports",
+      },
+      {
+        id: "dock-finance-team",
+        href: "/finance/team",
+        label: "Team",
+        icon: "team-activities",
+      },
+    ];
+  } else {
+    candidates = [
+      {
+        id: "dock-inbox",
+        href: "/",
+        label: "Inbox",
+        icon: "inbox",
+        badge: positiveBadge(badgeCounts.inbox, "banner"),
+      },
+      {
+        id: "dock-auditions",
+        href: "/auditions",
+        label: "Auditions",
+        icon: "auditions",
+        badge: positiveBadge(badgeCounts.auditions, "green"),
+      },
+      {
+        id: "dock-pipeline",
+        href: "/pipeline",
+        label: "Pipeline",
+        icon: "pipeline",
+      },
+      {
+        id: "dock-follow-ups",
+        href: "/follow-ups",
+        label: "Follow-ups",
+        icon: "follow-ups",
+        badge: positiveBadge(badgeCounts.followUps, "red"),
+      },
+      {
+        id: "dock-leads",
+        href: "/leads",
+        label: "Leads",
+        icon: "leads",
+        badge: positiveBadge(badgeCounts.leads, "amber"),
+      },
+      {
+        id: "dock-reports",
+        href: "/reports",
+        label: "Reports",
+        icon: "reports",
+      },
+      {
+        id: "dock-team",
+        href: "/team-performance",
+        label: "Team",
+        icon: "team-activities",
+      },
+    ];
+  }
+
+  for (const candidate of candidates) {
     if (items.length >= 4) break;
     if (!canAccess(candidate.href)) continue;
     items.push({
-      ...candidate,
-      active: isDockRouteActive(pathname, candidate.href),
+      id: candidate.id,
+      href: candidate.href,
+      label: candidate.label,
+      icon: candidate.icon,
+      badge: candidate.badge,
+      active: isDockRouteActive(pathname, candidate.href, candidate.exact),
     });
   }
 
   // Minimal roles (1-2 primary tabs) include Profile directly for a clean, balanced dock
-  if (items.length <= 2 && canAccess("/profile")) {
+  if (!isChairman && items.length <= 2 && canAccess("/profile")) {
     items.push({
       id: "dock-profile",
       href: "/profile",
@@ -251,6 +307,7 @@ export function buildMobileDockNav({
   const isOverflowRouteActive = Boolean(pathname) && !hasActivePrimary;
 
   return {
+    workspace: activeWorkspace,
     items,
     inboxes,
     enableInboxLongPress,

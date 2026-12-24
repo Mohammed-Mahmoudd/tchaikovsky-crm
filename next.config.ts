@@ -4,6 +4,15 @@ const nextConfig: NextConfig = {
   experimental: {
     proxyTimeout: 120000,
   },
+  async redirects() {
+    return [
+      {
+        source: "/operations",
+        destination: "/operations/reports",
+        permanent: false,
+      },
+    ];
+  },
   async rewrites() {
     return [
       {

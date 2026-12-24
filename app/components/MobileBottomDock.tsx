@@ -7,6 +7,8 @@ import {
   Activity,
   BarChart2,
   Calendar,
+  CheckSquare,
+  CreditCard,
   Download,
   Inbox,
   LayoutGrid,
@@ -63,6 +65,12 @@ function isEditableKeyboardTarget(el: Element | null): boolean {
 
 function getOverflowPageTitle(pathname: string): string {
   if (pathname.startsWith("/leads")) return "Leads";
+  if (pathname.startsWith("/operations/reports")) return "Report";
+  if (pathname.startsWith("/operations/team")) return "Team";
+  if (pathname.startsWith("/tasks")) return "Tasks";
+  if (pathname.startsWith("/finance/reports")) return "Report";
+  if (pathname.startsWith("/finance/team")) return "Team";
+  if (pathname.startsWith("/payments")) return "Payments";
   if (pathname.startsWith("/reports")) return "Reports";
   if (pathname.startsWith("/team-performance")) return "Team";
   if (pathname.startsWith("/agent") || pathname.startsWith("/claude-leads")) return "Agent";
@@ -128,6 +136,10 @@ function renderDockIcon(icon: SidebarIconKey, active: boolean, size: "sm" | "md"
       return <ListTodo className={cls} strokeWidth={strokeWidth} />;
     case "leads":
       return <Download className={cls} strokeWidth={strokeWidth} />;
+    case "tasks":
+      return <CheckSquare className={cls} strokeWidth={strokeWidth} />;
+    case "payments":
+      return <CreditCard className={cls} strokeWidth={strokeWidth} />;
     case "reports":
       return <BarChart2 className={cls} strokeWidth={strokeWidth} />;
     case "team-activities":

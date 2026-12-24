@@ -9,19 +9,23 @@ const EMPTY_BADGES = {
   leads: 0,
   auditions: 0,
   followUps: 0,
+  operationTasks: 0,
+  pendingPayments: 0,
 };
 
-test("mobileDockNav: chairman gets single Inbox with long-press switcher + Auditions, Pipeline, Follow-ups", () => {
+test("mobileDockNav: chairman dock adapts cleanly across Admissions, Operations, and Finance workspaces", () => {
   const canAccess = () => true;
 
-  const onInbox = buildMobileDockNav({
+  // 1. Admissions workspace
+  const onAdmissions = buildMobileDockNav({
     canAccess,
     isChairman: true,
     badgeCounts: { ...EMPTY_BADGES, inbox: 4, operationInbox: 2, auditions: 3, followUps: 5 },
     pathname: "/",
   });
+  assert.equal(onAdmissions.workspace, "admissions");
   assert.deepEqual(
-    onInbox.items.map((i) => ({ id: i.id, href: i.href })),
+    onAdmissions.items.map((i) => ({ id: i.id, href: i.href })),
     [
       { id: "dock-inbox", href: "/" },
       { id: "dock-auditions", href: "/auditions" },
@@ -29,74 +33,72 @@ test("mobileDockNav: chairman gets single Inbox with long-press switcher + Audit
       { id: "dock-follow-ups", href: "/follow-ups" },
     ]
   );
-  assert.equal(onInbox.enableInboxLongPress, true);
-  assert.equal(onInbox.items[0].active, true);
-  assert.equal(onInbox.items[0].badge?.count, 4);
-  assert.deepEqual(
-    onInbox.inboxes.map((b) => ({ href: b.href, label: b.label, active: b.active, unread: b.unreadCount })),
-    [
-      { href: "/", label: "Admission", active: true, unread: 4 },
-      { href: "/operation-inbox", label: "Operation", active: false, unread: 2 },
-      { href: "/finance-inbox", label: "Finance", active: false, unread: 0 },
-    ]
-  );
-  assert.equal(onInbox.isOverflowRouteActive, false);
+  assert.equal(onAdmissions.enableInboxLongPress, true);
+  assert.equal(onAdmissions.items[0].active, true);
+  assert.equal(onAdmissions.items[0].badge?.count, 4);
 
-  const onOperationInbox = buildMobileDockNav({
+  // 2. Operations workspace
+  const onOperations = buildMobileDockNav({
     canAccess,
     isChairman: true,
-    badgeCounts: EMPTY_BADGES,
-    pathname: "/operation-inbox",
+    badgeCounts: { ...EMPTY_BADGES, operationInbox: 2, operationTasks: 7 },
+    pathname: "/operations/reports",
   });
-  assert.equal(onOperationInbox.items[0].active, true);
-  assert.equal(onOperationInbox.items[0].label, "Operation");
-  assert.equal(onOperationInbox.items[0].href, "/");
-});
-
-test("mobileDockNav: non-chairman roles with multiple inboxes show each inbox as its own dock tab without long-press", () => {
-  const opMulti = new Set(["/", "/operation-inbox", "/pipeline", "/profile"]);
-  const model = buildMobileDockNav({
-    canAccess: (href) => opMulti.has(href),
-    isChairman: false,
-    badgeCounts: { ...EMPTY_BADGES, inbox: 3, operationInbox: 6 },
-    pathname: "/operation-inbox",
-  });
-
-  assert.equal(model.enableInboxLongPress, false);
+  assert.equal(onOperations.workspace, "operation");
   assert.deepEqual(
-    model.items.map((i) => ({ href: i.href, label: i.label, active: i.active, badge: i.badge?.count ?? 0 })),
+    onOperations.items.map((i) => ({ id: i.id, href: i.href, active: i.active })),
     [
-      { href: "/", label: "Admission", active: false, badge: 3 },
-      { href: "/operation-inbox", label: "Operation", active: true, badge: 6 },
-      { href: "/pipeline", label: "Pipeline", active: false, badge: 0 },
+      { id: "dock-inbox", href: "/operation-inbox", active: false },
+      { id: "dock-tasks", href: "/tasks", active: false },
+      { id: "dock-operations-reports", href: "/operations/reports", active: true },
+      { id: "dock-operations-team", href: "/operations/team", active: false },
     ]
   );
-  assert.equal(model.isOverflowRouteActive, false);
+  assert.equal(onOperations.items[1].badge?.count, 7);
+
+  // 3. Finance workspace
+  const onFinance = buildMobileDockNav({
+    canAccess,
+    isChairman: true,
+    badgeCounts: { ...EMPTY_BADGES, financeInbox: 1, pendingPayments: 3 },
+    pathname: "/finance/reports",
+  });
+  assert.equal(onFinance.workspace, "finance");
+  assert.deepEqual(
+    onFinance.items.map((i) => ({ id: i.id, href: i.href, active: i.active })),
+    [
+      { id: "dock-inbox", href: "/finance-inbox", active: false },
+      { id: "dock-payments", href: "/payments", active: false },
+      { id: "dock-finance-reports", href: "/finance/reports", active: true },
+      { id: "dock-finance-team", href: "/finance/team", active: false },
+    ]
+  );
+  assert.equal(onFinance.items[1].badge?.count, 3);
 });
 
-test("mobileDockNav: single-inbox non-chairman roles keep compact direct Inbox tab without long-press", () => {
-  const financeAllowed = new Set(["/finance-inbox", "/pipeline", "/reports", "/profile"]);
+test("mobileDockNav: single-workspace staff receive focused department dock tabs without long-press switcher", () => {
+  const financeAllowed = new Set(["/finance-inbox", "/payments", "/finance/reports", "/profile"]);
   const financeModel = buildMobileDockNav({
     canAccess: (href) => financeAllowed.has(href),
     isChairman: false,
-    badgeCounts: { ...EMPTY_BADGES, inbox: 9, financeInbox: 2 },
+    badgeCounts: { ...EMPTY_BADGES, financeInbox: 2, pendingPayments: 4 },
     pathname: "/finance-inbox",
   });
   assert.equal(financeModel.enableInboxLongPress, false);
   assert.deepEqual(
-    financeModel.items.map((i) => ({ id: i.id, href: i.href, label: i.label, badge: i.badge?.count ?? 0 })),
+    financeModel.items.map((i) => ({ id: i.id, href: i.href, badge: i.badge?.count ?? 0 })),
     [
-      { id: "dock-inbox", href: "/finance-inbox", label: "Inbox", badge: 2 },
-      { id: "dock-pipeline", href: "/pipeline", label: "Pipeline", badge: 0 },
-      { id: "dock-reports", href: "/reports", label: "Reports", badge: 0 },
+      { id: "dock-inbox", href: "/finance-inbox", badge: 2 },
+      { id: "dock-payments", href: "/payments", badge: 4 },
+      { id: "dock-finance-reports", href: "/finance/reports", badge: 0 },
     ]
   );
 
-  const opAllowed = new Set(["/operation-inbox", "/profile"]);
+  const opAllowed = new Set(["/operation-inbox", "/tasks", "/profile"]);
   const opModel = buildMobileDockNav({
     canAccess: (href) => opAllowed.has(href),
     isChairman: false,
-    badgeCounts: { ...EMPTY_BADGES, operationInbox: 6 },
+    badgeCounts: { ...EMPTY_BADGES, operationInbox: 6, operationTasks: 3 },
     pathname: "/operation-inbox",
   });
   assert.equal(opModel.enableInboxLongPress, false);
@@ -104,6 +106,7 @@ test("mobileDockNav: single-inbox non-chairman roles keep compact direct Inbox t
     opModel.items.map((i) => ({ id: i.id, href: i.href, badge: i.badge?.count ?? 0 })),
     [
       { id: "dock-inbox", href: "/operation-inbox", badge: 6 },
+      { id: "dock-tasks", href: "/tasks", badge: 3 },
       { id: "dock-profile", href: "/profile", badge: 0 },
     ]
   );

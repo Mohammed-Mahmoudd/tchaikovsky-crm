@@ -11,10 +11,9 @@ import {
 } from "../utils/roles";
 
 const PAGE_GROUPS: ReadonlyArray<PageAccessGroup> = [
-  "Inbox",
-  "Leads Management",
-  "Student Management",
-  "Reports",
+  "Admissions",
+  "Operations",
+  "Finance",
 ];
 
 export interface PageAccessSelectorProps {
@@ -96,9 +95,8 @@ export function PageAccessSelector({
                   return (
                     <label
                       key={page.key}
-                      className={`flex items-start gap-2.5 rounded-lg px-3 py-2.5 min-h-[44px] transition-colors select-none ${
-                        disabled ? "opacity-55 cursor-not-allowed" : "cursor-pointer hover:bg-[var(--bg-hover)]"
-                      }`}
+                      className={`flex items-start gap-2.5 rounded-lg px-3 py-2.5 min-h-[44px] transition-colors select-none ${disabled ? "opacity-55 cursor-not-allowed" : "cursor-pointer hover:bg-[var(--bg-hover)]"
+                        }`}
                       style={{
                         background: checked ? "var(--bg-selected)" : "var(--bg-input)",
                         border: `1px solid ${checked ? "var(--bg-banner)" : "var(--border-input)"}`,

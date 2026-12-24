@@ -19,6 +19,34 @@ export interface ScreenBreakdownRow extends ScreenTimeEntry {
   textVar: string;
 }
 
+export interface OperationDepartmentKpis {
+  openTasks: number;
+  overdueTasks: number;
+  completedTasksInPeriod: number;
+  completedOnTimeInPeriod: number;
+  onTimeCompletionPct: number | null;
+  paymentChecksSubmitted: number;
+  paymentChecksApproved: number;
+  paymentChecksFlagged: number;
+  paymentChecksPending: number;
+  cleanSubmissionRatePct: number | null;
+}
+
+export interface FinanceDepartmentKpis {
+  reviewedTotal: number;
+  confirmedPaidCount: number;
+  flaggedNotPaidCount: number;
+  confirmedPaidSar: number;
+  avgTurnaroundMs: number | null;
+  medianTurnaroundMs: number | null;
+}
+
+export interface FinanceTeamDepartmentKpis extends FinanceDepartmentKpis {
+  pendingQueueCount: number;
+  pendingQueueSar: number;
+  oldestPendingAgeMs: number | null;
+}
+
 export interface AgentPerformanceStats {
   userId: string | null;
   name: string;
@@ -52,6 +80,8 @@ export interface AgentPerformanceStats {
   fastReply15mPct: number;
   currentlyWaitingCount: number;
   oldestWaitingSinceMs: number | null;
+  operationKpis?: OperationDepartmentKpis;
+  financeKpis?: FinanceDepartmentKpis;
 }
 
 export interface TeamPerformanceSummary {
@@ -79,6 +109,8 @@ export interface TeamPerformanceSummary {
   onlineCount: number;
   awayCount: number;
   screens?: ScreenTimeEntry[];
+  operationKpis?: OperationDepartmentKpis;
+  financeKpis?: FinanceTeamDepartmentKpis;
 }
 
 export interface TeamMetricsPayload {

@@ -27,9 +27,10 @@ interface LeadArrivalHeatmapProps {
   loading?: boolean;
   onOpenChat: (conversationId: string) => void;
   onViewAllTime?: () => void;
+  className?: string;
 }
 
-type CompanionTab = "hour" | "day" | "channel";
+type ArrivalViewTab = "heatmap" | "day" | "hour" | "channel";
 
 interface DrilldownSelection {
   title: string;
@@ -264,8 +265,9 @@ export function LeadArrivalHeatmap({
   loading = false,
   onOpenChat,
   onViewAllTime,
+  className = "",
 }: LeadArrivalHeatmapProps) {
-  const [companionTab, setCompanionTab] = useState<CompanionTab>("day");
+  const [activeTab, setActiveTab] = useState<ArrivalViewTab>("heatmap");
   const [heatmapTooltip, setHeatmapTooltip] = useState<TooltipState<HoveredHeatmapCell>>({
     target: null,
     visible: false,
@@ -421,36 +423,35 @@ export function LeadArrivalHeatmap({
     setBarTooltip((prev) => (prev.visible ? { ...prev, visible: false, animatePos: false } : prev));
   }, []);
 
-  const handleTabChange = (nextTab: CompanionTab) => {
-    setCompanionTab(nextTab);
+  const handleTabChange = (nextTab: ArrivalViewTab) => {
+    setActiveTab(nextTab);
+    setHeatmapTooltip({ target: null, visible: false, animatePos: false });
     setBarTooltip({ target: null, visible: false, animatePos: false });
   };
 
-  const heatmapDefaultReadout = useMemo(() => {
+  const footerReadout = useMemo(() => {
     if (data.totalLeads === 0) return "";
-    if (!isSingleDay && data.peakSlot) {
-      return `Peak: ${data.peakSlot.dayShortLabel}, ${formatHourShort(data.peakSlot.hour)} (${data.peakSlot.count})`;
+    if (activeTab === "heatmap") {
+      if (!isSingleDay && data.peakSlot) {
+        return `Peak: ${data.peakSlot.dayShortLabel}, ${formatHourShort(data.peakSlot.hour)} (${data.peakSlot.count})`;
+      }
+      if (data.peakHour) {
+        return `Peak: ${formatHourShort(data.peakHour.hour)} (${data.peakHour.count})`;
+      }
+      return "";
     }
-    if (data.peakHour) {
-      return `Peak: ${formatHourShort(data.peakHour.hour)} (${data.peakHour.count})`;
-    }
-    return "";
-  }, [data.peakHour, data.peakSlot, data.totalLeads, isSingleDay]);
-
-  const companionDefaultReadout = useMemo(() => {
-    if (data.totalLeads === 0) return "";
-    if (companionTab === "hour" && data.peakHour) {
+    if (activeTab === "hour" && data.peakHour) {
       return `Peak: ${data.peakHour.rangeLabel} (${data.peakHour.count} · ${formatSharePctLabel(data.peakHour.count, data.totalLeads)})`;
     }
-    if (companionTab === "day" && data.peakDay) {
+    if (activeTab === "day" && data.peakDay) {
       return `Peak: ${data.peakDay.fullLabel} (${data.peakDay.count} · ${formatSharePctLabel(data.peakDay.count, data.totalLeads)})`;
     }
-    if (companionTab === "channel" && data.channels.length > 0) {
+    if (activeTab === "channel" && data.channels.length > 0) {
       const top = data.channels[0];
       return `Top: ${top.label} (${top.count} · ${formatSharePctLabel(top.count, data.totalLeads)})`;
     }
     return "";
-  }, [companionTab, data.channels, data.peakDay, data.peakHour, data.totalLeads]);
+  }, [activeTab, data.channels, data.peakDay, data.peakHour, data.peakSlot, data.totalLeads, isSingleDay]);
 
   const activeHeatmapTooltipData = useMemo(() => {
     const t = heatmapTooltip.target;
@@ -487,7 +488,7 @@ export function LeadArrivalHeatmap({
     const idx = barTooltip.target;
     if (idx === null) return null;
 
-    if (companionTab === "hour") {
+    if (activeTab === "hour") {
       if (idx < 0 || idx > 23) return null;
       const count = data.hourTotals[idx];
       const pctLabel = formatSharePctLabel(count, data.totalLeads);
@@ -509,7 +510,7 @@ export function LeadArrivalHeatmap({
       };
     }
 
-    if (companionTab === "day") {
+    if (activeTab === "day") {
       if (idx < 0 || idx > 6) return null;
       const dayMeta = SAUDI_WEEK_DAYS[idx];
       const count = data.dayTotals[idx];
@@ -533,83 +534,128 @@ export function LeadArrivalHeatmap({
     }
 
     return null;
-  }, [barTooltip.animatePos, barTooltip.target, companionTab, data.dayTotals, data.hourTotals, data.totalLeads]);
+  }, [activeTab, barTooltip.animatePos, barTooltip.target, data.dayTotals, data.hourTotals, data.totalLeads]);
 
   const timeSubtitle = gmtOffset ? `${gmtOffset} · ${periodDescription}` : periodDescription;
   const isLoadingEmpty = loading && data.totalLeads === 0;
 
   return (
     <>
-      <section
+      <article
         aria-label="Lead arrival timing analytics"
-        className="grid grid-cols-1 lg:grid-cols-12 gap-4 mb-5 items-stretch"
+        className={`rounded-xl p-3.5 sm:p-4 flex flex-col min-w-0 ${className}`}
+        style={{
+          background: "var(--bg-card)",
+          border: "1px solid var(--border-main)",
+          boxShadow: "var(--shadow-card)",
+        }}
       >
-        {/* Left Card: Compact YouTube Studio-style 7x24 Capsule Heatmap */}
-        <article
-          aria-label="When leads reach out heatmap"
-          className="lg:col-span-5 xl:col-span-4 rounded-xl p-3.5 sm:p-4 flex flex-col min-w-0"
-          style={{
-            background: "var(--bg-card)",
-            border: "1px solid var(--border-main)",
-            boxShadow: "var(--shadow-card)",
-          }}
-        >
-          <div className="mb-2.5 flex items-baseline justify-between gap-2 min-w-0">
+        {/* Header + 4-way Segmented View Switcher */}
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 min-w-0 shrink-0">
+          <div className="min-w-0">
             <h2
-              className="text-[13px] font-bold tracking-tight truncate"
+              className="text-[13px] font-bold tracking-tight leading-tight truncate"
               style={{ color: "var(--text-primary)" }}
             >
-              When leads reach out
+              Lead arrival
             </h2>
-            <span
-              className="text-[10px] font-medium whitespace-nowrap shrink-0"
-              style={{ color: "var(--text-secondary)" }}
+            <p
+              className="text-[10px] font-medium leading-tight mt-0.5 truncate"
+              style={{ color: "var(--text-muted)" }}
               title={`Local time (${timeSubtitle})`}
             >
               {timeSubtitle}
-            </span>
+            </p>
           </div>
 
-          {isLoadingEmpty ? (
-            <div className="w-full max-w-xs mx-auto flex-1 flex flex-col gap-0.5 animate-pulse" aria-busy="true">
-              <div className="h-3.5 w-full rounded mb-1" style={{ background: "var(--bg-pill)" }} />
-              {Array.from({ length: 24 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="h-2 w-full rounded-full"
-                  style={{ background: "var(--bg-pill)" }}
-                />
-              ))}
-            </div>
-          ) : data.totalLeads === 0 ? (
-            <div
-              className="flex-1 min-h-[200px] px-4 py-6 rounded-lg flex flex-col items-center justify-center text-center"
-              style={{
-                background: "var(--bg-panel)",
-                border: "1px solid var(--border-main)",
-              }}
-            >
-              <p className="text-[12px] font-medium" style={{ color: "var(--text-secondary)" }}>
-                No arrival data for {periodDescription}.
-              </p>
-              {filterMode !== "all" && onViewAllTime && (
+          <div
+            className="inline-flex items-center p-0.5 rounded-lg shrink-0"
+            role="tablist"
+            aria-label="Lead arrival view"
+            style={{
+              background: "var(--bg-pill)",
+              border: "1px solid var(--border-main)",
+            }}
+          >
+            {(
+              [
+                { id: "heatmap", label: "Heatmap" },
+                { id: "day", label: "Day" },
+                { id: "hour", label: "Hour" },
+                { id: "channel", label: "Channel" },
+              ] as const
+            ).map((tab) => {
+              const active = activeTab === tab.id;
+              return (
                 <button
+                  key={tab.id}
                   type="button"
-                  onClick={onViewAllTime}
-                  className="mt-2.5 min-h-[44px] sm:min-h-0 px-3 py-1 rounded-[6px] text-[11px] font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
-                  style={{
-                    background: "var(--bg-pill)",
-                    border: "1px solid var(--border-input)",
-                    color: "var(--bg-banner)",
-                  }}
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleTabChange(tab.id)}
+                  className="min-h-[34px] sm:min-h-0 sm:h-6 px-2 rounded-[6px] text-[10px] font-semibold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                  style={
+                    active
+                      ? {
+                          background: "var(--bg-card)",
+                          color: "var(--text-primary)",
+                          boxShadow: "var(--shadow-card)",
+                        }
+                      : {
+                          background: "transparent",
+                          color: "var(--text-secondary)",
+                        }
+                  }
                 >
-                  View All Time
+                  {tab.label}
                 </button>
-              )}
-            </div>
-          ) : (
-            <div className="flex-1 flex flex-col gap-2.5 min-w-0">
-              <div className="w-full max-w-xs mx-auto">
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Body */}
+        {isLoadingEmpty ? (
+          <div className="w-full flex flex-col gap-0.5 justify-center h-[256px] animate-pulse" aria-busy="true">
+            <div className="h-3.5 w-full rounded mb-1" style={{ background: "var(--bg-pill)" }} />
+            {Array.from({ length: 24 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="h-2 w-full rounded-full"
+                style={{ background: "var(--bg-pill)" }}
+              />
+            ))}
+          </div>
+        ) : data.totalLeads === 0 ? (
+          <div
+            className="h-[256px] px-4 py-6 rounded-lg flex flex-col items-center justify-center text-center"
+            style={{
+              background: "var(--bg-panel)",
+              border: "1px solid var(--border-main)",
+            }}
+          >
+            <p className="text-[12px] font-medium" style={{ color: "var(--text-secondary)" }}>
+              No arrival data for {periodDescription}.
+            </p>
+            {filterMode !== "all" && onViewAllTime && (
+              <button
+                type="button"
+                onClick={onViewAllTime}
+                className="mt-2.5 min-h-[44px] sm:min-h-0 px-3 py-1 rounded-[6px] text-[11px] font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                style={{
+                  background: "var(--bg-pill)",
+                  border: "1px solid var(--border-input)",
+                  color: "var(--bg-banner)",
+                }}
+              >
+                View All Time
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2.5 min-w-0">
+            {activeTab === "heatmap" && (
+              <div className="w-full max-w-xs mx-auto min-w-0">
                 {/* Day Column Headers */}
                 <div
                   className="grid items-center gap-x-1 sm:gap-x-1.5 mb-1"
@@ -645,7 +691,7 @@ export function LeadArrivalHeatmap({
                   })}
                 </div>
 
-                {/* 24x7 Grid + Floating YouTube-style Tooltip Overlay */}
+                {/* 24x7 Grid + Floating Tooltip Overlay */}
                 <div
                   className="relative"
                   onPointerOver={(e) => updateHeatmapHoverFromEvent(e.target)}
@@ -694,16 +740,253 @@ export function LeadArrivalHeatmap({
                   )}
                 </div>
               </div>
+            )}
 
-              {/* Compact Footer */}
-              <div
-                className="mt-auto pt-2 flex items-center justify-between gap-2 text-[10px] min-h-[24px]"
-                style={{ borderTop: "1px solid var(--border-main)" }}
-              >
-                <span className="min-w-0 truncate tabular-nums" style={{ color: "var(--text-secondary)" }}>
-                  {heatmapDefaultReadout}
-                </span>
+            {activeTab === "day" && (
+              <div className="h-[256px] flex flex-col justify-end min-w-0 pt-2">
+                <div className="relative flex-1 min-h-0 flex items-stretch gap-2">
+                  <div
+                    className="w-7 flex flex-col justify-between text-end text-[9px] tabular-nums pb-0.5 select-none shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                    aria-hidden="true"
+                  >
+                    <span>{dayChartMaxTick}</span>
+                    <span>{Math.round(dayChartMaxTick / 2)}</span>
+                    <span>0</span>
+                  </div>
 
+                  <div
+                    className="relative flex-1 min-w-0"
+                    onPointerOver={(e) => updateBarHoverFromEvent(e.target)}
+                    onFocus={(e) => updateBarHoverFromEvent(e.target)}
+                    onPointerLeave={clearBarHover}
+                    onBlur={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        clearBarHover();
+                      }
+                    }}
+                  >
+                    <div className="absolute inset-0 flex flex-col justify-between pointer-events-none" aria-hidden="true">
+                      <div className="w-full border-t border-dashed" style={{ borderColor: "var(--border-main)" }} />
+                      <div className="w-full border-t border-dashed" style={{ borderColor: "var(--border-main)" }} />
+                      <div className="w-full border-t" style={{ borderColor: "var(--border-main)" }} />
+                    </div>
+
+                    <DailyBarGrid
+                      dayTotals={data.dayTotals}
+                      maxDayCount={data.maxDayCount}
+                      maxTick={dayChartMaxTick}
+                      onSelectDay={openDayDrilldown}
+                    />
+
+                    {activeBarTooltipData && (
+                      <div
+                        role="tooltip"
+                        aria-hidden={!barTooltip.visible}
+                        className={`pointer-events-none absolute z-30 rounded-xl px-3 py-2 shadow-lg whitespace-nowrap ${
+                          barTooltip.visible ? "opacity-100" : "opacity-0"
+                        }`}
+                        style={{
+                          ...activeBarTooltipData.style,
+                          background: "var(--bg-card)",
+                          border: "1px solid var(--border-input)",
+                        }}
+                      >
+                        <p
+                          className="text-[12px] font-bold leading-snug"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {activeBarTooltipData.title}
+                        </p>
+                        <p
+                          className="text-[11px] mt-0.5 leading-snug tabular-nums"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {activeBarTooltipData.subtitle}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 mt-1.5" aria-hidden="true">
+                  <span className="w-7 shrink-0" />
+                  <div
+                    className="flex-1 grid gap-2 sm:gap-3 px-1"
+                    style={{ gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}
+                  >
+                    {SAUDI_WEEK_DAYS.map((day) => {
+                      const isPeak =
+                        data.dayTotals[day.index] > 0 &&
+                        data.dayTotals[day.index] === data.maxDayCount;
+                      return (
+                        <span
+                          key={day.index}
+                          className="text-center text-[10px] font-semibold"
+                          style={{ color: isPeak ? "var(--text-primary)" : "var(--text-muted)" }}
+                        >
+                          {day.shortLabel}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "hour" && (
+              <div className="h-[256px] flex flex-col justify-end min-w-0 pt-2">
+                <div className="relative flex-1 min-h-0 flex items-stretch gap-2">
+                  {/* Y-axis ticks */}
+                  <div
+                    className="w-7 flex flex-col justify-between text-end text-[9px] tabular-nums pb-0.5 select-none shrink-0"
+                    style={{ color: "var(--text-muted)" }}
+                    aria-hidden="true"
+                  >
+                    <span>{hourChartMaxTick}</span>
+                    <span>{Math.round(hourChartMaxTick / 2)}</span>
+                    <span>0</span>
+                  </div>
+
+                  {/* Plot + Smooth Floating Tooltip */}
+                  <div
+                    className="relative flex-1 min-w-0"
+                    onPointerOver={(e) => updateBarHoverFromEvent(e.target)}
+                    onFocus={(e) => updateBarHoverFromEvent(e.target)}
+                    onPointerLeave={clearBarHover}
+                    onBlur={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        clearBarHover();
+                      }
+                    }}
+                  >
+                    <div className="absolute inset-0 flex flex-col justify-between pointer-events-none" aria-hidden="true">
+                      <div className="w-full border-t border-dashed" style={{ borderColor: "var(--border-main)" }} />
+                      <div className="w-full border-t border-dashed" style={{ borderColor: "var(--border-main)" }} />
+                      <div className="w-full border-t" style={{ borderColor: "var(--border-main)" }} />
+                    </div>
+
+                    <HourlyBarGrid
+                      hourTotals={data.hourTotals}
+                      maxHourCount={data.maxHourCount}
+                      maxTick={hourChartMaxTick}
+                      onSelectHour={openHourDrilldown}
+                    />
+
+                    {activeBarTooltipData && (
+                      <div
+                        role="tooltip"
+                        aria-hidden={!barTooltip.visible}
+                        className={`pointer-events-none absolute z-30 rounded-xl px-3 py-2 shadow-lg whitespace-nowrap ${
+                          barTooltip.visible ? "opacity-100" : "opacity-0"
+                        }`}
+                        style={{
+                          ...activeBarTooltipData.style,
+                          background: "var(--bg-card)",
+                          border: "1px solid var(--border-input)",
+                        }}
+                      >
+                        <p
+                          className="text-[12px] font-bold leading-snug tabular-nums"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {activeBarTooltipData.title}
+                        </p>
+                        <p
+                          className="text-[11px] mt-0.5 leading-snug tabular-nums"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {activeBarTooltipData.subtitle}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Sparse X-axis labels */}
+                <div className="flex items-center gap-2 mt-1.5" aria-hidden="true">
+                  <span className="w-7 shrink-0" />
+                  <div
+                    className="flex-1 grid gap-0.5 sm:gap-1"
+                    style={{ gridTemplateColumns: "repeat(24, minmax(0, 1fr))" }}
+                  >
+                    {HOURS.map((hour) => (
+                      <span
+                        key={hour}
+                        className={`text-[9px] font-medium tabular-nums whitespace-nowrap overflow-visible ${
+                          hour === 0 ? "text-start" : hour === 23 ? "text-end" : "text-center"
+                        }`}
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        {LABELED_HOURS.has(hour) ? formatCompactHour(hour) : ""}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "channel" && (
+              <div className="min-h-[256px] flex flex-col justify-center gap-2 py-1">
+                {data.channels.map((ch, idx) => {
+                  const isTop = idx === 0;
+                  return (
+                    <button
+                      key={ch.key}
+                      type="button"
+                      onClick={() => openChannelDrilldown(ch)}
+                      className="w-full text-start px-2 py-1.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span
+                          className="text-[12px] font-semibold truncate"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {ch.label}
+                        </span>
+                        <div className="flex items-baseline gap-2 shrink-0 tabular-nums">
+                          <span
+                            className="text-[12px] font-bold"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {ch.count}
+                          </span>
+                          <span
+                            className="text-[10px] font-semibold w-8 text-end"
+                            style={{ color: isTop ? "var(--bg-banner)" : "var(--text-secondary)" }}
+                          >
+                            {formatSharePctLabel(ch.count, data.totalLeads)}
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        className="w-full h-2 rounded-full overflow-hidden"
+                        style={{ background: "var(--bg-pill)" }}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-200 ease-out"
+                          style={{
+                            width: `${ch.count > 0 ? Math.max(4, ch.sharePct) : 0}%`,
+                            background: isTop ? "var(--bg-banner)" : BAR_ACTIVE_BG,
+                          }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Matching Footer */}
+            <div
+              className="mt-auto pt-2 flex items-center justify-between gap-2 text-[10px] min-h-[24px] shrink-0"
+              style={{ borderTop: "1px solid var(--border-main)" }}
+            >
+              <span className="min-w-0 truncate tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                {footerReadout}
+              </span>
+
+              {activeTab === "heatmap" ? (
                 <div
                   className="flex items-center gap-1 shrink-0"
                   style={{ color: "var(--text-muted)" }}
@@ -721,348 +1004,15 @@ export function LeadArrivalHeatmap({
                   </div>
                   <span>More</span>
                 </div>
-              </div>
-            </div>
-          )}
-        </article>
-
-        {/* Right Card: Minimal Compact Arrival Distribution Chart */}
-        <article
-          aria-label="Arrival distribution chart"
-          className="lg:col-span-7 xl:col-span-8 rounded-xl p-3.5 sm:p-4 flex flex-col min-w-0"
-          style={{
-            background: "var(--bg-card)",
-            border: "1px solid var(--border-main)",
-            boxShadow: "var(--shadow-card)",
-          }}
-        >
-          {/* Minimal Header + Segmented Switcher */}
-          <div className="flex items-center justify-between gap-2 mb-2.5">
-            <h2
-              className="text-[13px] font-bold tracking-tight truncate"
-              style={{ color: "var(--text-primary)" }}
-            >
-              Arrival distribution
-            </h2>
-
-            <div
-              className="inline-flex items-center p-0.5 rounded-lg shrink-0"
-              role="tablist"
-              aria-label="Distribution chart view"
-              style={{
-                background: "var(--bg-pill)",
-                border: "1px solid var(--border-main)",
-              }}
-            >
-              {(
-                [
-                  { id: "hour", label: "Hour" },
-                  { id: "day", label: "Day" },
-                  { id: "channel", label: "Channel" },
-                ] as const
-              ).map((tab) => {
-                const active = companionTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => handleTabChange(tab.id)}
-                    className="min-h-[36px] sm:min-h-0 sm:h-6 px-2.5 rounded-[6px] text-[10px] font-semibold transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
-                    style={
-                      active
-                        ? {
-                            background: "var(--bg-card)",
-                            color: "var(--text-primary)",
-                            boxShadow: "var(--shadow-card)",
-                          }
-                        : {
-                            background: "transparent",
-                            color: "var(--text-secondary)",
-                          }
-                    }
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
+              ) : data.unscheduledCount > 0 ? (
+                <span className="shrink-0 tabular-nums" style={{ color: "var(--text-muted)" }}>
+                  {data.unscheduledCount} undated
+                </span>
+              ) : null}
             </div>
           </div>
-
-          {isLoadingEmpty ? (
-            <div className="flex-1 min-h-[200px] rounded-lg animate-pulse" style={{ background: "var(--bg-pill)" }} />
-          ) : data.totalLeads === 0 ? (
-            <div
-              className="flex-1 min-h-[200px] px-4 py-6 rounded-lg flex items-center justify-center text-center"
-              style={{
-                background: "var(--bg-panel)",
-                border: "1px solid var(--border-main)",
-              }}
-            >
-              <p className="text-[12px] font-medium" style={{ color: "var(--text-secondary)" }}>
-                No leads recorded for {periodDescription}.
-              </p>
-            </div>
-          ) : (
-            <div className="flex-1 flex flex-col gap-2.5 min-w-0">
-              {/* Chart Canvas */}
-              <div className="flex-1 flex flex-col justify-end min-h-[196px] min-w-0 pt-2">
-                {companionTab === "hour" && (
-                  <div className="flex-1 flex flex-col justify-end min-w-0">
-                    <div className="relative flex-1 min-h-[172px] flex items-stretch gap-2">
-                      {/* Y-axis ticks */}
-                      <div
-                        className="w-7 flex flex-col justify-between text-end text-[9px] tabular-nums pb-0.5 select-none shrink-0"
-                        style={{ color: "var(--text-muted)" }}
-                        aria-hidden="true"
-                      >
-                        <span>{hourChartMaxTick}</span>
-                        <span>{Math.round(hourChartMaxTick / 2)}</span>
-                        <span>0</span>
-                      </div>
-
-                      {/* Plot + Smooth Floating Tooltip */}
-                      <div
-                        className="relative flex-1 min-w-0"
-                        onPointerOver={(e) => updateBarHoverFromEvent(e.target)}
-                        onFocus={(e) => updateBarHoverFromEvent(e.target)}
-                        onPointerLeave={clearBarHover}
-                        onBlur={(e) => {
-                          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                            clearBarHover();
-                          }
-                        }}
-                      >
-                        <div className="absolute inset-0 flex flex-col justify-between pointer-events-none" aria-hidden="true">
-                          <div className="w-full border-t border-dashed" style={{ borderColor: "var(--border-main)" }} />
-                          <div className="w-full border-t border-dashed" style={{ borderColor: "var(--border-main)" }} />
-                          <div className="w-full border-t" style={{ borderColor: "var(--border-main)" }} />
-                        </div>
-
-                        <HourlyBarGrid
-                          hourTotals={data.hourTotals}
-                          maxHourCount={data.maxHourCount}
-                          maxTick={hourChartMaxTick}
-                          onSelectHour={openHourDrilldown}
-                        />
-
-                        {activeBarTooltipData && (
-                          <div
-                            role="tooltip"
-                            aria-hidden={!barTooltip.visible}
-                            className={`pointer-events-none absolute z-30 rounded-xl px-3 py-2 shadow-lg whitespace-nowrap ${
-                              barTooltip.visible ? "opacity-100" : "opacity-0"
-                            }`}
-                            style={{
-                              ...activeBarTooltipData.style,
-                              background: "var(--bg-card)",
-                              border: "1px solid var(--border-input)",
-                            }}
-                          >
-                            <p
-                              className="text-[12px] font-bold leading-snug tabular-nums"
-                              style={{ color: "var(--text-primary)" }}
-                            >
-                              {activeBarTooltipData.title}
-                            </p>
-                            <p
-                              className="text-[11px] mt-0.5 leading-snug tabular-nums"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              {activeBarTooltipData.subtitle}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Sparse X-axis labels */}
-                    <div className="flex items-center gap-2 mt-1.5" aria-hidden="true">
-                      <span className="w-7 shrink-0" />
-                      <div
-                        className="flex-1 grid gap-0.5 sm:gap-1"
-                        style={{ gridTemplateColumns: "repeat(24, minmax(0, 1fr))" }}
-                      >
-                        {HOURS.map((hour) => (
-                          <span
-                            key={hour}
-                            className={`text-[9px] font-medium tabular-nums whitespace-nowrap overflow-visible ${
-                              hour === 0 ? "text-start" : hour === 23 ? "text-end" : "text-center"
-                            }`}
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {LABELED_HOURS.has(hour) ? formatCompactHour(hour) : ""}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {companionTab === "day" && (
-                  <div className="flex-1 flex flex-col justify-end min-w-0">
-                    <div className="relative flex-1 min-h-[172px] flex items-stretch gap-2">
-                      <div
-                        className="w-7 flex flex-col justify-between text-end text-[9px] tabular-nums pb-0.5 select-none shrink-0"
-                        style={{ color: "var(--text-muted)" }}
-                        aria-hidden="true"
-                      >
-                        <span>{dayChartMaxTick}</span>
-                        <span>{Math.round(dayChartMaxTick / 2)}</span>
-                        <span>0</span>
-                      </div>
-
-                      <div
-                        className="relative flex-1 min-w-0"
-                        onPointerOver={(e) => updateBarHoverFromEvent(e.target)}
-                        onFocus={(e) => updateBarHoverFromEvent(e.target)}
-                        onPointerLeave={clearBarHover}
-                        onBlur={(e) => {
-                          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                            clearBarHover();
-                          }
-                        }}
-                      >
-                        <div className="absolute inset-0 flex flex-col justify-between pointer-events-none" aria-hidden="true">
-                          <div className="w-full border-t border-dashed" style={{ borderColor: "var(--border-main)" }} />
-                          <div className="w-full border-t border-dashed" style={{ borderColor: "var(--border-main)" }} />
-                          <div className="w-full border-t" style={{ borderColor: "var(--border-main)" }} />
-                        </div>
-
-                        <DailyBarGrid
-                          dayTotals={data.dayTotals}
-                          maxDayCount={data.maxDayCount}
-                          maxTick={dayChartMaxTick}
-                          onSelectDay={openDayDrilldown}
-                        />
-
-                        {activeBarTooltipData && (
-                          <div
-                            role="tooltip"
-                            aria-hidden={!barTooltip.visible}
-                            className={`pointer-events-none absolute z-30 rounded-xl px-3 py-2 shadow-lg whitespace-nowrap ${
-                              barTooltip.visible ? "opacity-100" : "opacity-0"
-                            }`}
-                            style={{
-                              ...activeBarTooltipData.style,
-                              background: "var(--bg-card)",
-                              border: "1px solid var(--border-input)",
-                            }}
-                          >
-                            <p
-                              className="text-[12px] font-bold leading-snug"
-                              style={{ color: "var(--text-primary)" }}
-                            >
-                              {activeBarTooltipData.title}
-                            </p>
-                            <p
-                              className="text-[11px] mt-0.5 leading-snug tabular-nums"
-                              style={{ color: "var(--text-secondary)" }}
-                            >
-                              {activeBarTooltipData.subtitle}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 mt-1.5" aria-hidden="true">
-                      <span className="w-7 shrink-0" />
-                      <div
-                        className="flex-1 grid gap-2 sm:gap-3 px-1"
-                        style={{ gridTemplateColumns: "repeat(7, minmax(0, 1fr))" }}
-                      >
-                        {SAUDI_WEEK_DAYS.map((day) => {
-                          const isPeak =
-                            data.dayTotals[day.index] > 0 &&
-                            data.dayTotals[day.index] === data.maxDayCount;
-                          return (
-                            <span
-                              key={day.index}
-                              className="text-center text-[10px] font-semibold"
-                              style={{ color: isPeak ? "var(--text-primary)" : "var(--text-muted)" }}
-                            >
-                              {day.shortLabel}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {companionTab === "channel" && (
-                  <div className="flex-1 flex flex-col justify-center gap-2 py-1">
-                    {data.channels.map((ch, idx) => {
-                      const isTop = idx === 0;
-                      return (
-                        <button
-                          key={ch.key}
-                          type="button"
-                          onClick={() => openChannelDrilldown(ch)}
-                          className="w-full text-start px-2 py-1.5 rounded-lg transition-colors cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bg-banner)]"
-                        >
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <span
-                              className="text-[12px] font-semibold truncate"
-                              style={{ color: "var(--text-primary)" }}
-                            >
-                              {ch.label}
-                            </span>
-                            <div className="flex items-baseline gap-2 shrink-0 tabular-nums">
-                              <span
-                                className="text-[12px] font-bold"
-                                style={{ color: "var(--text-primary)" }}
-                              >
-                                {ch.count}
-                              </span>
-                              <span
-                                className="text-[10px] font-semibold w-8 text-end"
-                                style={{ color: isTop ? "var(--bg-banner)" : "var(--text-secondary)" }}
-                              >
-                                {formatSharePctLabel(ch.count, data.totalLeads)}
-                              </span>
-                            </div>
-                          </div>
-                          <div
-                            className="w-full h-2 rounded-full overflow-hidden"
-                            style={{ background: "var(--bg-pill)" }}
-                          >
-                            <div
-                              className="h-full rounded-full transition-all duration-200 ease-out"
-                              style={{
-                                width: `${ch.count > 0 ? Math.max(4, ch.sharePct) : 0}%`,
-                                background: isTop ? "var(--bg-banner)" : BAR_ACTIVE_BG,
-                              }}
-                            />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Minimal Matching Footer */}
-              <div
-                className="mt-auto pt-2 flex items-center justify-between gap-2 text-[10px] min-h-[24px]"
-                style={{ borderTop: "1px solid var(--border-main)" }}
-              >
-                <span className="min-w-0 truncate tabular-nums" style={{ color: "var(--text-secondary)" }}>
-                  {companionDefaultReadout}
-                </span>
-
-                {data.unscheduledCount > 0 && (
-                  <span className="shrink-0" style={{ color: "var(--text-muted)" }}>
-                    {data.unscheduledCount} undated
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-        </article>
-      </section>
+        )}
+      </article>
 
       {/* Shared Drill-Down Modal */}
       {drilldown && (
