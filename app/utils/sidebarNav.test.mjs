@@ -252,6 +252,48 @@ describe("sidebarNav (3-Workspace Grouped Navigation)", () => {
         { kind: "link", label: "Profile", href: "/profile" },
       ]
     );
+
+    // Non-Chairman staff granted multiple department inboxes get one unified sidebar with a grouped Inbox dropdown
+    const crossDeptOperationUser = {
+      role: "operation",
+      effectivePages: ["inbox_admissions", "inbox_operation", "tasks", "payments"],
+    };
+    const crossDeptEntries = buildSidebarNav({
+      canAccess: (href) => canAccessRoute(crossDeptOperationUser, href),
+      isChairman: false,
+      badgeCounts: SAMPLE_BADGES,
+      workspace: "operation",
+    });
+    assert.deepEqual(
+      crossDeptEntries.map((e) =>
+        e.kind === "group"
+          ? {
+              kind: "group",
+              id: e.id,
+              label: e.label,
+              badgeCount: e.collapsedBadge?.count ?? 0,
+              badgeTone: e.collapsedBadge?.tone,
+              children: e.children.map((c) => ({ label: c.label, href: c.href })),
+            }
+          : { kind: "link", id: e.id, label: e.label, href: e.href }
+      ),
+      [
+        {
+          kind: "group",
+          id: "inbox",
+          label: "Inbox",
+          badgeCount: 5,
+          badgeTone: "banner",
+          children: [
+            { label: "Admission", href: "/" },
+            { label: "Operation", href: "/operation-inbox" },
+          ],
+        },
+        { kind: "link", id: "tasks", label: "Tasks", href: "/tasks" },
+        { kind: "link", id: "payments", label: "Payments", href: "/payments" },
+        { kind: "link", id: "profile", label: "Profile", href: "/profile" },
+      ]
+    );
   });
 
   it("auto-expands active groups while allowing manual collapse on the current route", () => {

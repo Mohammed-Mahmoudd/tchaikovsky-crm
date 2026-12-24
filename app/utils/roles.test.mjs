@@ -208,6 +208,19 @@ describe("CRM roles & permissions", () => {
     assert.equal(isAssignableForInbox("chairman", "finance"), true);
     assert.equal(isAssignableForInbox("operation", "finance"), false);
     assert.equal(isAssignableForInbox("admission_officer", "finance"), false);
+
+    // Finance must never receive Admissions Report (/reports) even if present in stored overrides
+    const financeWithLegacyReports = {
+      role: "finance",
+      effectivePages: ["inbox_finance", "payments", "reports"],
+      allowedPages: ["inbox_finance", "payments", "reports"],
+    };
+    assert.deepEqual(getEffectivePagesForUser(financeWithLegacyReports), ["inbox_finance", "payments"]);
+    assert.equal(canAccessRoute(financeWithLegacyReports, "/reports"), false);
+    assert.deepEqual(
+      resolveEffectivePages("finance", ["inbox_finance", "reports"], { finance: ["inbox_finance", "reports"] }),
+      ["inbox_finance"]
+    );
   });
 
   it("reconciles team-member PATCH responses and detects silent server role rejections", () => {

@@ -351,6 +351,27 @@ function extractRole(subject: RoleOrUserSubject): CanonicalRole {
   return normalizeRole(subject ?? undefined);
 }
 
+const DISALLOWED_PAGES_BY_ROLE: Readonly<
+  Partial<Record<CanonicalRole, ReadonlySet<PageAccessKey>>>
+> = {
+  finance: new Set<PageAccessKey>(["reports"]),
+};
+
+/** Returns true when a configurable page key is permanently disallowed for the given role. */
+export function isPageDisallowedForRole(
+  role: string | null | undefined,
+  pageKey: PageAccessKey
+): boolean {
+  const disallowed = DISALLOWED_PAGES_BY_ROLE[normalizeRole(role)];
+  return Boolean(disallowed && disallowed.has(pageKey));
+}
+
+function filterPagesForRole(role: CanonicalRole, pages: PageAccessKey[]): PageAccessKey[] {
+  const disallowed = DISALLOWED_PAGES_BY_ROLE[role];
+  if (!disallowed) return pages;
+  return pages.filter((k) => !disallowed.has(k));
+}
+
 /** Deduplicates and canonically orders valid configurable page keys. */
 export function sanitizePageKeys(raw: ReadonlyArray<string> | null | undefined): PageAccessKey[] | null {
   if (!Array.isArray(raw)) return null;
@@ -382,12 +403,14 @@ export function resolveEffectivePages(
     return [...CONFIGURABLE_PAGE_KEYS];
   }
   const cleanUser = sanitizePageKeys(allowedPages);
-  if (cleanUser && cleanUser.length > 0) {
-    return cleanUser;
+  if (cleanUser) {
+    const filteredUser = filterPagesForRole(norm, cleanUser);
+    if (filteredUser.length > 0) return filteredUser;
   }
   const policyPages = rolePolicies ? sanitizePageKeys(rolePolicies[norm]) : null;
-  if (policyPages && policyPages.length > 0) {
-    return policyPages;
+  if (policyPages) {
+    const filteredPolicy = filterPagesForRole(norm, policyPages);
+    if (filteredPolicy.length > 0) return filteredPolicy;
   }
   return getSystemDefaultPagesForRole(norm);
 }
@@ -398,9 +421,15 @@ export function getEffectivePagesForUser(subject: RoleOrUserSubject): PageAccess
     const norm = normalizeRole(subject.role ?? undefined);
     if (norm === "chairman") return [...CONFIGURABLE_PAGE_KEYS];
     const fromEffective = sanitizePageKeys(subject.effectivePages);
-    if (fromEffective && fromEffective.length > 0) return fromEffective;
+    if (fromEffective) {
+      const filteredEffective = filterPagesForRole(norm, fromEffective);
+      if (filteredEffective.length > 0) return filteredEffective;
+    }
     const fromAllowed = sanitizePageKeys(subject.allowedPages);
-    if (fromAllowed && fromAllowed.length > 0) return fromAllowed;
+    if (fromAllowed) {
+      const filteredAllowed = filterPagesForRole(norm, fromAllowed);
+      if (filteredAllowed.length > 0) return filteredAllowed;
+    }
     return getSystemDefaultPagesForRole(norm);
   }
   return getSystemDefaultPagesForRole(subject ?? undefined);
@@ -411,6 +440,7 @@ export function hasPageAccess(subject: RoleOrUserSubject, pageKey: PageAccessKey
   const norm = extractRole(subject);
   if (norm === "chairman") return true;
   if (pageKey === "agent") return false;
+  if (isPageDisallowedForRole(norm, pageKey)) return false;
   return getEffectivePagesForUser(subject).includes(pageKey);
 }
 
@@ -910,15 +940,27 @@ export function reconcileMemberPatchResponse<T extends PatchableTeamMember>({
         ? payload.user.branch.trim()
         : previousMember.branch || ""
       : "";
-  const persistedAllowedPages =
+  const rawAllowed =
     persistedRole === "chairman"
       ? null
       : payload.user.allowedPages !== undefined
         ? sanitizePageKeys(payload.user.allowedPages)
         : previousMember.allowedPages ?? null;
-  const persistedEffectivePages =
+  const persistedAllowedPages =
+    rawAllowed !== null
+      ? (() => {
+          const filtered = filterPagesForRole(persistedRole, rawAllowed);
+          return filtered.length > 0 ? filtered : null;
+        })()
+      : null;
+  const rawEffective =
     payload.user.effectivePages !== undefined
-      ? sanitizePageKeys(payload.user.effectivePages) || resolveEffectivePages(persistedRole, persistedAllowedPages)
+      ? sanitizePageKeys(payload.user.effectivePages)
+      : null;
+  const filteredEffective = rawEffective ? filterPagesForRole(persistedRole, rawEffective) : null;
+  const persistedEffectivePages =
+    filteredEffective && filteredEffective.length > 0
+      ? filteredEffective
       : resolveEffectivePages(persistedRole, persistedAllowedPages);
 
   const persistedMember: T = {

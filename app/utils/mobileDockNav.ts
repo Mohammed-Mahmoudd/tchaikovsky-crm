@@ -156,7 +156,7 @@ export function buildMobileDockNav({
       active: isDockRouteActive(pathname, entry.href),
     }));
 
-  const enableInboxLongPress = isChairman && inboxes.length > 1;
+  const enableInboxLongPress = inboxes.length > 1;
   const items: MobileDockItem[] = [];
 
   type DockCandidate = {

@@ -448,9 +448,11 @@ export function resolveActiveWorkspace({
 }
 
 /**
- * Builds the workspace-scoped sidebar navigation tree for the active department.
- * Groups with 2+ accessible routes render as collapsible dropdown groups; single-route
- * groups collapse cleanly into direct top-level links.
+ * Builds the sidebar navigation tree:
+ * - For Chairman: workspace-scoped navigation across the 3 isolated department workspaces
+ *   (`Admissions`, `Operations`, `Finance`).
+ * - For all other roles: a single unified sidebar with all accessible pages (grouping
+ *   multiple accessible inboxes cleanly under one `Inbox` dropdown with no workspace transfer).
  */
 export function buildSidebarNav({
   canAccess,
@@ -463,8 +465,218 @@ export function buildSidebarNav({
   badgeCounts: SidebarBadgeCounts;
   workspace?: WorkspaceKey | null;
 }): SidebarNavEntry[] {
-  const activeWorkspace = resolveActiveWorkspace({ preferred: workspace, canAccess });
   const entries: SidebarNavEntry[] = [];
+
+  if (!isChairman) {
+    const admUnread = canAccess("/") ? Math.max(0, badgeCounts.inbox) : 0;
+    const opUnread = canAccess("/operation-inbox") ? Math.max(0, badgeCounts.operationInbox) : 0;
+    const finUnread = canAccess("/finance-inbox") ? Math.max(0, badgeCounts.financeInbox ?? 0) : 0;
+    const totalInboxUnread = admUnread + opUnread + finUnread;
+
+    const inboxEntry = resolveGroupOrLeaf({
+      id: "inbox",
+      label: "Inbox",
+      icon: "inbox",
+      canAccess,
+      candidates: [
+        {
+          id: "inbox-admission",
+          href: "/",
+          label: "Admission",
+          standaloneLabel: "Inbox",
+          icon: "inbox",
+          badge: buildPositiveBadge(badgeCounts.inbox, "banner"),
+        },
+        {
+          id: "inbox-operation",
+          href: "/operation-inbox",
+          label: "Operation",
+          standaloneLabel: "Operation Inbox",
+          icon: "operation-inbox",
+          badge: buildPositiveBadge(badgeCounts.operationInbox, "banner"),
+        },
+        {
+          id: "inbox-finance",
+          href: "/finance-inbox",
+          label: "Finance",
+          standaloneLabel: "Finance Inbox",
+          icon: "finance-inbox",
+          badge: buildPositiveBadge(badgeCounts.financeInbox ?? 0, "banner"),
+        },
+      ],
+      collapsedBadge: buildPositiveBadge(
+        totalInboxUnread,
+        "banner",
+        formatSummaryTitle([
+          { count: admUnread, singular: "admission unread", plural: "admission unread" },
+          { count: opUnread, singular: "operation unread", plural: "operation unread" },
+          { count: finUnread, singular: "finance unread", plural: "finance unread" },
+        ])
+      ),
+    });
+    if (inboxEntry) entries.push(inboxEntry);
+
+    const leadsTotal =
+      (canAccess("/auditions") ? Math.max(0, badgeCounts.auditions) : 0) +
+      (canAccess("/leads") ? Math.max(0, badgeCounts.leads) : 0) +
+      (canAccess("/follow-ups") ? Math.max(0, badgeCounts.followUps) : 0);
+    const leadsManagementEntry = resolveGroupOrLeaf({
+      id: "leads-management",
+      label: "Leads Management",
+      icon: "leads-management",
+      canAccess,
+      candidates: [
+        {
+          id: "auditions",
+          href: "/auditions",
+          label: "Auditions",
+          standaloneLabel: "Auditions",
+          icon: "auditions",
+          badge: buildPositiveBadge(badgeCounts.auditions, "green"),
+        },
+        {
+          id: "pipeline",
+          href: "/pipeline",
+          label: "Pipeline",
+          standaloneLabel: "Pipeline",
+          icon: "pipeline",
+        },
+        {
+          id: "leads",
+          href: "/leads",
+          label: "Leads",
+          standaloneLabel: "Leads",
+          icon: "leads",
+          badge: buildPositiveBadge(badgeCounts.leads, "amber"),
+        },
+        {
+          id: "follow-ups",
+          href: "/follow-ups",
+          label: "Follow-ups",
+          standaloneLabel: "Follow-ups",
+          icon: "follow-ups",
+          badge: buildPositiveBadge(badgeCounts.followUps, "red"),
+        },
+      ],
+      collapsedBadge: buildPositiveBadge(
+        leadsTotal,
+        "neutral",
+        formatSummaryTitle([
+          { count: canAccess("/auditions") ? badgeCounts.auditions : 0, singular: "booked audition", plural: "booked auditions" },
+          { count: canAccess("/leads") ? badgeCounts.leads : 0, singular: "new lead", plural: "new leads" },
+          { count: canAccess("/follow-ups") ? badgeCounts.followUps : 0, singular: "follow-up", plural: "follow-ups" },
+        ])
+      ),
+    });
+    if (leadsManagementEntry) entries.push(leadsManagementEntry);
+
+    const operationTasksCount = Math.max(0, badgeCounts.operationTasks ?? 0);
+    if (canAccess("/tasks")) {
+      entries.push({
+        kind: "link",
+        id: "tasks",
+        href: "/tasks",
+        label: "Tasks",
+        icon: "tasks",
+        badge: buildPositiveBadge(
+          operationTasksCount,
+          "red",
+          formatSummaryTitle([{ count: operationTasksCount, singular: "open task", plural: "open tasks" }])
+        ),
+      });
+    }
+
+    const pendingPaymentsCount = Math.max(0, badgeCounts.pendingPayments ?? 0);
+    if (canAccess("/payments")) {
+      entries.push({
+        kind: "link",
+        id: "payments",
+        href: "/payments",
+        label: "Payments",
+        icon: "payments",
+        badge: buildPositiveBadge(
+          pendingPaymentsCount,
+          "amber",
+          formatSummaryTitle([
+            { count: pendingPaymentsCount, singular: "pending payment", plural: "pending payments" },
+          ])
+        ),
+      });
+    }
+
+    const accessibleTeamKpiCount = [
+      "/team-performance",
+      "/operations/team",
+      "/finance/team",
+    ].filter((route) => canAccess(route)).length;
+    const qualifyTeamLabels = accessibleTeamKpiCount > 1;
+
+    const reportsEntry = resolveGroupOrLeaf({
+      id: "reports",
+      label: "Reports",
+      icon: "reports",
+      canAccess,
+      candidates: [
+        {
+          id: "reports-admissions",
+          href: "/reports",
+          label: "Admissions Report",
+          standaloneLabel: "Admissions Report",
+          icon: "reports",
+        },
+        {
+          id: "team-admissions",
+          href: "/team-performance",
+          label: qualifyTeamLabels ? "Admissions Team KPIs" : "Team KPIs",
+          standaloneLabel: qualifyTeamLabels ? "Admissions Team KPIs" : "Team KPIs",
+          icon: "team-activities",
+        },
+        {
+          id: "reports-operation-overview",
+          href: "/operations/reports",
+          label: "Operations Report",
+          standaloneLabel: "Operations Report",
+          icon: "reports",
+        },
+        {
+          id: "team-operation",
+          href: "/operations/team",
+          label: qualifyTeamLabels ? "Operations Team KPIs" : "Team KPIs",
+          standaloneLabel: qualifyTeamLabels ? "Operations Team KPIs" : "Team KPIs",
+          icon: "team-activities",
+        },
+        {
+          id: "reports-finance-overview",
+          href: "/finance/reports",
+          label: "Finance Report",
+          standaloneLabel: "Finance Report",
+          icon: "reports",
+        },
+        {
+          id: "team-finance",
+          href: "/finance/team",
+          label: qualifyTeamLabels ? "Finance Team KPIs" : "Team KPIs",
+          standaloneLabel: qualifyTeamLabels ? "Finance Team KPIs" : "Team KPIs",
+          icon: "team-activities",
+        },
+      ],
+    });
+    if (reportsEntry) entries.push(reportsEntry);
+
+    if (canAccess("/profile")) {
+      entries.push({
+        kind: "link",
+        id: "profile",
+        href: "/profile",
+        label: "Profile",
+        icon: "profile",
+      });
+    }
+
+    return entries;
+  }
+
+  const activeWorkspace = resolveActiveWorkspace({ preferred: workspace, canAccess });
 
   if (activeWorkspace === "admissions") {
     if (canAccess("/")) {

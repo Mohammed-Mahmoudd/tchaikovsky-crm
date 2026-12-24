@@ -252,17 +252,19 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
       lastRouteByWorkspace: storedLastRoutes,
     });
   }, [user, badgeCounts, activeWorkspace, pathWorkspace, pathname]);
-  const showWorkspaceSwitcher = workspaceItems.length > 1;
+  const isChairman = normalizeRole(user?.role) === 'chairman';
+  const isOnSettingsScreen = pathname === '/settings' || pathname.startsWith('/settings/');
+  const showWorkspaceSwitcher = isChairman && workspaceItems.length > 1;
   const activeWorkspaceMeta = useMemo(
     () => WORKSPACE_DEFINITIONS.find((w) => w.key === activeWorkspace) ?? WORKSPACE_DEFINITIONS[0],
     [activeWorkspace]
   );
   const nextWorkspaceItem = useMemo(() => {
-    if (workspaceItems.length <= 1) return null;
+    if (!showWorkspaceSwitcher) return null;
     const activeIdx = workspaceItems.findIndex((w) => w.active);
     const nextIdx = activeIdx >= 0 ? (activeIdx + 1) % workspaceItems.length : 0;
     return workspaceItems[nextIdx] ?? null;
-  }, [workspaceItems]);
+  }, [showWorkspaceSwitcher, workspaceItems]);
   const inactiveWorkspaceAlerts = useMemo(() => {
     const others = workspaceItems.filter((w) => !w.active && w.badge && w.badge.count > 0);
     const total = others.reduce((sum, w) => sum + (w.badge?.count ?? 0), 0);
@@ -275,13 +277,13 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
   const activeInboxMode = useMemo(() => getInboxModeForPath(pathname), [pathname]);
   const effectiveSearchInbox: InboxMode | null = useMemo(() => {
     if (activeInboxMode !== null) return activeInboxMode;
-    if (canAccessInbox(user, activeWorkspace)) return activeWorkspace;
+    if (isChairman && canAccessInbox(user, activeWorkspace)) return activeWorkspace;
     const accessible: InboxMode[] = [];
     if (canAccessInbox(user, 'admissions')) accessible.push('admissions');
     if (canAccessInbox(user, 'operation')) accessible.push('operation');
     if (canAccessInbox(user, 'finance')) accessible.push('finance');
     return accessible.length === 1 ? accessible[0] : null;
-  }, [activeInboxMode, activeWorkspace, user]);
+  }, [activeInboxMode, activeWorkspace, isChairman, user]);
   const activeInboxLabel = effectiveSearchInbox ? getInboxDisplayTitle(effectiveSearchInbox) : null;
 
   const scopedConversations =
@@ -552,14 +554,18 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
         const ws = workspaceItems[idx];
         if (ws && !ws.active) {
           e.preventDefault();
-          markTeamSidebarNavigation();
           setRememberedWorkspace(ws.key);
           try {
             window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, ws.key);
           } catch {
             // Ignore storage errors
           }
-          router.push(ws.href);
+          if (isOnSettingsScreen) {
+            warmWorkspace(ws.key);
+          } else {
+            markTeamSidebarNavigation();
+            router.push(ws.href);
+          }
         }
       } else if (e.key === 'Escape') {
         setRailFlyout(null);
@@ -583,6 +589,8 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
     isMobileOpen,
     onCloseMobile,
     showWorkspaceSwitcher,
+    isOnSettingsScreen,
+    warmWorkspace,
     workspaceItems,
     router,
   ]);
@@ -936,56 +944,100 @@ export function Sidebar({ isMobileOpen, onCloseMobile }: SidebarProps) {
           ) : (
             <>
               <div className="min-w-0 flex-1">
-                <h2
-                  className="text-[10px] font-bold tracking-widest uppercase truncate"
-                  style={{ color: 'var(--bg-banner)' }}
-                >
-                  Tchaikovsky School CRM
-                </h2>
-
                 {showWorkspaceSwitcher && nextWorkspaceItem ? (
-                  <Link
-                    href={nextWorkspaceItem.href}
-                    onMouseEnter={() => warmWorkspace(nextWorkspaceItem.key)}
-                    onFocus={() => warmWorkspace(nextWorkspaceItem.key)}
-                    onClick={() => {
-                      markTeamSidebarNavigation();
-                      setRememberedWorkspace(nextWorkspaceItem.key);
-                      try {
-                        window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, nextWorkspaceItem.key);
-                      } catch {
-                        // Ignore storage errors
-                      }
-                      if (isMobileOpen) {
-                        handleCloseNavigationOverlays(true);
-                      }
-                    }}
-                    aria-label={`Workspace: ${activeWorkspaceMeta.label}. Click to switch to ${nextWorkspaceItem.label}`}
-                    title={
-                      inactiveWorkspaceAlerts.title
-                        ? `Switch to ${nextWorkspaceItem.label} (${inactiveWorkspaceAlerts.title})`
-                        : `Switch to ${nextWorkspaceItem.label}`
-                    }
-                    className="group inline-flex items-center gap-1.5 max-w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bg-banner)] rounded"
-                  >
-                    <span
+                  <>
+                    <h2
+                      className="text-[10px] font-bold tracking-widest uppercase truncate"
+                      style={{ color: 'var(--bg-banner)' }}
+                    >
+                      Tchaikovsky School CRM
+                    </h2>
+                    {isOnSettingsScreen ? (
+                      <button
+                        type="button"
+                        onMouseEnter={() => warmWorkspace(nextWorkspaceItem.key)}
+                        onFocus={() => warmWorkspace(nextWorkspaceItem.key)}
+                        onClick={() => {
+                          setRememberedWorkspace(nextWorkspaceItem.key);
+                          try {
+                            window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, nextWorkspaceItem.key);
+                          } catch {
+                            // Ignore storage errors
+                          }
+                          warmWorkspace(nextWorkspaceItem.key);
+                        }}
+                        aria-label={`Workspace: ${activeWorkspaceMeta.label}. Click to switch sidebar to ${nextWorkspaceItem.label}`}
+                        title={
+                          inactiveWorkspaceAlerts.title
+                            ? `Switch sidebar to ${nextWorkspaceItem.label} (${inactiveWorkspaceAlerts.title})`
+                            : `Switch sidebar to ${nextWorkspaceItem.label}`
+                        }
+                        className="group inline-flex items-center gap-1.5 max-w-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bg-banner)] rounded"
+                      >
+                        <span
+                          className="text-lg font-bold tracking-tight leading-snug truncate"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {activeWorkspaceMeta.label}
+                        </span>
+                        <ArrowLeftRight
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: 'var(--bg-banner)' }}
+                        />
+                      </button>
+                    ) : (
+                      <Link
+                        href={nextWorkspaceItem.href}
+                        onMouseEnter={() => warmWorkspace(nextWorkspaceItem.key)}
+                        onFocus={() => warmWorkspace(nextWorkspaceItem.key)}
+                        onClick={() => {
+                          markTeamSidebarNavigation();
+                          setRememberedWorkspace(nextWorkspaceItem.key);
+                          try {
+                            window.sessionStorage.setItem(WORKSPACE_STORAGE_KEY, nextWorkspaceItem.key);
+                          } catch {
+                            // Ignore storage errors
+                          }
+                          if (isMobileOpen) {
+                            handleCloseNavigationOverlays(true);
+                          }
+                        }}
+                        aria-label={`Workspace: ${activeWorkspaceMeta.label}. Click to switch to ${nextWorkspaceItem.label}`}
+                        title={
+                          inactiveWorkspaceAlerts.title
+                            ? `Switch to ${nextWorkspaceItem.label} (${inactiveWorkspaceAlerts.title})`
+                            : `Switch to ${nextWorkspaceItem.label}`
+                        }
+                        className="group inline-flex items-center gap-1.5 max-w-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bg-banner)] rounded"
+                      >
+                        <span
+                          className="text-lg font-bold tracking-tight leading-snug truncate"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {activeWorkspaceMeta.label}
+                        </span>
+                        <ArrowLeftRight
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: 'var(--bg-banner)' }}
+                        />
+                      </Link>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <h2
+                      className="text-[10px] font-bold tracking-widest uppercase truncate"
+                      style={{ color: 'var(--bg-banner)' }}
+                    >
+                      Tchaikovsky School
+                    </h2>
+                    <p
                       className="text-lg font-bold tracking-tight leading-snug truncate"
                       style={{ color: 'var(--text-primary)' }}
                     >
-                      {activeWorkspaceMeta.label}
-                    </span>
-                    <ArrowLeftRight
-                      className="w-3.5 h-3.5 shrink-0"
-                      style={{ color: 'var(--bg-banner)' }}
-                    />
-                  </Link>
-                ) : (
-                  <p
-                    className="text-lg font-bold tracking-tight leading-snug truncate"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    {activeWorkspaceMeta.label}
-                  </p>
+                      CRM
+                    </p>
+                  </>
                 )}
               </div>
 

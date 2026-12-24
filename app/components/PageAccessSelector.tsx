@@ -5,6 +5,7 @@ import { Check, Lock } from "lucide-react";
 import {
   CONFIGURABLE_PAGE_KEYS,
   PAGE_ACCESS_CATALOG,
+  isPageDisallowedForRole,
   type CanonicalRole,
   type PageAccessGroup,
   type PageAccessKey,
@@ -35,30 +36,34 @@ export function PageAccessSelector({
   disabled = false,
   compact = false,
 }: PageAccessSelectorProps) {
-  const selectedSet = new Set<PageAccessKey>(selectedPages);
-  const allSelected = selectedSet.size === CONFIGURABLE_PAGE_KEYS.length;
+  const availableKeys = role
+    ? CONFIGURABLE_PAGE_KEYS.filter((k) => !isPageDisallowedForRole(role, k))
+    : CONFIGURABLE_PAGE_KEYS;
+  const availableKeySet = new Set<PageAccessKey>(availableKeys);
+  const selectedSet = new Set<PageAccessKey>(selectedPages.filter((k) => availableKeySet.has(k)));
+  const allSelected = selectedSet.size === availableKeys.length;
 
   const togglePage = (key: PageAccessKey) => {
-    if (disabled) return;
+    if (disabled || !availableKeySet.has(key)) return;
     const next = new Set(selectedSet);
     if (next.has(key)) {
       next.delete(key);
     } else {
       next.add(key);
     }
-    onChange(CONFIGURABLE_PAGE_KEYS.filter((k) => next.has(k)));
+    onChange(availableKeys.filter((k) => next.has(k)));
   };
 
   const handleSelectAll = () => {
     if (disabled) return;
-    onChange([...CONFIGURABLE_PAGE_KEYS]);
+    onChange([...availableKeys]);
   };
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span className="text-[11px] font-medium" style={{ color: "var(--text-secondary)" }}>
-          {selectedSet.size} of {CONFIGURABLE_PAGE_KEYS.length} pages selected
+          {selectedSet.size} of {availableKeys.length} pages selected
         </span>
         {!disabled && !allSelected && (
           <button
@@ -74,7 +79,10 @@ export function PageAccessSelector({
 
       <div className={compact ? "space-y-3" : "space-y-4"}>
         {PAGE_GROUPS.map((group) => {
-          const items = PAGE_ACCESS_CATALOG.filter((p) => p.group === group);
+          const items = PAGE_ACCESS_CATALOG.filter(
+            (p) => p.group === group && availableKeySet.has(p.key)
+          );
+          if (items.length === 0) return null;
           return (
             <fieldset key={group} className="space-y-1.5 min-w-0">
               <legend
