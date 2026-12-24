@@ -19,6 +19,7 @@ import EditableLeadName from "./EditableLeadName";
 import LeadLabelsSection from "./LeadLabelsSection";
 import LeadCashInSection from "./LeadCashInSection";
 import PipelineStageSection from "./PipelineStageSection";
+import { LeadSourceSection } from "./SourceAttributionBadge";
 import { WebsiteLeadFormFields } from "./WebsiteLeadDetails";
 import {
   buildLeadNamePatchUpdates,
@@ -379,28 +380,7 @@ export function ConversationDetailsSidebar({
       {!isDedicatedWaConv && (
         <>
       {/* SOURCE */}
-      <div className="mb-5">
-        <h3 className="text-[9px] font-bold tracking-widest text-[#0066FF] uppercase mb-2">
-          Source
-        </h3>
-        {typeof conversation.source !== "object" || !conversation.source ? (
-          <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-            {String(conversation.source || "Organic / Direct")}
-          </p>
-        ) : (
-          <div className="rounded-[6px] p-2.5" style={{ background: "var(--bg-input)" }}>
-            <p className="text-[11px] font-bold mb-0.5" style={{ color: "var(--text-primary)" }}>
-              {conversation.source.campaign || "Organic / Direct"}
-            </p>
-            <p className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
-              {conversation.source.adset || "—"}
-            </p>
-            <p className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
-              {conversation.source.ad || "—"}
-            </p>
-          </div>
-        )}
-      </div>
+      <LeadSourceSection source={conversation.source} variant="sidebar" />
 
       {/* PIPELINE */}
       <PipelineStageSection

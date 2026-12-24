@@ -9,6 +9,8 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { formatLostReasonDisplay, getLostReasonLabel } from "../utils/lostReasons";
+import type { SourceAttributionMeta } from "../utils/leadSource";
+import { SourceAttributionBadge } from "./SourceAttributionBadge";
 import {
   PIPELINE_STAGE_THEME_TOKENS,
   type PipelineStage,
@@ -23,6 +25,7 @@ export interface PipelineTableLead {
   campaignLabel: string;
   campaignFull: string;
   sourceDisplay: string;
+  sourceAttribution?: SourceAttributionMeta;
   stage: PipelineStage;
   lostReason?: string;
   lostReasonNote?: string;
@@ -110,7 +113,12 @@ const PipelineTableRow = memo(function PipelineTableRow({
         style={{ color: "var(--text-secondary)" }}
         title={lead.sourceDisplay || lead.campaignFull}
       >
-        <span className="block truncate">{lead.campaignLabel}</span>
+        <div className="flex flex-col items-start gap-1 min-w-0">
+          <span className="block max-w-full truncate">{lead.campaignLabel}</span>
+          {lead.sourceAttribution && (
+            <SourceAttributionBadge attribution={lead.sourceAttribution} compact />
+          )}
+        </div>
       </td>
       <td className="px-4 lg:px-6 py-3 whitespace-nowrap">
         <div className="flex flex-col items-start gap-0.5">
@@ -184,13 +192,18 @@ const PipelineMobileCard = memo(function PipelineMobileCard({
       </div>
 
       <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span
-          className="truncate min-w-0 flex-1"
-          style={{ color: "var(--text-secondary)" }}
-          title={lead.sourceDisplay || lead.campaignFull}
-        >
-          {lead.campaignLabel}
-        </span>
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <span
+            className="truncate min-w-0"
+            style={{ color: "var(--text-secondary)" }}
+            title={lead.sourceDisplay || lead.campaignFull}
+          >
+            {lead.campaignLabel}
+          </span>
+          {lead.sourceAttribution && (
+            <SourceAttributionBadge attribution={lead.sourceAttribution} compact />
+          )}
+        </div>
         <span
           className="text-[11px] shrink-0 tabular-nums"
           style={{ color: "var(--text-muted)" }}

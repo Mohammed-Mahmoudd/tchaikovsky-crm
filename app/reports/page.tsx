@@ -6,6 +6,7 @@ import { useMobileBackLayer } from '../hooks/useMobileBackLayer';
 import { LeadArrivalHeatmap } from '../components/LeadArrivalHeatmap';
 import { buildLeadArrivalHeatmap } from '../utils/leadArrivalHeatmap';
 import { resolveConversationCashPayments } from '../utils/leadCash';
+import { resolveSourceAttribution } from '../utils/leadSource';
 import {
   clampRatePct,
   computeTeamFunnelSummary,
@@ -33,6 +34,10 @@ import {
 type CampaignStats = {
   campaign: string;
   leads: number;
+  verifiedLeads: number;
+  highLeads: number;
+  mediumLeads: number;
+  organicLeads: number;
   booked: number;
   attended: number;
   enrolled: number;
@@ -206,6 +211,7 @@ export default function ReportsPage() {
     attendedPct,
     enrolledPct,
     campaignRows,
+    attributionSummary,
     heatmapData,
     bookedBreakdownList,
     attendedBreakdownList,
@@ -239,6 +245,10 @@ export default function ReportsPage() {
         campaignMap[campName] = {
           campaign: campName,
           leads: 0,
+          verifiedLeads: 0,
+          highLeads: 0,
+          mediumLeads: 0,
+          organicLeads: 0,
           booked: 0,
           attended: 0,
           enrolled: 0,
@@ -248,6 +258,7 @@ export default function ReportsPage() {
       }
       return campaignMap[campName];
     };
+    const attributionTotals = { total: 0, verified: 0, high: 0, medium: 0, organic: 0 };
 
     const bookedList: Array<{
       id: string;
@@ -310,6 +321,21 @@ export default function ReportsPage() {
       if (isPipelineLead && inPeriod(getCreatedTime(c))) {
         const entry = ensureCampaign(campName);
         entry.leads += 1;
+        const attr = resolveSourceAttribution(c.source);
+        attributionTotals.total += 1;
+        if (attr.confidence === 'verified') {
+          entry.verifiedLeads += 1;
+          attributionTotals.verified += 1;
+        } else if (attr.confidence === 'high') {
+          entry.highLeads += 1;
+          attributionTotals.high += 1;
+        } else if (attr.confidence === 'medium') {
+          entry.mediumLeads += 1;
+          attributionTotals.medium += 1;
+        } else {
+          entry.organicLeads += 1;
+          attributionTotals.organic += 1;
+        }
         if (c.pipeline === 'Lost' || c.pipeline === 'Unqualified') {
           entry.unqualified += 1;
         }
@@ -412,6 +438,9 @@ export default function ReportsPage() {
     const ePct = `${Math.round(clampRatePct(enr, total))}%`;
     const avgCash = enr > 0 ? Math.round(totalCash / enr) : 0;
 
+    const attributedCount =
+      attributionTotals.verified + attributionTotals.high + attributionTotals.medium;
+
     return {
       totalLeads: total,
       auditionsBooked: booked,
@@ -423,6 +452,17 @@ export default function ReportsPage() {
       attendedPct: aPct,
       enrolledPct: ePct,
       campaignRows: rows,
+      attributionSummary: {
+        ...attributionTotals,
+        attributedPct:
+          attributionTotals.total > 0
+            ? Math.round((attributedCount / attributionTotals.total) * 100)
+            : 0,
+        verifiedPct:
+          attributionTotals.total > 0
+            ? Math.round((attributionTotals.verified / attributionTotals.total) * 100)
+            : 0,
+      },
       heatmapData: arrivalHeatmap,
       bookedBreakdownList: bookedList,
       attendedBreakdownList: attendedList,
@@ -671,6 +711,66 @@ export default function ReportsPage() {
 
         {/* Campaign Breakdown Table */}
         <div className="rounded-xl overflow-hidden shadow-sm mb-6" style={{ background: 'var(--bg-card)', border: '1px solid var(--border-main)' }}>
+          {attributionSummary.total > 0 && (
+            <div
+              className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+              style={{ borderBottom: '1px solid var(--border-main)', background: 'var(--bg-panel)' }}
+            >
+              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Source attribution accuracy ({attributionSummary.attributedPct}% attributed)
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                  style={{
+                    background: 'var(--label-green-bg)',
+                    border: '1px solid var(--label-green-border)',
+                    color: 'var(--label-green-text)',
+                  }}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--label-green-dot)' }} aria-hidden="true" />
+                  Verified: {attributionSummary.verified} ({attributionSummary.verifiedPct}%)
+                </span>
+                {attributionSummary.high > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                    style={{
+                      background: 'var(--label-blue-bg)',
+                      border: '1px solid var(--label-blue-border)',
+                      color: 'var(--label-blue-text)',
+                    }}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--label-blue-dot)' }} aria-hidden="true" />
+                    High match: {attributionSummary.high}
+                  </span>
+                )}
+                {attributionSummary.medium > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                    style={{
+                      background: 'var(--label-amber-bg)',
+                      border: '1px solid var(--label-amber-border)',
+                      color: 'var(--label-amber-text)',
+                    }}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--label-amber-dot)' }} aria-hidden="true" />
+                    Campaign match: {attributionSummary.medium}
+                  </span>
+                )}
+                <span
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                  style={{
+                    background: 'var(--label-slate-bg)',
+                    border: '1px solid var(--label-slate-border)',
+                    color: 'var(--label-slate-text)',
+                  }}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--label-slate-dot)' }} aria-hidden="true" />
+                  Direct: {attributionSummary.organic}
+                </span>
+              </div>
+            </div>
+          )}
           <div className="overflow-x-auto w-full" style={{ WebkitOverflowScrolling: 'touch' }}>
             {campaignRows.length === 0 ? (
               <div className="p-8 text-center">
@@ -697,12 +797,26 @@ export default function ReportsPage() {
                 <div className="md:hidden divide-y divide-[var(--border-main)]">
                   {campaignRows.map((c) => {
                     const convPct = c.leads > 0 ? `${Math.round((c.enrolled / c.leads) * 100)}%` : '0%';
+                    const matchedLeads = c.highLeads + c.mediumLeads;
+                    const accuracyText =
+                      c.leads === 0
+                        ? '—'
+                        : c.organicLeads === c.leads
+                          ? 'Direct'
+                          : matchedLeads === 0
+                            ? '100% verified'
+                            : `${c.verifiedLeads} verified · ${matchedLeads} matched`;
                     return (
                       <div key={c.campaign} className="p-3.5 space-y-2.5">
                         <div className="flex items-start justify-between gap-2">
-                          <p className="text-[13px] font-semibold break-words min-w-0 flex-1" style={{ color: 'var(--text-primary)' }}>
-                            {c.campaign}
-                          </p>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[13px] font-semibold break-words" style={{ color: 'var(--text-primary)' }}>
+                              {c.campaign}
+                            </p>
+                            <p className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                              {accuracyText}
+                            </p>
+                          </div>
                           <span className="text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 text-blue-500" style={{ background: 'var(--bg-pill)' }}>
                             {convPct}
                           </span>
@@ -743,6 +857,7 @@ export default function ReportsPage() {
                 <thead>
                   <tr className="text-[10px] uppercase tracking-widest font-bold" style={{ background: 'var(--bg-table-header)', color: 'var(--text-secondary)' }}>
                     <th className="py-2.5 px-4">Campaign</th>
+                    <th className="py-2.5 px-4">Accuracy</th>
                     <th className="py-2.5 px-4 text-right">Leads</th>
                     <th className="py-2.5 px-4 text-right">Booked</th>
                     <th className="py-2.5 px-4 text-right">Attended</th>
@@ -755,9 +870,24 @@ export default function ReportsPage() {
                 <tbody className="text-[12px] divide-y divide-[var(--border-main)]" style={{ color: 'var(--text-primary)' }}>
                   {campaignRows.map((c, idx) => {
                     const convPct = c.leads > 0 ? `${Math.round((c.enrolled / c.leads) * 100)}%` : '0%';
+                    const matchedLeads = c.highLeads + c.mediumLeads;
+                    const verifiedShare = c.leads > 0 ? Math.round((c.verifiedLeads / c.leads) * 100) : 0;
                     return (
                       <tr key={c.campaign} style={{ background: idx % 2 === 0 ? 'transparent' : 'var(--bg-card)' }}>
                         <td className="py-3 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>{c.campaign}</td>
+                        <td className="py-3 px-4 whitespace-nowrap text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          {c.leads === 0 ? (
+                            '—'
+                          ) : c.organicLeads === c.leads ? (
+                            <span style={{ color: 'var(--text-muted)' }}>Direct</span>
+                          ) : matchedLeads === 0 ? (
+                            <span style={{ color: 'var(--label-green-text)' }}>100% verified</span>
+                          ) : (
+                            <span title={`${c.verifiedLeads} verified, ${c.highLeads} high match, ${c.mediumLeads} campaign match`}>
+                              {verifiedShare}% verified · {matchedLeads} matched
+                            </span>
+                          )}
+                        </td>
                         <td className="py-3 px-4 text-right font-medium" style={{ color: 'var(--text-secondary)' }}>{c.leads}</td>
                         <td className="py-3 px-4 text-right" style={{ color: 'var(--text-secondary)' }}>{c.booked}</td>
                         <td className="py-3 px-4 text-right" style={{ color: 'var(--text-secondary)' }}>{c.attended}</td>

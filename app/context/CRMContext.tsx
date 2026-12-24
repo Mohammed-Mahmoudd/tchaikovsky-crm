@@ -218,15 +218,22 @@ export type Conversation = {
   lostBy?: string;
   source:
   | {
+    adId?: string;
     campaign?: string;
     adset?: string;
     ad?: string;
+    attributionConfidence?: "verified" | "high" | "medium" | "organic";
+    attributionAccuracy?: number | null;
+    attributionMethod?: string;
+    attributionLevel?: "ad" | "adset" | "campaign" | "direct";
+    attributionEvidence?: string;
+    attributedAt?: string;
     cashIn?: number;
     auditionBookedAt?: string;
     attendedAt?: string;
     enrolledAt?: string;
     paidAt?: string;
-    [key: string]: any;
+    [key: string]: unknown;
   }
   | string;
   notes?: string;
@@ -3822,6 +3829,7 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           sseHadDisconnectRef.current = false;
           if (wasDisconnected && !isCancelled) {
             void fetchConversations();
+            void fetchWhatsAppStatuses();
             const currentActiveId = activeChatIdRef.current;
             if (currentActiveId) {
               void fetchActiveChatRef.current(currentActiveId);

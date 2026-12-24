@@ -18,7 +18,12 @@ import LostReasonModal from "../components/LostReasonModal";
 import { PipelineFilterBar } from "../components/PipelineFilters";
 import { PipelineTableView } from "../components/PipelineTableView";
 import { formatLostReasonDisplay, getLostReasonLabel } from "../utils/lostReasons";
-import { formatLeadSource, simplifyMetaLabel } from "../utils/leadSource";
+import {
+  formatLeadSource,
+  simplifyMetaLabel,
+  type SourceAttributionMeta,
+} from "../utils/leadSource";
+import { LeadSourceSection } from "../components/SourceAttributionBadge";
 import { getCreatedTime } from "../utils/teamMetrics";
 import {
   DEFAULT_PIPELINE_TABLE_SORT,
@@ -77,6 +82,7 @@ type Lead = {
   campaignFull: string;
   sourceDisplay: string;
   sourceChannel: string;
+  sourceAttribution: SourceAttributionMeta;
   date: string;
   stage: Stage;
   lostReason?: string;
@@ -135,6 +141,7 @@ function buildLeadFromConversation(c: Conversation, stageOverride?: Stage): Lead
     campaignFull,
     sourceDisplay: formattedSource.display,
     sourceChannel,
+    sourceAttribution: formattedSource.attribution,
     date: formatPipelineDate(rawCreatedAt),
     rawCreatedAt,
     stage: resolvedStage,
@@ -1913,12 +1920,7 @@ function PipelinePageInner() {
                   onVoidCash={(entryId, reason) => voidConversationCash(panelLead.id, entryId, reason)}
                 />
 
-                <div className="mb-6">
-                  <h3 className="text-[10px] font-bold tracking-widest text-[#0066FF] uppercase mb-2">Source</h3>
-                  <p className="text-[13px] break-words" style={{ color: 'var(--text-primary)' }} title={panelLead.sourceDisplay}>
-                    {panelLead.sourceDisplay || panelLead.campaignFull}
-                  </p>
-                </div>
+                <LeadSourceSection source={panelConv?.source} variant="panel" />
 
                 <div className="mb-6">
                   <div className="flex items-center justify-between mb-2">
