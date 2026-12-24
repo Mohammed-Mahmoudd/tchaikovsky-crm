@@ -1,37 +1,8 @@
-export type AttributionConfidence = "verified" | "high" | "medium" | "organic";
-export type AttributionLevel = "ad" | "adset" | "campaign" | "direct";
-
-export interface SourceAttributionMeta {
-  confidence: AttributionConfidence;
-  accuracyPct: number | null;
-  badgeLabel: string;
-  compactBadgeLabel: string;
-  methodLabel: string;
-  level: AttributionLevel;
-  evidence: string;
-}
-
-export interface AttributionSummary {
-  total: number;
-  verified: number;
-  high: number;
-  medium: number;
-  organic: number;
-  attributedPct: number;
-  verifiedPct: number;
-}
-
 export interface ConversationSourceObject {
   adId?: string;
   campaign?: string;
   adset?: string;
   ad?: string;
-  attributionConfidence?: AttributionConfidence;
-  attributionAccuracy?: number | null;
-  attributionMethod?: string;
-  attributionLevel?: AttributionLevel;
-  attributionEvidence?: string;
-  attributedAt?: string;
   [key: string]: unknown;
 }
 
@@ -44,7 +15,6 @@ export interface FormattedLeadSource {
   display: string;
   shortDisplay: string;
   isUnresolvedId: boolean;
-  attribution: SourceAttributionMeta;
 }
 
 export interface CampaignFilterOption {
@@ -186,264 +156,12 @@ function stripRedundantAdPrefix(ad: string, adset: string): string {
   return cleanAd;
 }
 
-const ATTRIBUTION_METHOD_LABELS: Record<string, string> = {
-  meta_referral: "Meta ad referral",
-  meta_referral_event: "Meta referral event",
-  meta_postback_referral: "Meta postback referral",
-  meta_referral_title_resolved: "Meta ad ID (title resolved)",
-  wa_ad_referral: "WhatsApp ad referral",
-  lead_form: "Meta lead form",
-  website_form: "Website form",
-  manual_referral: "Recorded manually",
-  ad_creative_media: "Matched ad creative",
-  ad_icebreaker_branch: "Matched branch ad prompt",
-  ad_auto_greeting: "Matched Meta ad greeting",
-  ad_icebreaker_campaign: "Matched campaign ad prompt",
-  organic_direct: "Organic / Direct",
-};
-
-function parseConfidence(raw: unknown): AttributionConfidence | null {
-  if (raw === "verified" || raw === "high" || raw === "medium" || raw === "organic") {
-    return raw;
-  }
-  return null;
-}
-
-function parseLevel(raw: unknown): AttributionLevel | null {
-  if (raw === "ad" || raw === "adset" || raw === "campaign" || raw === "direct") {
-    return raw;
-  }
-  return null;
-}
-
-function buildBadgeLabels(
-  confidence: AttributionConfidence,
-  accuracyPct: number | null,
-  level: AttributionLevel
-): { badgeLabel: string; compactBadgeLabel: string } {
-  const pctSuffix =
-    typeof accuracyPct === "number" && Number.isFinite(accuracyPct) && accuracyPct > 0
-      ? ` ${Math.round(accuracyPct)}%`
-      : "";
-
-  if (confidence === "verified") {
-    return {
-      badgeLabel: `Verified${pctSuffix || " 100%"}`,
-      compactBadgeLabel: "Verified",
-    };
-  }
-  if (confidence === "high") {
-    return {
-      badgeLabel: `High match${pctSuffix}`,
-      compactBadgeLabel: `High${pctSuffix}`,
-    };
-  }
-  if (confidence === "medium") {
-    const prefix = level === "campaign" ? "Campaign match" : "Estimated";
-    return {
-      badgeLabel: `${prefix}${pctSuffix}`,
-      compactBadgeLabel: level === "campaign" ? `Campaign${pctSuffix}` : `Est.${pctSuffix}`,
-    };
-  }
-  return {
-    badgeLabel: "Direct",
-    compactBadgeLabel: "Direct",
-  };
-}
-
-/**
- * Resolves attribution accuracy, confidence tier, granularity level, and human-readable
- * provenance for both newly-enriched and legacy `Conversation.source` records.
- */
-export function resolveSourceAttribution(source: ConversationSourceInput): SourceAttributionMeta {
-  if (!source || typeof source === "string") {
-    const raw = cleanStr(source);
-    if (!raw || raw.toLowerCase() === "direct" || raw.toLowerCase() === "organic / direct") {
-      return {
-        confidence: "organic",
-        accuracyPct: null,
-        ...buildBadgeLabels("organic", null, "direct"),
-        methodLabel: "Organic / Direct",
-        level: "direct",
-        evidence: "No ad referral or campaign signal detected",
-      };
-    }
-    if (isNumericId(raw)) {
-      return {
-        confidence: "verified",
-        accuracyPct: 100,
-        ...buildBadgeLabels("verified", 100, "ad"),
-        methodLabel: "Meta ad referral",
-        level: "ad",
-        evidence: `Verified Meta Ad ID ${raw}`,
-      };
-    }
-    return {
-      confidence: "verified",
-      accuracyPct: 100,
-      ...buildBadgeLabels("verified", 100, "campaign"),
-      methodLabel: "Recorded source",
-      level: "campaign",
-      evidence: `Source recorded as ${raw}`,
-    };
-  }
-
-  const rawCampaign = cleanStr(source.campaign);
-  const rawAdset = cleanStr(source.adset);
-  const rawAd = cleanStr(source.ad);
-  const rawAdId = cleanStr(source.adId);
-  const explicitConfidence = parseConfidence(source.attributionConfidence);
-  const explicitLevel = parseLevel(source.attributionLevel);
-  const explicitMethod = cleanStr(source.attributionMethod);
-  const explicitEvidence = cleanStr(source.attributionEvidence);
-  const explicitAccuracy =
-    typeof source.attributionAccuracy === "number" && Number.isFinite(source.attributionAccuracy)
-      ? Math.max(0, Math.min(100, Math.round(source.attributionAccuracy)))
-      : null;
-
-  if (explicitConfidence) {
-    const level: AttributionLevel =
-      explicitLevel ||
-      (explicitConfidence === "organic"
-        ? "direct"
-        : rawAdId
-          ? "ad"
-          : rawAdset
-            ? "adset"
-            : "campaign");
-    const accuracyPct =
-      explicitAccuracy !== null
-        ? explicitAccuracy
-        : explicitConfidence === "verified"
-          ? 100
-          : explicitConfidence === "high"
-            ? 96
-            : explicitConfidence === "medium"
-              ? 90
-              : null;
-    const methodLabel =
-      ATTRIBUTION_METHOD_LABELS[explicitMethod] ||
-      (explicitConfidence === "verified"
-        ? "Verified source"
-        : explicitConfidence === "organic"
-          ? "Organic / Direct"
-          : "Matched ad signal");
-
-    return {
-      confidence: explicitConfidence,
-      accuracyPct,
-      ...buildBadgeLabels(explicitConfidence, accuracyPct, level),
-      methodLabel,
-      level,
-      evidence: explicitEvidence || methodLabel,
-    };
-  }
-
-  // Backward-compatible inference for historical DB records without explicit attribution fields
-  const lowerCampaign = rawCampaign.toLowerCase();
-  if (!rawCampaign || lowerCampaign === "direct" || lowerCampaign === "organic / direct") {
-    if (!rawAdId) {
-      return {
-        confidence: "organic",
-        accuracyPct: null,
-        ...buildBadgeLabels("organic", null, "direct"),
-        methodLabel: "Organic / Direct",
-        level: "direct",
-        evidence: "No ad referral or campaign signal detected",
-      };
-    }
-  }
-
-  if (rawAdId || isNumericId(rawCampaign)) {
-    const effectiveAdId = rawAdId || rawCampaign;
-    const level: AttributionLevel =
-      rawAd && !PLACEHOLDER_ADS.has(rawAd)
-        ? "ad"
-        : rawAdset && !PLACEHOLDER_ADSETS.has(rawAdset)
-          ? "adset"
-          : "ad";
-    return {
-      confidence: "verified",
-      accuracyPct: 100,
-      ...buildBadgeLabels("verified", 100, level),
-      methodLabel: "Meta ad referral",
-      level,
-      evidence: `Verified by Meta Ad ID ${effectiveAdId}`,
-    };
-  }
-
-  if (lowerCampaign === "website") {
-    return {
-      confidence: "verified",
-      accuracyPct: 100,
-      ...buildBadgeLabels("verified", 100, "campaign"),
-      methodLabel: "Website form",
-      level: "campaign",
-      evidence: "Submitted via website lead form",
-    };
-  }
-
-  if (lowerCampaign.includes("lead form")) {
-    return {
-      confidence: "verified",
-      accuracyPct: 100,
-      ...buildBadgeLabels("verified", 100, "campaign"),
-      methodLabel: "Meta lead form",
-      level: "campaign",
-      evidence: `Submitted via ${rawCampaign}`,
-    };
-  }
-
-  return {
-    confidence: "verified",
-    accuracyPct: 100,
-    ...buildBadgeLabels("verified", 100, "campaign"),
-    methodLabel: "Recorded source",
-    level: "campaign",
-    evidence: `Source recorded as ${rawCampaign}`,
-  };
-}
-
-/**
- * Aggregates attribution confidence counts and percentages across a list of sources.
- */
-export function summarizeAttributionAccuracy(
-  sources: ReadonlyArray<ConversationSourceInput>
-): AttributionSummary {
-  let verified = 0;
-  let high = 0;
-  let medium = 0;
-  let organic = 0;
-
-  for (let i = 0; i < sources.length; i += 1) {
-    const { confidence } = resolveSourceAttribution(sources[i]);
-    if (confidence === "verified") verified += 1;
-    else if (confidence === "high") high += 1;
-    else if (confidence === "medium") medium += 1;
-    else organic += 1;
-  }
-
-  const total = sources.length;
-  const attributed = verified + high + medium;
-  return {
-    total,
-    verified,
-    high,
-    medium,
-    organic,
-    attributedPct: total > 0 ? Math.round((attributed / total) * 100) : 0,
-    verifiedPct: total > 0 ? Math.round((verified / total) * 100) : 0,
-  };
-}
-
 /**
  * Normalizes `Conversation.source` for the Leads view, returning both the full
- * unmodified `Campaign Name - Ad set Name - Ad name` (`display`), a concise,
- * deduplicated label (`shortDisplay`), and structured attribution accuracy metadata.
+ * unmodified `Campaign Name - Ad set Name - Ad name` (`display`) and a concise,
+ * deduplicated label (`shortDisplay`) stripped of repetitive media-buyer boilerplate.
  */
 export function formatLeadSource(source: ConversationSourceInput): FormattedLeadSource {
-  const attribution = resolveSourceAttribution(source);
-
   if (!source || typeof source === "string") {
     const raw = cleanStr(source);
     if (!raw || raw.toLowerCase() === "direct") {
@@ -454,7 +172,6 @@ export function formatLeadSource(source: ConversationSourceInput): FormattedLead
         display: "Direct",
         shortDisplay: "Direct",
         isUnresolvedId: false,
-        attribution,
       };
     }
     if (isNumericId(raw)) {
@@ -466,7 +183,6 @@ export function formatLeadSource(source: ConversationSourceInput): FormattedLead
         display: fallback,
         shortDisplay: fallback,
         isUnresolvedId: true,
-        attribution,
       };
     }
     return {
@@ -476,7 +192,6 @@ export function formatLeadSource(source: ConversationSourceInput): FormattedLead
       display: raw,
       shortDisplay: raw,
       isUnresolvedId: false,
-      attribution,
     };
   }
 
@@ -497,7 +212,6 @@ export function formatLeadSource(source: ConversationSourceInput): FormattedLead
       display: fallback,
       shortDisplay: fallback,
       isUnresolvedId: true,
-      attribution,
     };
   }
 
@@ -509,7 +223,6 @@ export function formatLeadSource(source: ConversationSourceInput): FormattedLead
       display: campaign,
       shortDisplay: campaign,
       isUnresolvedId: false,
-      attribution,
     };
   }
 
@@ -522,7 +235,6 @@ export function formatLeadSource(source: ConversationSourceInput): FormattedLead
       display: "Website",
       shortDisplay: "Website",
       isUnresolvedId: false,
-      attribution,
     };
   }
 
@@ -548,7 +260,6 @@ export function formatLeadSource(source: ConversationSourceInput): FormattedLead
     display,
     shortDisplay: shortDisplay || display,
     isUnresolvedId: false,
-    attribution,
   };
 }
 

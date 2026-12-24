@@ -29,7 +29,6 @@ import {
   PanelRightOpen,
 } from "lucide-react";
 import { useSidebarLayout } from "./SidebarLayoutContext";
-import { LeadSourceSection } from "./SourceAttributionBadge";
 import {
   DETAILS_SIDEBAR_STORAGE_KEY,
   type SidebarPanelState,
@@ -229,19 +228,11 @@ type Conversation = {
   pipeline: string | "direct";
   source:
   | {
-    adId?: string;
-    campaign?: string;
-    adset?: string;
-    ad?: string;
-    attributionConfidence?: "verified" | "high" | "medium" | "organic";
-    attributionAccuracy?: number | null;
-    attributionMethod?: string;
-    attributionLevel?: "ad" | "adset" | "campaign" | "direct";
-    attributionEvidence?: string;
-    attributedAt?: string;
-    [key: string]: unknown;
+    campaign: string;
+    adset: string;
+    ad: string;
   }
-  | string;
+  | "direct";
   formAnswers?: {
     instrument?: string;
     studentAge?: string;
@@ -5918,7 +5909,24 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
 
             {!isDedicatedWaInbox && (
               <>
-            <LeadSourceSection source={activeConv.source} variant="sidebar" />
+            <div className="mb-5">
+              <h3 className="text-[9px] font-bold tracking-widest text-[#0066FF] uppercase mb-2">Source</h3>
+              {typeof activeConv.source !== "object" || !activeConv.source ? (
+                <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{String(activeConv.source || "Direct / unknown")}</p>
+              ) : (
+                <div className="rounded-[6px] p-2.5" style={{ background: "var(--bg-input)" }}>
+                  <p className="text-[11px] font-bold mb-0.5" style={{ color: "var(--text-primary)" }}>
+                    {activeConv.source.campaign || "Ad Campaign"}
+                  </p>
+                  <p className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+                    {activeConv.source.adset || "—"}
+                  </p>
+                  <p className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+                    {activeConv.source.ad || "—"}
+                  </p>
+                </div>
+              )}
+            </div>
 
             <PipelineStageSection
               conversationId={activeConv.id}
