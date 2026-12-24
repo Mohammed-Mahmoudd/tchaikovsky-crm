@@ -112,7 +112,7 @@ const memoryCache = new Map<string, CacheEntry>();
 const inFlightRequests = new Map<string, Promise<FinanceReportData | null>>();
 
 function buildCacheKey(userId: string, period: FinanceReportPeriod, campus: string): string {
-  return `${userId}|${period || "this_month"}|${campus || "all"}`;
+  return `${userId}|${period || "all"}|${campus || "all"}`;
 }
 
 function readPersistedEntry(cacheKey: string): CacheEntry | null {
@@ -147,7 +147,7 @@ export async function prefetchFinanceReports(
   authFetch: (url: string, init?: RequestInit) => Promise<Response>,
   userId: string,
   {
-    period = "this_month",
+    period = "all",
     campus = "all",
     force = false,
   }: {
@@ -202,7 +202,7 @@ export async function prefetchFinanceReports(
 
 export function useFinanceReports({
   enabled = true,
-  period = "this_month",
+  period = "all",
   campus = "all",
 }: {
   enabled?: boolean;
