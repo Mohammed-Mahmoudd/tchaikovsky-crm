@@ -541,11 +541,12 @@ function CRMSearchStateProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Prefer same-origin `/api` for REST requests to eliminate cross-origin CORS preflights
-// and leverage Vercel Edge routing; fall back transparently to direct backend origin on
-// proxy failures. Long-lived SSE streams always connect directly via `getSseStreamBase()`.
-const API = PROXY_API_BASE;
-const DIRECT_API = DIRECT_API_BASE;
+// Prefer the direct VPS backend origin for REST requests so high-frequency polling,
+// sync deltas, avatars, and message actions bypass Vercel CDN rewrites and Fast Origin
+// Transfer; fall back transparently to same-origin `/api` only on direct failures.
+// Long-lived SSE streams always connect directly via `getSseStreamBase()`.
+const API = DIRECT_API_BASE;
+const FALLBACK_API = PROXY_API_BASE;
 const CACHE_KEY = "crm_conversations_cache_v3";
 const V2_CACHE_KEY = "crm_conversations_cache_v2";
 const LEGACY_CACHE_KEY = "crm_conversations_cache";
@@ -1361,7 +1362,10 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       // 1. Fetch active + deactivated staff list configured in Settings
       let res = await authFetch(`${API}/messages/agents?all=1&includeInactive=1`, { cache: "no-store" }).catch(() => null);
       if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-        res = await authFetch(`${DIRECT_API}/messages/agents?all=1&includeInactive=1`, { cache: "no-store" }).catch(() => null);
+        res = await authFetch(`${FALLBACK_API}/messages/agents?all=1&includeInactive=1`, {
+          cache: "no-store",
+          directOrigin: "proxy-only",
+        }).catch(() => null);
       }
       if (res && res.status === 401) return;
       if (res && res.ok) {
@@ -1422,7 +1426,10 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
     try {
       let res = await authFetch(`${API}/labels`, { cache: "no-store" }).catch(() => null);
       if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 404)) {
-        res = await authFetch(`${DIRECT_API}/labels`, { cache: "no-store" }).catch(() => null);
+        res = await authFetch(`${FALLBACK_API}/labels`, {
+          cache: "no-store",
+          directOrigin: "proxy-only",
+        }).catch(() => null);
       }
       if (!res || !res.ok) return;
       const json = await res.json().catch(() => null);
@@ -1444,7 +1451,10 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
     try {
       let res = await authFetch(`${API}/whatsapp/status`, { cache: "no-store" }).catch(() => null);
       if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 404)) {
-        res = await authFetch(`${DIRECT_API}/whatsapp/status`, { cache: "no-store" }).catch(() => null);
+        res = await authFetch(`${FALLBACK_API}/whatsapp/status`, {
+          cache: "no-store",
+          directOrigin: "proxy-only",
+        }).catch(() => null);
       }
       if (!res || !res.ok) return;
       const json = await res.json().catch(() => null);
@@ -2050,9 +2060,10 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       }).catch(() => null);
       if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 504)) {
         res = await authFetch(
-          `${DIRECT_API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}${bootIdQuery}`,
+          `${FALLBACK_API}/messages?slim=1${liteQuery}${revQuery}${deltaQuery}${bootIdQuery}`,
           {
             cache: "no-store",
+            directOrigin: "proxy-only",
           }
         ).catch(() => null);
       }
@@ -2712,8 +2723,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           cache: "no-store",
         }).catch(() => null);
         if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-          res = await authFetch(`${DIRECT_API}/messages/${chatId}${limitQs}`, {
+          res = await authFetch(`${FALLBACK_API}/messages/${chatId}${limitQs}`, {
             cache: "no-store",
+            directOrigin: "proxy-only",
           }).catch(() => null);
         }
         if (!res || !res.ok) return;
@@ -3143,8 +3155,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           cache: "no-store",
         }).catch(() => null);
         if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-          res = await authFetch(`${DIRECT_API}/messages/${chatId}?${qs}`, {
+          res = await authFetch(`${FALLBACK_API}/messages/${chatId}?${qs}`, {
             cache: "no-store",
+            directOrigin: "proxy-only",
           }).catch(() => null);
         }
         if (!res || !res.ok) return 0;
@@ -3232,8 +3245,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           cache: "no-store",
         }).catch(() => null);
         if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-          res = await authFetch(`${DIRECT_API}/messages/${chatId}/participants${qs}`, {
+          res = await authFetch(`${FALLBACK_API}/messages/${chatId}/participants${qs}`, {
             cache: "no-store",
+            directOrigin: "proxy-only",
           }).catch(() => null);
         }
         if (!res || !res.ok) {
@@ -3318,8 +3332,8 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         }).catch(() => null);
         if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
           res = await authFetch(
-            `${DIRECT_API}/messages/${encodeURIComponent(groupId)}/member-info?${qs}`,
-            { cache: "no-store" }
+            `${FALLBACK_API}/messages/${encodeURIComponent(groupId)}/member-info?${qs}`,
+            { cache: "no-store", directOrigin: "proxy-only" }
           ).catch(() => null);
         }
         if (!res || !res.ok) return null;
@@ -3394,11 +3408,12 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         }).catch(() => null);
         if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
           res = await authFetch(
-            `${DIRECT_API}/messages/${encodeURIComponent(groupId)}/member-avatars`,
+            `${FALLBACK_API}/messages/${encodeURIComponent(groupId)}/member-avatars`,
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ members: payloadMembers }),
+              directOrigin: "proxy-only",
             }
           ).catch(() => null);
         }
@@ -3439,8 +3454,8 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         }).catch(() => null);
         if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
           res = await authFetch(
-            `${DIRECT_API}/messages/${encodeURIComponent(chatId)}/avatar${qs}`,
-            { cache: "no-store" }
+            `${FALLBACK_API}/messages/${encodeURIComponent(chatId)}/avatar${qs}`,
+            { cache: "no-store", directOrigin: "proxy-only" }
           ).catch(() => null);
         }
         if (!res || !res.ok) return null;
@@ -3515,10 +3530,11 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ ids: batchIds, forceIds: batchForceIds }),
       }).catch(() => null);
       if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-        res = await authFetch(`${DIRECT_API}/messages/avatars`, {
+        res = await authFetch(`${FALLBACK_API}/messages/avatars`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ids: batchIds, forceIds: batchForceIds }),
+          directOrigin: "proxy-only",
         }).catch(() => null);
       }
       if (!res || !res.ok) return;
@@ -3764,9 +3780,10 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           cache: "no-store",
         }).catch(() => null);
         if (!ticketRes || (!ticketRes.ok && ticketRes.status !== 401 && ticketRes.status !== 403 && ticketRes.status !== 404)) {
-          const fallbackTicketRes = await authFetch(`${DIRECT_API}/auth/sse-ticket`, {
+          const fallbackTicketRes = await authFetch(`${FALLBACK_API}/auth/sse-ticket`, {
             method: "POST",
             cache: "no-store",
+            directOrigin: "proxy-only",
           }).catch(() => null);
           if (fallbackTicketRes) {
             ticketRes = fallbackTicketRes;
@@ -6509,8 +6526,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             method: "POST",
           }).catch(() => null);
           if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-            res = await authFetch(`${DIRECT_API}/messages/${encodeURIComponent(id)}/read`, {
+            res = await authFetch(`${FALLBACK_API}/messages/${encodeURIComponent(id)}/read`, {
               method: "POST",
+              directOrigin: "proxy-only",
             }).catch(() => null);
           }
           if (res?.ok) {
@@ -6572,8 +6590,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             method: "POST",
           }).catch(() => null);
           if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 400 && res.status !== 404 && res.status !== 409)) {
-            res = await authFetch(`${DIRECT_API}/messages/${encodeURIComponent(id)}/unread`, {
+            res = await authFetch(`${FALLBACK_API}/messages/${encodeURIComponent(id)}/unread`, {
               method: "POST",
+              directOrigin: "proxy-only",
             }).catch(() => null);
           }
           const json = res ? await res.json().catch(() => null) : null;
@@ -7150,14 +7169,14 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         let json = res ? await res.json().catch(() => null) : null;
 
         if (!res || (!res.ok && res.status >= 500 && !json?.code)) {
-          const directRes = await authFetch(
-            `${DIRECT_API}/messages/whatsapp/lookup?${qs}`,
-            requestInit
+          const fallbackRes = await authFetch(
+            `${FALLBACK_API}/messages/whatsapp/lookup?${qs}`,
+            { ...requestInit, directOrigin: "proxy-only" }
           ).catch(() => null);
           if (input.signal?.aborted) return null;
-          if (directRes) {
-            res = directRes;
-            json = await directRes.json().catch(() => null);
+          if (fallbackRes) {
+            res = fallbackRes;
+            json = await fallbackRes.json().catch(() => null);
           }
         }
 
@@ -7256,14 +7275,17 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         let res = await authFetch(`${API}/messages/whatsapp/open`, requestInit).catch(() => null);
         let json = res ? await res.json().catch(() => null) : null;
 
-        // Fall back to direct origin only on network error or non-JSON gateway 5xx (never re-query WhatsApp on structured 4xx/503/504 JSON errors)
+        // Fall back to same-origin proxy only on network error or non-JSON gateway 5xx (never re-query WhatsApp on structured 4xx/503/504 JSON errors)
         if (!res || (!res.ok && res.status >= 500 && !json?.code)) {
-          const directRes = await authFetch(`${DIRECT_API}/messages/whatsapp/open`, requestInit).catch(
+          const fallbackRes = await authFetch(`${FALLBACK_API}/messages/whatsapp/open`, {
+            ...requestInit,
+            directOrigin: "proxy-only",
+          }).catch(
             () => null
           );
-          if (directRes) {
-            res = directRes;
-            json = await directRes.json().catch(() => null);
+          if (fallbackRes) {
+            res = fallbackRes;
+            json = await fallbackRes.json().catch(() => null);
           }
         }
 
@@ -7422,11 +7444,12 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         }).catch(() => null);
         if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
           res = await authFetch(
-            `${DIRECT_API}/messages/${encodeURIComponent(groupId)}/open-member-chat`,
+            `${FALLBACK_API}/messages/${encodeURIComponent(groupId)}/open-member-chat`,
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(payload),
+              directOrigin: "proxy-only",
             }
           ).catch(() => null);
         }
@@ -7488,9 +7511,10 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           headers: { "Content-Type": "application/json" },
         }).catch(() => null);
         if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 400 && res.status !== 404)) {
-          res = await authFetch(`${DIRECT_API}${path}`, {
+          res = await authFetch(`${FALLBACK_API}${path}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            directOrigin: "proxy-only",
           }).catch(() => null);
         }
         const json = res ? await res.json().catch(() => null) : null;
@@ -7630,10 +7654,11 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           body: JSON.stringify(reqBody),
         }).catch(() => null);
         if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-          res = await authFetch(`${DIRECT_API}/messages/saved-export/bulk`, {
+          res = await authFetch(`${FALLBACK_API}/messages/saved-export/bulk`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(reqBody),
+            directOrigin: "proxy-only",
           }).catch(() => null);
         }
 
@@ -7686,8 +7711,9 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             cache: "no-store",
           }).catch(() => null);
           if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-            res = await authFetch(`${DIRECT_API}/messages/saved-export${inboxQs}`, {
+            res = await authFetch(`${FALLBACK_API}/messages/saved-export${inboxQs}`, {
               cache: "no-store",
+              directOrigin: "proxy-only",
             }).catch(() => null);
           }
         } else {
@@ -7703,11 +7729,12 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             cache: "no-store",
           }).catch(() => null);
           if (!res || (!res.ok && res.status !== 401 && res.status !== 403)) {
-            res = await authFetch(`${DIRECT_API}/messages/export-batch`, {
+            res = await authFetch(`${FALLBACK_API}/messages/export-batch`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(bodyPayload),
               cache: "no-store",
+              directOrigin: "proxy-only",
             }).catch(() => null);
           }
         }

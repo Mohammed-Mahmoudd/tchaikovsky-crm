@@ -6,7 +6,14 @@ import { clearAllCrmClientCaches } from "../utils/crmCache";
 import { clearAgentWorkspaceMemoryCache } from "../utils/agentWorkspaceCache";
 import { clearMessageDraftMemoryCache } from "../utils/messageDrafts";
 import { areAuthUsersEqual } from "../utils/crmSyncHelpers";
-import { fetchWithApiFallback } from "../utils/apiBase";
+import {
+  type ApiRequestInit,
+  fetchWithApiFallback,
+  isDirectApiBlocked,
+  markDirectApiBlocked,
+  resolveDirectApiUrl,
+  toProxyApiFallbackUrl,
+} from "../utils/apiBase";
 import { cleanupPushOnLogout } from "../utils/pushNotifications";
 import { postPresenceHeartbeat, resetPresenceClientSupportState } from "../utils/presenceClient";
 import {
@@ -132,7 +139,7 @@ interface AuthContextValue {
   verifySession: (options?: { force?: boolean; fallbackReason?: LogoutReason }) => Promise<boolean>;
   updateSessionToken: (newToken: string) => void;
   updateCurrentUser: (updates: Partial<AuthUser>) => void;
-  authFetch: (url: string, init?: RequestInit) => Promise<Response>;
+  authFetch: (url: string, init?: ApiRequestInit) => Promise<Response>;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -451,14 +458,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const authFetch = useCallback(
-    async (url: string, init?: RequestInit) => {
+    async (url: string, init?: ApiRequestInit) => {
       const currentToken =
         tokenRef.current || (typeof window !== "undefined" ? localStorage.getItem(TOKEN_KEY) : null);
-      const headers = new Headers(init?.headers);
+      const { directOrigin = "auto", ...restInit } = init || {};
+      const headers = new Headers(restInit.headers);
       if (currentToken && !headers.has("Authorization")) {
         headers.set("Authorization", `Bearer ${currentToken}`);
       }
-      const res = await fetch(url, { ...init, headers });
+      const requestInit: RequestInit = { ...restInit, headers };
+      let targetUrl = url;
+      let proxyFallbackUrl: string | null = null;
+      if (directOrigin !== "proxy-only") {
+        if (isDirectApiBlocked()) {
+          targetUrl = toProxyApiFallbackUrl(url) ?? url;
+        } else {
+          targetUrl = resolveDirectApiUrl(url);
+          proxyFallbackUrl = targetUrl !== url ? url : toProxyApiFallbackUrl(targetUrl);
+        }
+      }
+
+      let res: Response;
+      try {
+        res = await fetch(targetUrl, requestInit);
+      } catch (err) {
+        if (proxyFallbackUrl && !requestInit.signal?.aborted) {
+          const fallbackRes = await fetch(proxyFallbackUrl, requestInit);
+          if (fallbackRes.ok) {
+            markDirectApiBlocked();
+          }
+          res = fallbackRes;
+        } else {
+          throw err;
+        }
+      }
 
       const refreshedToken = res.headers.get("X-Refreshed-Token");
       if (refreshedToken && refreshedToken !== currentToken && !url.includes("/auth/login")) {

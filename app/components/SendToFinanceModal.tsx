@@ -14,7 +14,7 @@ import {
 import { useAuth } from "./AuthProvider";
 import { type PreviewableReceipt, ReceiptPreviewModal } from "./ReceiptPreviewModal";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
-import { fetchWithApiFallback } from "../utils/apiBase";
+import { fetchWithApiFallback, resolveDirectMediaUrl } from "../utils/apiBase";
 import {
   type OperationStudentPanelProgress,
   getStudentPanelTracks,
@@ -477,7 +477,7 @@ function SendToFinanceModalInner({
                         {cand.isImage ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={cand.url}
+                            src={resolveDirectMediaUrl(cand.url)}
                             alt={cand.fileName}
                             className="w-full h-full object-cover"
                           />

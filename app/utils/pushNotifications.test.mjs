@@ -1,12 +1,26 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import {
+import { registerHooks } from "node:module";
+
+// Resolve extensionless TypeScript sibling imports (used by Next.js bundler) under Node's test runner.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith("./") && !/\.[a-z]+$/i.test(specifier)) {
+      try {
+        return nextResolve(`${specifier}.ts`, context);
+      } catch {}
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const {
   PUSH_PREF_KEY,
   readPushOptInPreference,
   urlBase64ToUint8Array,
   writePushOptInPreference,
-} from "./pushNotifications.ts";
-import { clearAllCrmClientCaches } from "./crmCache.ts";
+} = await import("./pushNotifications.ts");
+const { clearAllCrmClientCaches } = await import("./crmCache.ts");
 
 function createMemoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));

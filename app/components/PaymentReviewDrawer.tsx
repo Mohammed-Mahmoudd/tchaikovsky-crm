@@ -13,6 +13,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { resolveDirectMediaUrl } from "../utils/apiBase";
 import { type PreviewableReceipt, isImageReceiptFile, isPdfReceipt } from "./ReceiptPreviewModal";
 import { formatFullSessionDate } from "../utils/operationInstructorSidebar";
 import {
@@ -91,7 +92,7 @@ function PaymentReviewDrawerInner({
   const statusToken = getPaymentStatusTokenStyle(request.status);
   const receiptObj: PreviewableReceipt | null = request.receiptUrl
     ? {
-        url: request.receiptUrl,
+        url: resolveDirectMediaUrl(request.receiptUrl),
         fileName: request.receiptFileName || "Transfer receipt",
         mimeType: request.receiptMimeType,
       }

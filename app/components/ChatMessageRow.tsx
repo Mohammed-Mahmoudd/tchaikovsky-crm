@@ -21,6 +21,7 @@ import {
 import type { Channel, Message } from "../context/CRMContext";
 import type { GroupParticipant } from "../utils/groupMentions";
 import { formatFileSize } from "../utils/attachmentTypes";
+import { resolveDirectMediaUrl } from "../utils/apiBase";
 import { WHATSAPP_QUICK_REACTIONS } from "../utils/emojiQuick";
 import { formatChatMessageTooltip } from "../utils/time";
 import { renderWhatsAppText } from "../utils/messageFormatting";
@@ -507,7 +508,8 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                   <div className="flex flex-col gap-2 mb-1.5">
                     {attachments.map((att, idx) => {
                       if (isTemplateAttachmentLike(att)) return null;
-                      const url = att.previewUrl || att.payload?.url || att.url;
+                      const rawUrl = att.previewUrl || att.payload?.url || att.url;
+                      const url = rawUrl ? resolveDirectMediaUrl(rawUrl) : rawUrl;
                       const fileName =
                         att.fileName ||
                         att.payload?.title ||

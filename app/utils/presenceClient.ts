@@ -1,7 +1,11 @@
-export type PresenceHeartbeatEvent = "open" | "ping" | "navigate" | "focus" | "blur" | "leave";
+import {
+  DIRECT_API_BASE,
+  getFallbackApiBase,
+  getPreferredApiBase,
+  markDirectApiBlocked,
+} from "./apiBase";
 
-const API_BASE = "/api";
-const DIRECT_API_BASE = "https://api.tchaikovskyschool.com/crm-api";
+export type PresenceHeartbeatEvent = "open" | "ping" | "navigate" | "focus" | "blur" | "leave";
 
 let tabIdSingleton: string | null = null;
 let endpointUnsupported = false;
@@ -61,9 +65,17 @@ export async function postPresenceHeartbeat({
   };
 
   try {
-    let res = await fetch(`${API_BASE}/presence/heartbeat`, requestInit).catch(() => null);
+    const primaryBase = getPreferredApiBase();
+    const fallbackBase = getFallbackApiBase();
+    let res = await fetch(`${primaryBase}/presence/heartbeat`, requestInit).catch(() => null);
     if (!res || (!res.ok && res.status !== 401 && res.status !== 403 && res.status !== 404)) {
-      res = await fetch(`${DIRECT_API_BASE}/presence/heartbeat`, requestInit).catch(() => null);
+      const fallbackRes = await fetch(`${fallbackBase}/presence/heartbeat`, requestInit).catch(
+        () => null
+      );
+      if (fallbackRes && fallbackRes.ok && primaryBase === DIRECT_API_BASE && !res) {
+        markDirectApiBlocked();
+      }
+      res = fallbackRes ?? res;
     }
     if (!res) return false;
     if (res.status === 404) {

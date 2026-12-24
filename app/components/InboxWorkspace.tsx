@@ -65,7 +65,7 @@ import { ChatMessageRow } from "./ChatMessageRow";
 import { ChatSearchBar } from "./ChatSearchBar";
 import { WebsiteLeadFormFields } from "./WebsiteLeadDetails";
 import { isWebsiteLead } from "../utils/websiteLead";
-import { fetchWithApiFallback } from "../utils/apiBase";
+import { fetchWithApiFallback, resolveDirectMediaUrl } from "../utils/apiBase";
 import { useChatMessageSearch } from "../hooks/useChatMessageSearch";
 import { useOperationInboxLinks } from "../hooks/useOperationInboxLinks";
 import { usePaymentVerifications } from "../hooks/usePaymentVerifications";
@@ -6592,13 +6592,14 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             </span>
             <div className="flex items-center gap-2">
               <a
-                href={
-                  lightboxImage.url.startsWith("blob:")
-                    ? lightboxImage.url
-                    : `${lightboxImage.url}${lightboxImage.url.includes("?") ? "&" : "?"}download=1&name=${encodeURIComponent(
+                href={(() => {
+                  const directUrl = resolveDirectMediaUrl(lightboxImage.url);
+                  return directUrl.startsWith("blob:")
+                    ? directUrl
+                    : `${directUrl}${directUrl.includes("?") ? "&" : "?"}download=1&name=${encodeURIComponent(
                         lightboxImage.fileName || "Photo.jpg"
-                      )}`
-                }
+                      )}`;
+                })()}
                 download={lightboxImage.fileName || "Photo.jpg"}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[12px] font-semibold transition-colors"
               >
@@ -6616,7 +6617,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
             </div>
           </div>
           <img
-            src={lightboxImage.url}
+            src={resolveDirectMediaUrl(lightboxImage.url)}
             alt={lightboxImage.fileName || "Photo preview"}
             onClick={(e) => e.stopPropagation()}
             className="max-w-full max-h-[82dvh] object-contain rounded-xl shadow-2xl"

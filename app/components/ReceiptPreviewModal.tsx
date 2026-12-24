@@ -3,6 +3,7 @@
 import React, { useEffect } from "react";
 import { Download, ExternalLink, FileText, X } from "lucide-react";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { resolveDirectMediaUrl } from "../utils/apiBase";
 
 export interface PreviewableReceipt {
   url: string;
@@ -85,9 +86,10 @@ export function ReceiptPreviewModal({
 
   if (!receipt) return null;
 
+  const resolvedUrl = resolveDirectMediaUrl(receipt.url);
   const isPdf = isPdfReceipt(receipt);
   const isImg = isImageReceiptFile(receipt);
-  const downloadHref = buildDownloadUrl(receipt.url, receipt.fileName);
+  const downloadHref = buildDownloadUrl(resolvedUrl, receipt.fileName);
 
   return (
     <div
@@ -140,7 +142,7 @@ export function ReceiptPreviewModal({
               <span className="hidden sm:inline">Download</span>
             </a>
             <a
-              href={receipt.url}
+              href={resolvedUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="min-h-[36px] sm:min-h-[30px] px-2.5 rounded-[6px] border text-[11.5px] font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--bg-hover)] transition-colors"
@@ -173,7 +175,7 @@ export function ReceiptPreviewModal({
         >
           {isPdf ? (
             <iframe
-              src={receipt.url}
+              src={resolvedUrl}
               title={receipt.fileName || "PDF receipt"}
               className="w-full h-[76dvh] border-0 bg-white"
             />
@@ -181,7 +183,7 @@ export function ReceiptPreviewModal({
             <div className="p-3 sm:p-5 w-full flex items-center justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={receipt.url}
+                src={resolvedUrl}
                 alt={receipt.fileName || "Receipt preview"}
                 className="max-w-full max-h-[76dvh] object-contain rounded-lg shadow-sm"
               />

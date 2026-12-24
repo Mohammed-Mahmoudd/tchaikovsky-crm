@@ -3,6 +3,7 @@
 import React, { useEffect } from "react";
 import { AlertCircle, FileText, RotateCcw, Snowflake, X } from "lucide-react";
 import type { PreviewableReceipt } from "./ReceiptPreviewModal";
+import { resolveDirectMediaUrl } from "../utils/apiBase";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
 import type { StudentHistoryLoadState } from "../hooks/useOperationInboxLinks";
 import {
@@ -572,7 +573,7 @@ export function OperationStudentHistoryModal({
                                   </button>
                                 ) : (
                                   <a
-                                    href={req.receiptUrl}
+                                    href={resolveDirectMediaUrl(req.receiptUrl)}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     title="Open receipt"

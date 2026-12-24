@@ -1,4 +1,5 @@
 import type { TeamMetricsPayload } from "./agentMetrics";
+import type { ApiRequestInit } from "./apiBase";
 
 export const TEAM_METRICS_API_BASE = "/api";
 export const TEAM_METRICS_DIRECT_API_BASE = "https://api.tchaikovskyschool.com/crm-api";
@@ -48,7 +49,7 @@ export async function fetchTeamMetricsEndpoint(
     authFetch,
     signal,
   }: {
-    authFetch: (url: string, init?: RequestInit) => Promise<Response>;
+    authFetch: (url: string, init?: ApiRequestInit) => Promise<Response>;
     signal?: AbortSignal;
   }
 ): Promise<Response | null> {
@@ -58,9 +59,11 @@ export async function fetchTeamMetricsEndpoint(
   let lastRes: Response | null = null;
   for (let i = 0; i < urls.length; i++) {
     if (signal?.aborted) return null;
+    const isProxyAttempt = urls[i].startsWith(TEAM_METRICS_API_BASE);
     const res = await authFetch(urls[i], {
       cache: "no-store",
       signal,
+      directOrigin: isProxyAttempt ? "proxy-only" : "auto",
     }).catch(() => null);
 
     if (signal?.aborted) return null;

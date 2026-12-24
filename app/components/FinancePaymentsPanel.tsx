@@ -14,6 +14,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
+import { resolveDirectMediaUrl } from "../utils/apiBase";
 import { type PreviewableReceipt } from "./ReceiptPreviewModal";
 import {
   formatFullSessionDate,
@@ -795,7 +796,7 @@ export function FinancePaymentsPanel({
                         <span>Full preview</span>
                       </button>
                       <a
-                        href={activeRequest.receiptUrl}
+                        href={resolveDirectMediaUrl(activeRequest.receiptUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-[11.5px] font-medium hover:underline"
@@ -825,7 +826,7 @@ export function FinancePaymentsPanel({
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={activeRequest.receiptUrl}
+                        src={resolveDirectMediaUrl(activeRequest.receiptUrl)}
                         alt={activeRequest.receiptFileName || "Transfer receipt"}
                         className="w-full max-h-[340px] object-contain mx-auto"
                       />
@@ -839,7 +840,7 @@ export function FinancePaymentsPanel({
                       }}
                     >
                       <iframe
-                        src={activeRequest.receiptUrl}
+                        src={resolveDirectMediaUrl(activeRequest.receiptUrl)}
                         title={activeRequest.receiptFileName || "PDF receipt"}
                         className="w-full h-[360px] border-0 bg-white"
                       />

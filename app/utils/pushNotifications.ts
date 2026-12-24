@@ -1,3 +1,5 @@
+import { resolveDirectApiUrl } from "./apiBase";
+
 export const PUSH_PREF_KEY = "tchaikovsky-push-enabled";
 
 export type BrowserNotificationPermission = NotificationPermission | "unsupported";
@@ -340,18 +342,29 @@ export async function cleanupPushOnLogout(token: string | null): Promise<void> {
   if (!existing) return;
 
   if (token && typeof fetch === "function") {
+    const proxyUrl = `${PUSH_API_BASE}/unsubscribe`;
+    const targetUrl = resolveDirectApiUrl(proxyUrl);
+    const requestInit: RequestInit = {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ endpoint: existing.endpoint }),
+      keepalive: true,
+    };
     try {
-      await fetch(`${PUSH_API_BASE}/unsubscribe`, {
-        method: "DELETE",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ endpoint: existing.endpoint }),
-        keepalive: true,
-      });
+      await fetch(targetUrl, requestInit);
     } catch (err) {
-      console.warn("Failed to unlink push subscription on logout:", err);
+      if (targetUrl !== proxyUrl) {
+        try {
+          await fetch(proxyUrl, requestInit);
+        } catch (fallbackErr) {
+          console.warn("Failed to unlink push subscription on logout:", fallbackErr);
+        }
+      } else {
+        console.warn("Failed to unlink push subscription on logout:", err);
+      }
     }
   }
 

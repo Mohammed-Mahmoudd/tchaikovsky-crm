@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { PreviewableReceipt } from "./ReceiptPreviewModal";
+import { resolveDirectMediaUrl } from "../utils/apiBase";
 import type { ConversationPanelLoadState } from "../hooks/useOperationInboxLinks";
 import {
   type OperationProgressStatus,
@@ -787,7 +788,7 @@ export function OperationStudentSidebar({
                                   </button>
                                 ) : (
                                   <a
-                                    href={req.receiptUrl}
+                                    href={resolveDirectMediaUrl(req.receiptUrl)}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 text-[10.5px] font-medium hover:underline"

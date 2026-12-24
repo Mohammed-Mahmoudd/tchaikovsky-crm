@@ -15,6 +15,7 @@ import {
   probeBrowserAudioSupport,
   resolveInitialVoiceNoteSource,
 } from "../utils/voiceNoteAudio";
+import { resolveDirectMediaUrl } from "../utils/apiBase";
 
 const emptySubscribe = () => () => {};
 const getClientSnapshot = () => true;
@@ -74,9 +75,11 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   const [errorForUrl, setErrorForUrl] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
+  const resolvedUrl = useMemo(() => resolveDirectMediaUrl(url), [url]);
+
   const sourcePlan = useMemo(
-    () => resolveInitialVoiceNoteSource(url, isClient ? probeBrowserAudioSupport : null),
-    [url, isClient]
+    () => resolveInitialVoiceNoteSource(resolvedUrl, isClient ? probeBrowserAudioSupport : null),
+    [resolvedUrl, isClient]
   );
 
   const isUsingFallback = fallbackForUrl === url && Boolean(sourcePlan.fallbackSrc);

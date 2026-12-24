@@ -11,6 +11,7 @@ import React, {
 } from "react";
 import { useAuth, canAccessInbox, normalizeRole } from "../components/AuthProvider";
 import {
+  PROXY_API_BASE,
   fetchWithApiFallback,
   getFallbackApiBase,
   getPreferredApiBase,
@@ -318,6 +319,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       try {
         const res = await authFetch(`${primaryBase}/notifications/${encodeURIComponent(id)}/read`, {
           method: "PATCH",
+          directOrigin: primaryBase === PROXY_API_BASE ? "proxy-only" : "auto",
         });
         if (!res.ok) {
           throw new Error("mark_read_failed");
@@ -326,6 +328,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
         try {
           const fallbackRes = await authFetch(`${fallbackBase}/notifications/${encodeURIComponent(id)}/read`, {
             method: "PATCH",
+            directOrigin: fallbackBase === PROXY_API_BASE ? "proxy-only" : "auto",
           });
           if (!fallbackRes.ok) {
             throw new Error("fallback_failed");
@@ -355,6 +358,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     try {
       const res = await authFetch(`${primaryBase}/notifications/read-all`, {
         method: "PATCH",
+        directOrigin: primaryBase === PROXY_API_BASE ? "proxy-only" : "auto",
       });
       if (!res.ok) {
         throw new Error("mark_all_failed");
@@ -363,6 +367,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       try {
         const fallbackRes = await authFetch(`${fallbackBase}/notifications/read-all`, {
           method: "PATCH",
+          directOrigin: fallbackBase === PROXY_API_BASE ? "proxy-only" : "auto",
         });
         if (!fallbackRes.ok) {
           throw new Error("fallback_failed");
@@ -397,14 +402,24 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       try {
         const res = await authFetch(
           `${primaryBase}/notifications/${encodeURIComponent(id)}/resolve`,
-          { method: "PATCH", headers, body }
+          {
+            method: "PATCH",
+            headers,
+            body,
+            directOrigin: primaryBase === PROXY_API_BASE ? "proxy-only" : "auto",
+          }
         );
         if (!res.ok) throw new Error("resolve_failed");
       } catch {
         try {
           const fallbackRes = await authFetch(
             `${fallbackBase}/notifications/${encodeURIComponent(id)}/resolve`,
-            { method: "PATCH", headers, body }
+            {
+              method: "PATCH",
+              headers,
+              body,
+              directOrigin: fallbackBase === PROXY_API_BASE ? "proxy-only" : "auto",
+            }
           );
           if (!fallbackRes.ok) throw new Error("fallback_failed");
         } catch {
@@ -462,11 +477,13 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(input),
+          directOrigin: primaryBase === PROXY_API_BASE ? "proxy-only" : "auto",
         }).catch(() =>
           authFetch(`${fallbackBase}/notifications`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(input),
+            directOrigin: fallbackBase === PROXY_API_BASE ? "proxy-only" : "auto",
           })
         );
         const data = await res.json().catch(() => null);
