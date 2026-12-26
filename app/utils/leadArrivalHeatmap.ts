@@ -437,6 +437,13 @@ function getLeadChannelMeta(c: HeatmapConversationInput): {
       subtitle: "Direct Page messages",
     };
   }
+  if (base === "TT") {
+    return {
+      key: "tt",
+      label: "TikTok DM",
+      subtitle: "Direct TikTok messages",
+    };
+  }
   return {
     key: base.toLowerCase(),
     label: base,

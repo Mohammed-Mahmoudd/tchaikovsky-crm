@@ -520,7 +520,15 @@ function getParsedConversationData(c: Conversation): ParsedConversationData {
     }
   }
 
-  const channelLabel = c.isGroup ? 'WhatsApp Group' : c.channel === 'WA' ? 'WhatsApp' : c.channel === 'IG' ? 'Instagram' : 'Messenger';
+  const channelLabel = c.isGroup
+    ? 'WhatsApp Group'
+    : c.channel === 'WA'
+    ? 'WhatsApp'
+    : c.channel === 'IG'
+    ? 'Instagram'
+    : c.channel === 'TT'
+    ? 'TikTok'
+    : 'Messenger';
   if (Array.isArray(c.messages) && c.messages.length > 0) {
     const loggedMsgs = collectLoggedMessageKeys(c.activityLog);
     for (let i = 0; i < c.messages.length; i++) {

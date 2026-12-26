@@ -64,6 +64,82 @@ export function formatMetaErrorMessage(errorInput: unknown): ParsedMetaError {
     (typeof parsed === "string" ? parsed : "");
   const lowerMsg = rawMsg.toLowerCase();
 
+  // 0. TikTok Business Messaging API policy & auth errors
+  if (reason === "tiktok_window_expired") {
+    return {
+      title: "48-hour TikTok reply window expired",
+      message:
+        detailsFriendly ||
+        "More than 48 hours have passed since the customer's last TikTok message.",
+      actionHint:
+        detailsHint ||
+        "Wait for the lead to send a new TikTok message, or reach out via WhatsApp or phone.",
+      code,
+    };
+  }
+
+  if (reason === "tiktok_consecutive_limit") {
+    return {
+      title: "TikTok 10-message reply limit reached",
+      message:
+        detailsFriendly ||
+        "TikTok allows up to 10 consecutive outbound messages until the lead replies again.",
+      actionHint:
+        detailsHint || "Wait for the lead to respond on TikTok to reset the counter.",
+      code,
+    };
+  }
+
+  if (reason === "tiktok_user_initiated_required") {
+    return {
+      title: "Lead must message first on TikTok",
+      message:
+        detailsFriendly ||
+        "TikTok only allows replies after a user initiates a direct message with your Business Account.",
+      actionHint: detailsHint || "Wait for the lead to send an initial message.",
+      code,
+    };
+  }
+
+  if (reason === "tiktok_unsupported_media") {
+    return {
+      title: "Unsupported TikTok attachment",
+      message:
+        detailsFriendly ||
+        "TikTok Direct Messages support plain text and JPG, PNG, or WEBP images up to 3 MB.",
+      actionHint:
+        detailsHint || "Send text or an image (up to 3 MB), or switch to WhatsApp for files and voice notes.",
+      code,
+    };
+  }
+
+  if (reason === "tiktok_auth_expired") {
+    return {
+      title: "TikTok authorization expired",
+      message:
+        detailsFriendly ||
+        "The TikTok Business Account token has expired or been disconnected.",
+      actionHint:
+        detailsHint || "Reconnect Tchaikovsky School's TikTok account in Settings -> General.",
+      code,
+    };
+  }
+
+  if (reason === "tiktok_permission_required" || reason === "tiktok_region_restricted") {
+    return {
+      title:
+        reason === "tiktok_region_restricted"
+          ? "TikTok messaging unavailable in this region"
+          : "TikTok messaging permission required",
+      message:
+        detailsFriendly ||
+        "TikTok blocked this message due to app permissions or regional messaging restrictions.",
+      actionHint:
+        detailsHint || "Check TikTok connection settings or reply directly inside the TikTok app.",
+      code,
+    };
+  }
+
   // 1. Recipient unavailable on Messenger / Instagram (Error 551 / Subcode 1545041)
   if (
     code === 551 ||

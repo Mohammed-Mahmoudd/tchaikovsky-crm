@@ -139,7 +139,7 @@ export {
   type WebsiteLeadInfo,
 };
 
-export type Channel = "WA" | "IG" | "FB";
+export type Channel = "WA" | "IG" | "FB" | "TT";
 
 export type MessageReaction = {
   emoji: string;
@@ -190,6 +190,8 @@ export type Conversation = {
   /** Original Meta channel (FB or IG) when a Lead Form conversation was unified into WhatsApp */
   metaChannel?: Channel;
   metaSenderId?: string;
+  tiktokUsername?: string;
+  tiktokConversationId?: string;
   formPhone?: string;
   phone: string;
   agent: string;
@@ -684,6 +686,8 @@ function slimConversationsForStorage(convs: Conversation[], limit?: number): Con
     if (c.leadName) item.leadName = c.leadName;
     if (c.metaChannel) item.metaChannel = c.metaChannel;
     if (c.metaSenderId) item.metaSenderId = c.metaSenderId;
+    if (c.tiktokUsername) item.tiktokUsername = c.tiktokUsername;
+    if (c.tiktokConversationId) item.tiktokConversationId = c.tiktokConversationId;
     if (c.formPhone) item.formPhone = c.formPhone;
     if (c.unreadCount) item.unreadCount = c.unreadCount;
     if (c.markedUnread) item.markedUnread = true;
@@ -1730,6 +1734,8 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       leadName: resolvedNames.leadName,
       metaChannel: (c.metaChannel as Channel) || undefined,
       metaSenderId: c.metaSenderId || undefined,
+      tiktokUsername: c.tiktokUsername || undefined,
+      tiktokConversationId: c.tiktokConversationId || undefined,
       formPhone: c.formPhone || undefined,
       phone: (() => {
         if (groupConv) return "";
@@ -8205,7 +8211,14 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
           if (c.id !== chatId) return c;
           let nextLog = c.activityLog || [];
           if (Array.isArray(confirmedRawMessages) && confirmedRawMessages.length > 0) {
-            const chLabel = c.channel === "WA" ? "WhatsApp" : c.channel === "IG" ? "Instagram" : "Messenger";
+            const chLabel =
+              c.channel === "WA"
+                ? "WhatsApp"
+                : c.channel === "IG"
+                ? "Instagram"
+                : c.channel === "TT"
+                ? "TikTok"
+                : "Messenger";
             for (let i = 0; i < confirmedRawMessages.length; i++) {
               const rm = confirmedRawMessages[i];
               const actorName = typeof rm?.senderName === "string" ? rm.senderName.trim() : "";

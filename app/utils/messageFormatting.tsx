@@ -22,12 +22,13 @@ export interface RenderWhatsAppMentionOptions {
  * Instagram DM & Messenger send plain text only → markup is stripped before sending.
  */
 
-export type MessageChannel = "WA" | "IG" | "FB";
+export type MessageChannel = "WA" | "IG" | "FB" | "TT";
 
 export const CHANNEL_CAPABILITIES: Record<MessageChannel, { formatting: boolean }> = {
   WA: { formatting: true },
   IG: { formatting: false },
   FB: { formatting: false },
+  TT: { formatting: false },
 };
 
 export type InlineMarker = "*" | "_" | "~" | "```";

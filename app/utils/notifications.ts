@@ -1,4 +1,4 @@
-export type NotificationChannel = "FB" | "IG" | "WA";
+export type NotificationChannel = "FB" | "IG" | "WA" | "TT";
 export type NotificationRecipientScope = "all_admissions" | "selected";
 export type NotificationFeedScope = "inbox" | "sent";
 
@@ -169,6 +169,7 @@ export function summarizeNotificationRecipients(item: FollowUpNotification): str
 export function getChannelBadgeLabel(channel?: string): string {
   if (channel === "WA") return "WA";
   if (channel === "IG") return "IG";
+  if (channel === "TT") return "TT";
   return "FB";
 }
 

@@ -3,6 +3,7 @@ const PLACEHOLDER_LEAD_NAMES = new Set([
   "WhatsApp Contact",
   "Messenger User",
   "Instagram User",
+  "TikTok User",
 ]);
 
 const E164_PHONE_REGEX = /^\+\d{7,13}$/;
@@ -207,6 +208,13 @@ export function resolveConversationLeadNames(
   if (channel === "IG") {
     return {
       name: realLeadName || rawName || "Instagram User",
+      profileName: realLeadName,
+      leadName: realLeadName,
+    };
+  }
+  if (channel === "TT") {
+    return {
+      name: realLeadName || rawName || "TikTok User",
       profileName: realLeadName,
       leadName: realLeadName,
     };

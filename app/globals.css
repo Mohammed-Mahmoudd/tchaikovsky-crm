@@ -45,6 +45,12 @@
   --bg-banner: #0066FF;
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.05);
 
+  /* Channel accents (light) */
+  --channel-tt-accent: #0f172a;
+  --channel-tt-bg: rgba(15, 23, 42, 0.08);
+  --channel-tt-border: rgba(15, 23, 42, 0.22);
+  --channel-tt-text: #0f172a;
+
   /* Lead labels (light) */
   --label-slate-bg: #f2f2f7;
   --label-slate-border: #d1d1d6;
@@ -144,6 +150,12 @@
 
   /* Other */
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.5);
+
+  /* Channel accents (dark) */
+  --channel-tt-accent: #25f4ee;
+  --channel-tt-bg: rgba(37, 244, 238, 0.14);
+  --channel-tt-border: rgba(37, 244, 238, 0.34);
+  --channel-tt-text: #5eead4;
 
   /* Lead labels (dark) */
   --label-slate-bg: rgba(142, 142, 147, 0.16);

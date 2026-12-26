@@ -157,7 +157,7 @@ export const PAGE_ACCESS_CATALOG: ReadonlyArray<PageAccessDefinition> = [
     group: "Admissions",
     workspace: "admissions",
     route: "/",
-    description: "Messenger, Instagram, and Admissions WhatsApp chats",
+    description: "Messenger, Instagram, TikTok, and Admissions WhatsApp chats",
   },
   {
     key: "auditions",

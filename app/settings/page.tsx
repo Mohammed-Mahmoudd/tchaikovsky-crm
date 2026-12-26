@@ -18,6 +18,7 @@ import {
 } from "../components/AuthProvider";
 import { organizeTeamMembersByRole, reconcileMemberPatchResponse } from "../utils/roles";
 import { PageAccessSelector } from "../components/PageAccessSelector";
+import { TikTokConnectionCard } from "../components/TikTokConnectionCard";
 import { resolveAgentRouteFromHash } from "../utils/agentWorkspaceCache";
 import { useCRM } from "../context/CRMContext";
 import { useBranches } from "../lib/branches";
@@ -1996,6 +1997,9 @@ export default function SettingsPage() {
           </p>
         )}
       </div>
+
+        {/* TikTok Business Account Connection (Chairman only) */}
+        {isChairman && <TikTokConnectionCard />}
 
         {/* Inbox behaviour Card */}
         <div className="rounded-xl p-5 mb-5 shadow-sm" style={{ background: "var(--bg-card)", border: "1px solid var(--border-main)" }}>

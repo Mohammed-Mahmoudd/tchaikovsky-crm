@@ -55,7 +55,7 @@ export interface ChatSearchMatch {
 }
 
 export interface SearchConversationMessagesOptions {
-  channel?: "WA" | "IG" | "FB";
+  channel?: "WA" | "IG" | "FB" | "TT";
 }
 
 const PLACEHOLDER_TEXTS = new Set([

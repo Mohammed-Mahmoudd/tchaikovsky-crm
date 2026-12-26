@@ -7,6 +7,7 @@ export const INBOX_FILTERS = [
   "WA",
   "IG",
   "FB",
+  "TT",
   "DONE",
   "Archived",
 ] as const;
@@ -308,6 +309,8 @@ export function matchesInboxFilter(
       return conv.channel === "IG" || conv.metaChannel === "IG";
     case "FB":
       return conv.channel === "FB" || conv.metaChannel === "FB";
+    case "TT":
+      return conv.channel === "TT";
     case "All":
     default:
       return true;

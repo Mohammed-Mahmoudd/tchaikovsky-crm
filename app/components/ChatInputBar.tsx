@@ -88,6 +88,11 @@ import {
   stripWhatsAppMarkup,
 } from "../utils/messageFormatting";
 import {
+  getTikTokWindowClosedMessage,
+  validateTikTokComposerFile,
+  type TikTokWindowBlockReason,
+} from "../utils/tiktokChannel";
+import {
   detectImageFormatFromBytes,
   planImageUploadTransform,
   replaceFileExtension,
@@ -453,6 +458,7 @@ interface ChatInputBarProps {
   assignedAgent?: string;
   userName?: string;
   windowLeft?: string;
+  tiktokBlockReason?: TikTokWindowBlockReason;
   isUnassigned: boolean;
   isAdmission: boolean;
   onAssignToMe?: () => void;
@@ -508,6 +514,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
   assignedAgent,
   userName,
   windowLeft,
+  tiktokBlockReason = null,
   isUnassigned,
   isAdmission,
   onAssignToMe,
@@ -551,6 +558,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [showAgentTray, setShowAgentTray] = useState(false);
   const [agentNotice, setAgentNotice] = useState<ComposerAgentNotice | null>(null);
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null);
   const [queuedAttachments, setQueuedAttachments] = useState<QueuedAttachment[]>([]);
   const [isMentionDismissed, setIsMentionDismissed] = useState(false);
   const [activeMentionIndex, setActiveMentionIndex] = useState(0);
@@ -559,7 +567,9 @@ export const ChatInputBar = React.memo(function ChatInputBar({
   const activeChatIdRef = useRef<string>(chatId);
   const editingMessageIdRef = useRef<string | null>(editingMessage?.id ?? null);
   const draftScope = useMemo(() => getMessageDraftScope(user), [user]);
-  const isWindowClosed = windowLeft === "Closed";
+  const isTikTokChannel = channel === "TT";
+  const isTikTokWindowBlocked = isTikTokChannel && tiktokBlockReason !== null;
+  const isWindowClosed = windowLeft === "Closed" || isTikTokWindowBlocked;
   const supportsFormatting = CHANNEL_CAPABILITIES[channel]?.formatting ?? false;
   const mentionsEnabled = Boolean(isGroup && channel === "WA");
   const canPersistDrafts = Boolean(draftScope && !isReadOnly && canSendMessages);
@@ -783,6 +793,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     setShowAttachMenu(false);
     setShowAgentTray(false);
     setAgentNotice(null);
+    setAttachmentNotice(null);
     onAgentGeneratingChange?.(null);
     setQueuedAttachments([]);
   }, [chatId, onAgentGeneratingChange]);
@@ -952,12 +963,46 @@ export const ChatInputBar = React.memo(function ChatInputBar({
       if (list.length === 0) return;
       const originChatId = chatId;
 
-      const newItems: QueuedAttachment[] = list.map((file) => {
+      let eligibleFiles = list;
+      if (channel === "TT") {
+        const rejectedReasons: string[] = [];
+        eligibleFiles = list.filter((file) => {
+          const check = validateTikTokComposerFile({
+            name: file.name,
+            type: file.type,
+            size: file.size,
+          });
+          if (!check.ok && check.error) {
+            rejectedReasons.push(check.error);
+          }
+          return check.ok;
+        });
+        if (rejectedReasons.length > 0) {
+          setAttachmentNotice(rejectedReasons[0]);
+        } else {
+          setAttachmentNotice(null);
+        }
+        if (eligibleFiles.length === 0) {
+          setShowAttachMenu(false);
+          return;
+        }
+      } else {
+        setAttachmentNotice(null);
+      }
+
+      const newItems: QueuedAttachment[] = eligibleFiles.map((file) => {
+        const effectiveForceDocument = channel === "TT" ? false : forceDocument;
         const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        const type = getFileType(file, forceDocument);
+        const type = getFileType(file, effectiveForceDocument);
         const previewUrl = URL.createObjectURL(file);
 
-        const uploadPromise = preUploadFile(file, forceDocument, previewUrl, token, authFetch).then(
+        const uploadPromise = preUploadFile(
+          file,
+          effectiveForceDocument,
+          previewUrl,
+          token,
+          authFetch
+        ).then(
           (payload) => {
             if (activeChatIdRef.current !== originChatId) {
               return payload;
@@ -989,7 +1034,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
           mimeType: file.type || "application/octet-stream",
           fileSize: file.size,
           type,
-          forceDocument,
+          forceDocument: effectiveForceDocument,
           previewUrl,
           status: "uploading",
           uploadPromise,
@@ -1002,7 +1047,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
         editorRef.current?.focus();
       });
     },
-    [chatId, token, authFetch]
+    [chatId, channel, token, authFetch]
   );
 
   // Handle files dropped onto the conversation area in parent page
@@ -1307,6 +1352,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
     isChairman &&
       !isGroup &&
       inboxMode === "admissions" &&
+      channel !== "TT" &&
       !chatId.startsWith("op_") &&
       !chatId.startsWith("fin_") &&
       !editingMessage &&
@@ -1695,21 +1741,23 @@ export const ChatInputBar = React.memo(function ChatInputBar({
                 style={{ color: "var(--text-primary)" }}
               >
                 <ImageIcon className="w-4 h-4 shrink-0 text-[var(--text-secondary)] group-hover:text-[#0066FF] transition-colors" />
-                <span>Photos & Videos</span>
+                <span>{isTikTokChannel ? "Photo (max 3 MB)" : "Photos & Videos"}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setShowAttachMenu(false);
-                  fileInputRef.current?.click();
-                }}
-                className="w-full group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[12px] font-medium transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer mt-0.5"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <FileText className="w-4 h-4 shrink-0 text-[var(--text-secondary)] group-hover:text-[#0066FF] transition-colors" />
-                <span>Document / File</span>
-              </button>
+              {!isTikTokChannel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAttachMenu(false);
+                    fileInputRef.current?.click();
+                  }}
+                  className="w-full group flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-[12px] font-medium transition-colors hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer mt-0.5"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  <FileText className="w-4 h-4 shrink-0 text-[var(--text-secondary)] group-hover:text-[#0066FF] transition-colors" />
+                  <span>Document / File</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -1782,7 +1830,7 @@ export const ChatInputBar = React.memo(function ChatInputBar({
       <input
         ref={photoInputRef}
         type="file"
-        accept="image/*,video/*"
+        accept={isTikTokChannel ? "image/jpeg,image/png,image/webp" : "image/*,video/*"}
         multiple
         className="hidden"
         onChange={(e) => {
@@ -1806,14 +1854,20 @@ export const ChatInputBar = React.memo(function ChatInputBar({
         }}
       />
 
-      {/* Threaded Reply Preview Banner (WA, IG, FB) */}
+      {/* Threaded Reply Preview Banner (WA, IG, FB, TT) */}
       {!editingMessage && replyingTo && (
         <div
           className="rounded-lg px-3 py-1.5 mb-2 flex items-center justify-between gap-2.5 border border-[var(--border-main)] border-s-[3px] animate-in fade-in slide-in-from-bottom-1 duration-150"
           style={{
             background: "var(--bg-pill)",
             borderInlineStartColor:
-              channel === "WA" ? "#25D366" : channel === "IG" ? "#E1306C" : "#0066FF",
+              channel === "WA"
+                ? "#25D366"
+                : channel === "IG"
+                ? "#E1306C"
+                : channel === "TT"
+                ? "var(--channel-tt-accent)"
+                : "#0066FF",
           }}
         >
           <div
@@ -1829,7 +1883,13 @@ export const ChatInputBar = React.memo(function ChatInputBar({
               className="w-3.5 h-3.5 shrink-0 transition-transform group-hover/replyBanner:-translate-y-0.5"
               style={{
                 color:
-                  channel === "WA" ? "#25D366" : channel === "IG" ? "#E1306C" : "#0066FF",
+                  channel === "WA"
+                    ? "#25D366"
+                    : channel === "IG"
+                    ? "#E1306C"
+                    : channel === "TT"
+                    ? "var(--channel-tt-text)"
+                    : "#0066FF",
               }}
             />
             <div className="min-w-0 flex-1">
@@ -1837,7 +1897,13 @@ export const ChatInputBar = React.memo(function ChatInputBar({
                 className="text-[11px] font-semibold leading-tight flex items-center gap-1.5 truncate"
                 style={{
                   color:
-                    channel === "WA" ? "#25D366" : channel === "IG" ? "#E1306C" : "#0066FF",
+                    channel === "WA"
+                      ? "#25D366"
+                      : channel === "IG"
+                      ? "#E1306C"
+                      : channel === "TT"
+                      ? "var(--channel-tt-text)"
+                      : "#0066FF",
                 }}
               >
                 <span>
@@ -2212,6 +2278,29 @@ export const ChatInputBar = React.memo(function ChatInputBar({
         </div>
       )}
 
+      {/* Attachment validation notice (e.g. TikTok image-only / 3 MB limit) */}
+      {attachmentNotice && (
+        <div
+          role="alert"
+          className="rounded-lg px-3 py-1.5 mb-2 flex items-center justify-between gap-2 border text-[11.5px]"
+          style={{
+            background: "var(--label-amber-bg)",
+            borderColor: "var(--label-amber-border)",
+            color: "var(--label-amber-text)",
+          }}
+        >
+          <span className="min-w-0 break-words">{attachmentNotice}</span>
+          <button
+            type="button"
+            onClick={() => setAttachmentNotice(null)}
+            aria-label="Dismiss attachment warning"
+            className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {isWindowClosed ? (
         <div
           className="rounded-[8px] p-4 text-[12px] text-center"
@@ -2221,7 +2310,9 @@ export const ChatInputBar = React.memo(function ChatInputBar({
             color: "var(--text-secondary)",
           }}
         >
-          The 24-hour reply window is closed. It reopens the next time this customer messages — outside it WhatsApp only allows approved template messages.
+          {isTikTokWindowBlocked
+            ? getTikTokWindowClosedMessage(tiktokBlockReason)
+            : "The 24-hour reply window is closed. It reopens the next time this customer messages — outside it WhatsApp only allows approved template messages."}
         </div>
       ) : (
         <div

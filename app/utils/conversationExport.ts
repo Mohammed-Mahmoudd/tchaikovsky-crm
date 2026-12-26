@@ -263,6 +263,7 @@ function formatChannelLabel(conv: ExportConversationInput): string {
   }
   if (ch === "IG") return "Instagram";
   if (ch === "FB") return "Messenger";
+  if (ch === "TT") return "TikTok";
   return conv.channel || "Direct";
 }
 

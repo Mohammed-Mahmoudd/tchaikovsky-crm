@@ -450,7 +450,13 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                 style={{
                   background: msg.isIncoming ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.18)",
                   borderInlineStartColor:
-                    channel === "WA" ? "#25D366" : channel === "IG" ? "#E1306C" : "#0066FF",
+                    channel === "WA"
+                      ? "#25D366"
+                      : channel === "IG"
+                      ? "#E1306C"
+                      : channel === "TT"
+                      ? "var(--channel-tt-accent)"
+                      : "#0066FF",
                 }}
                 title="Click to view quoted message"
               >
@@ -464,6 +470,8 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                           : "var(--text-chat-outgoing)"
                         : channel === "IG"
                         ? "#E1306C"
+                        : channel === "TT"
+                        ? "var(--channel-tt-text)"
                         : "#0066FF",
                   }}
                 >

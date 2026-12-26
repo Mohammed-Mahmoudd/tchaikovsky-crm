@@ -82,6 +82,7 @@ describe("inboxFilters", () => {
       "WA",
       "IG",
       "FB",
+      "TT",
       "DONE",
       "Archived",
     ]);
@@ -107,7 +108,15 @@ describe("inboxFilters", () => {
   });
 
   it("hides DONE and Archived conversations from all main Inbox tabs and surfaces them in DONE and Archived", () => {
-    const mainFilters = ["All", "Mine", "Unassigned", "Open", "Resolved", "WA", "IG", "FB"];
+    const mainFilters = ["All", "Mine", "Unassigned", "Open", "Resolved", "WA", "IG", "FB", "TT"];
+    const activeTt = {
+      agent: "Unassigned",
+      status: "Open",
+      channel: "TT",
+      isDone: false,
+      isArchived: false,
+      unreadCount: 1,
+    };
     for (const f of mainFilters) {
       assert.equal(matchesInboxFilter(doneConv, f, "Sara"), false, `DONE must not appear in ${f}`);
       assert.equal(matchesInboxFilter(archivedConv, f, "Sara"), false, `Archived must not appear in ${f}`);
@@ -117,6 +126,8 @@ describe("inboxFilters", () => {
     assert.equal(matchesInboxFilter(activeWa, "Mine", "Sara"), true);
     assert.equal(matchesInboxFilter(activeWa, "Open", "Sara"), true);
     assert.equal(matchesInboxFilter(activeWa, "WA", "Sara"), true);
+    assert.equal(matchesInboxFilter(activeTt, "TT", "Sara"), true);
+    assert.equal(matchesInboxFilter(activeWa, "TT", "Sara"), false);
     assert.equal(matchesInboxFilter(activeUnassignedFb, "Unassigned", "Sara"), true);
     assert.equal(matchesInboxFilter(activeUnassignedFb, "Resolved", "Sara"), true);
     assert.equal(matchesInboxFilter(activeUnassignedFb, "FB", "Sara"), true);
@@ -336,6 +347,14 @@ describe("inboxFilters", () => {
     assert.equal(
       belongsToInboxAccount({ id: "op_9665", inbox: "operation", channel: "IG" }, "operation"),
       false
+    );
+    assert.equal(
+      belongsToInboxAccount({ id: "op_tt_1", inbox: "operation", channel: "TT" }, "operation"),
+      false
+    );
+    assert.equal(
+      belongsToInboxAccount({ id: "tt_conv_1", inbox: "admissions", channel: "TT" }, "admissions"),
+      true
     );
     assert.equal(
       belongsToInboxAccount({ id: "9665", inbox: "admissions", channel: "FB" }, "admissions"),

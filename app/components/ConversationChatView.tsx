@@ -33,6 +33,7 @@ import {
   canSendChatMessagesRole,
 } from "./AuthProvider";
 import { resolveConvInboxMode } from "../utils/inboxFilters";
+import { computeTikTokWindowStatus } from "../utils/tiktokChannel";
 import { ChatInputBar, OutgoingAttachmentPayload, formatFileSize } from "./ChatInputBar";
 import { ChatSearchBar } from "./ChatSearchBar";
 import { DraftMessageBubble } from "./DraftMessageBubble";
@@ -1101,6 +1102,10 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                         : "WhatsApp"
                       : activeConv.channel === "IG"
                       ? "Instagram"
+                      : activeConv.channel === "TT"
+                      ? activeConv.tiktokUsername
+                        ? `TikTok · @${activeConv.tiktokUsername}`
+                        : "TikTok"
                       : "Messenger"}
                   </span>
                   {convPhone && (
@@ -1121,6 +1126,24 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                       </span>
                     </>
                   )}
+                  {activeConv.channel === "TT" && (() => {
+                    const ttWindow = computeTikTokWindowStatus(activeConv.messages);
+                    return (
+                      <>
+                        <span className="mx-1 shrink-0">•</span>
+                        <span
+                          className="shrink-0 font-medium"
+                          style={{
+                            color: ttWindow.canReply
+                              ? "var(--label-green-text)"
+                              : "var(--label-amber-text)",
+                          }}
+                        >
+                          {ttWindow.badgeText}
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
               </>
             )}
@@ -1520,6 +1543,8 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                               ? "#25D366"
                               : activeConv.channel === "IG"
                               ? "#E1306C"
+                              : activeConv.channel === "TT"
+                              ? "var(--channel-tt-accent)"
                               : "#0066FF",
                         }}
                         title="Click to view quoted message"
@@ -1532,6 +1557,8 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                                 ? msg.isIncoming ? "#128C7E" : "var(--text-chat-outgoing)"
                                 : activeConv.channel === "IG"
                                 ? "#E1306C"
+                                : activeConv.channel === "TT"
+                                ? "var(--channel-tt-text)"
                                 : "#0066FF",
                           }}
                         >
@@ -2171,6 +2198,11 @@ export const ConversationChatView = React.memo(function ConversationChatView({
         assignedAgent={activeConv.agent}
         userName={user?.name}
         windowLeft={activeConv.windowLeft}
+        tiktokBlockReason={
+          activeConv.channel === "TT"
+            ? computeTikTokWindowStatus(activeConv.messages).blockReason
+            : null
+        }
         isUnassigned={!isAssigned}
         isAdmission={(isAdmission || isChairman) && canSendMessages}
         onAssignToMe={user?.name ? () => patchConversation(activeConv.id, { agent: user.name }) : undefined}

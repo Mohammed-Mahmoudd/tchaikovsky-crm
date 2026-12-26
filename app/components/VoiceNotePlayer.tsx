@@ -25,7 +25,7 @@ interface VoiceNotePlayerProps {
   url: string;
   fileName?: string;
   isIncoming: boolean;
-  channel?: "WA" | "IG" | "FB";
+  channel?: "WA" | "IG" | "FB" | "TT";
 }
 
 function formatAudioTime(seconds: number): string {
@@ -307,7 +307,13 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
 
   // Visual styling tuned for WhatsApp / chat bubbles
   const accentColor =
-    channel === "WA" ? "#25D366" : channel === "IG" ? "#E1306C" : "#0066FF";
+    channel === "WA"
+      ? "#25D366"
+      : channel === "IG"
+      ? "#E1306C"
+      : channel === "TT"
+      ? "var(--channel-tt-accent)"
+      : "#0066FF";
 
   const playBtnBg = accentColor;
   const playBtnColor = "#FFFFFF";

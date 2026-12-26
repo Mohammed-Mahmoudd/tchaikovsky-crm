@@ -38,7 +38,7 @@ function createInitialSearchState(chatId: string | null): ScopedSearchState {
 export interface UseChatMessageSearchInput {
   conversationId: string | null;
   messages: ReadonlyArray<SearchableChatMessage>;
-  channel?: "WA" | "IG" | "FB";
+  channel?: "WA" | "IG" | "FB" | "TT";
   hasMoreServerMessages: boolean;
   fetchFullHistory: (chatId: string) => Promise<void>;
   onJumpToMessage: (messageId: string) => void | Promise<void>;

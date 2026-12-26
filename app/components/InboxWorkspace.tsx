@@ -196,8 +196,9 @@ import {
   buildArchivePatch,
   buildUnarchivePatch,
 } from "../utils/inboxFilters";
+import { computeTikTokWindowStatus } from "../utils/tiktokChannel";
 
-type Channel = "WA" | "IG" | "FB";
+type Channel = "WA" | "IG" | "FB" | "TT";
 
 type Message = {
   id: string;
@@ -4709,6 +4710,10 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                                   : "WhatsApp"
                                 : activeConv.channel === "IG"
                                 ? "Instagram"
+                                : activeConv.channel === "TT"
+                                ? activeConv.tiktokUsername
+                                  ? `TikTok · @${activeConv.tiktokUsername}`
+                                  : "TikTok"
                                 : "Messenger"}
                             </span>
                             {!activeConv.isGroup && isRealPhone(activeConv.phone) && activeConv.phone !== activeConv.name && (
@@ -4727,6 +4732,24 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
                                 </span>
                               </>
                             )}
+                            {activeConv.channel === "TT" && (() => {
+                              const ttWindow = computeTikTokWindowStatus(activeConv.messages);
+                              return (
+                                <>
+                                  <span className="mx-1.5 shrink-0">•</span>
+                                  <span
+                                    className="shrink-0 font-medium"
+                                    style={{
+                                      color: ttWindow.canReply
+                                        ? "var(--label-green-text)"
+                                        : "var(--label-amber-text)",
+                                    }}
+                                  >
+                                    {ttWindow.badgeText}
+                                  </span>
+                                </>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>
@@ -5353,6 +5376,11 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
               assignedAgent={activeConv.agent}
               userName={user?.name}
               windowLeft={activeConv.windowLeft}
+              tiktokBlockReason={
+                activeConv.channel === "TT"
+                  ? computeTikTokWindowStatus(activeConv.messages).blockReason
+                  : null
+              }
               isUnassigned={!isAssigned}
               isAdmission={canHandleAssignment && !isReadOnly}
               onAssignToMe={user?.name ? () => patchConversation(activeConv.id, { agent: user.name }) : undefined}
