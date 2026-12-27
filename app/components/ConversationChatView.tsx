@@ -47,7 +47,8 @@ import { renderWhatsAppText } from "../utils/messageFormatting";
 import { findNormalizedMatchRanges } from "../utils/chatMessageSearch";
 import { renderHighlightedText, type SearchHighlightOptions } from "../utils/searchHighlight";
 import type { MessageMention } from "../utils/groupMentions";
-import { EmojiPicker, WHATSAPP_QUICK_REACTIONS, recordRecentEmoji } from "./EmojiPicker";
+import { EmojiPicker, recordRecentEmoji } from "./EmojiPicker";
+import { canToggleReactionPill, getChannelReactionConfig } from "../utils/emojiQuick";
 import { formatMetaErrorMessage, ParsedMetaError } from "../utils/errorParser";
 import { useChatMessageSearch } from "../hooks/useChatMessageSearch";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
@@ -415,25 +416,28 @@ export const ConversationChatView = React.memo(function ConversationChatView({
   });
 
   // Compute clamped fixed coordinates for reaction bars
-  const computeReactionBarStyle = useCallback((anchorRect: DOMRect, isIncoming: boolean): React.CSSProperties => {
-    const BAR_W = 284;
-    const BAR_H = 46;
-    const containerRect = chatScrollContainerRef.current?.getBoundingClientRect();
-    const minTop = (containerRect ? containerRect.top : 64) + 8;
-    const maxBottom = (containerRect ? containerRect.bottom : window.innerHeight - 70) - 8;
-    const minLeft = (containerRect ? containerRect.left : 0) + 12;
-    const maxRight = (containerRect ? containerRect.right : window.innerWidth) - 12;
+  const computeReactionBarStyle = useCallback(
+    (anchorRect: DOMRect, isIncoming: boolean, barWidth = 284): React.CSSProperties => {
+      const BAR_W = barWidth;
+      const BAR_H = 46;
+      const containerRect = chatScrollContainerRef.current?.getBoundingClientRect();
+      const minTop = (containerRect ? containerRect.top : 64) + 8;
+      const maxBottom = (containerRect ? containerRect.bottom : window.innerHeight - 70) - 8;
+      const minLeft = (containerRect ? containerRect.left : 0) + 12;
+      const maxRight = (containerRect ? containerRect.right : window.innerWidth) - 12;
 
-    let top = anchorRect.top - BAR_H - 8;
-    if (top < minTop) {
-      top = Math.min(maxBottom - BAR_H, anchorRect.bottom + 8);
-    }
+      let top = anchorRect.top - BAR_H - 8;
+      if (top < minTop) {
+        top = Math.min(maxBottom - BAR_H, anchorRect.bottom + 8);
+      }
 
-    let left = isIncoming ? anchorRect.left : anchorRect.right - BAR_W;
-    left = Math.max(minLeft, Math.min(left, maxRight - BAR_W));
+      let left = isIncoming ? anchorRect.left : anchorRect.right - BAR_W;
+      left = Math.max(minLeft, Math.min(left, maxRight - BAR_W));
 
-    return { top, left };
-  }, []);
+      return { top, left };
+    },
+    []
+  );
 
   const computeFullPickerStyle = useCallback((anchorRect: DOMRect, isIncoming: boolean): React.CSSProperties => {
     const PICKER_W = typeof window !== "undefined" && window.innerWidth < 640 ? 300 : 330;
@@ -900,10 +904,19 @@ export const ConversationChatView = React.memo(function ConversationChatView({
   const handleReactToMessage = useCallback(
     async (messageId: string, emoji: string) => {
       if (!activeConv || !canSendMessages) return;
+      const originChatId = activeConv.id;
       setActiveReactionMenu(null);
       setFullEmojiMenu(null);
+      setSendError(null);
       if (emoji) recordRecentEmoji(emoji);
-      await reactToMessage(activeConv.id, messageId, emoji);
+      const res = await reactToMessage(originChatId, messageId, emoji);
+      if (!res.ok && activeChatIdRef.current === originChatId) {
+        setSendError({
+          title: "Could not update reaction",
+          message: res.error || "Failed to send reaction.",
+          actionHint: res.actionHint,
+        });
+      }
     },
     [activeConv, canSendMessages, reactToMessage]
   );
@@ -1338,7 +1351,9 @@ export const ConversationChatView = React.memo(function ConversationChatView({
             activeConv.channel === "WA" &&
             (!msg.timestamp || Date.now() - msg.timestamp <= FORTY_EIGHT_HOURS_MS);
           const canReplyToThisMessage = canSendMessages && !isDeletedMsg;
-          const canReactToThisMessage = canSendMessages && !isDeletedMsg && activeConv.channel === "WA";
+          const reactionConfig = getChannelReactionConfig(activeConv.channel);
+          const canReactToThisMessage =
+            canSendMessages && !isDeletedMsg && !msg.id.startsWith("temp_") && reactionConfig.canReact;
           const isEditingThis = editingMessage?.id === msg.id;
           const isReplyingToThis = replyingTo?.id === msg.id;
           const isReactionOpen = activeReactionMenu?.msgId === msg.id;
@@ -1421,7 +1436,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                   msg.isIncoming ? "flex-row" : "flex-row-reverse"
                 }`}
               >
-                {/* Floating WhatsApp Quick Reaction Bar */}
+                {/* Floating Quick Reaction Bar */}
                 {isReactionOpen && activeReactionMenu && (
                   <div
                     onClick={(e) => e.stopPropagation()}
@@ -1433,7 +1448,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                       ...activeReactionMenu.style,
                     }}
                   >
-                    {WHATSAPP_QUICK_REACTIONS.map((emoji) => {
+                    {reactionConfig.quickReactions.map((emoji) => {
                       const isSelected = myReactionEmoji === emoji;
                       return (
                         <button
@@ -1451,26 +1466,28 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                         </button>
                       );
                     })}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const pickerStyle = computeFullPickerStyle(
-                          activeReactionMenu.anchorRect,
-                          activeReactionMenu.isIncoming
-                        );
-                        setActiveReactionMenu(null);
-                        setFullEmojiMenu({ msgId: msg.id, style: pickerStyle });
-                      }}
-                      title="More emojis"
-                      className="w-7 h-7 flex items-center justify-center rounded-full border transition-colors cursor-pointer ml-0.5"
-                      style={{
-                        background: "var(--bg-pill)",
-                        color: "var(--text-primary)",
-                        borderColor: "var(--border-input)",
-                      }}
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
+                    {reactionConfig.allowFullPicker && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pickerStyle = computeFullPickerStyle(
+                            activeReactionMenu.anchorRect,
+                            activeReactionMenu.isIncoming
+                          );
+                          setActiveReactionMenu(null);
+                          setFullEmojiMenu({ msgId: msg.id, style: pickerStyle });
+                        }}
+                        title="More emojis"
+                        className="w-7 h-7 flex items-center justify-center rounded-full border transition-colors cursor-pointer ml-0.5"
+                        style={{
+                          background: "var(--bg-pill)",
+                          color: "var(--text-primary)",
+                          borderColor: "var(--border-input)",
+                        }}
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -1953,44 +1970,48 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                     )}
                   </div>
 
-                  {/* WhatsApp Reaction Pill Badges */}
+                  {/* Reaction Pill Badges */}
                   {groupedReactions.length > 0 && (
                     <div
                       className={`absolute -bottom-3 flex items-center gap-1 z-10 ${
                         msg.isIncoming ? "left-2.5" : "right-2.5"
                       }`}
                     >
-                      {groupedReactions.map((g) => (
-                        <button
-                          key={g.emoji}
-                          type="button"
-                          disabled={!canReactToThisMessage}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (canReactToThisMessage) {
-                              handleReactToMessage(msg.id, g.emoji);
-                            }
-                          }}
-                          title={`${g.senders.join(", ")} reacted with ${g.emoji}${
-                            g.hasMe && canReactToThisMessage ? " (Click to remove)" : ""
-                          }`}
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[12px] leading-none shadow-sm border transition-colors hover:border-[#0066FF] cursor-pointer ${
-                            g.hasMe ? "ring-1 ring-[#0066FF]/40" : ""
-                          }`}
-                          style={{
-                            background: "var(--bg-card)",
-                            borderColor: g.hasMe ? "#0066FF" : "var(--border-main)",
-                            color: "var(--text-primary)",
-                          }}
-                        >
-                          <span>{g.emoji}</span>
-                          {g.count > 1 && (
-                            <span className="text-[10px] font-bold" style={{ color: "var(--text-secondary)" }}>
-                              {g.count}
-                            </span>
-                          )}
-                        </button>
-                      ))}
+                      {groupedReactions.map((g) => {
+                        const canTogglePill =
+                          canReactToThisMessage && canToggleReactionPill(activeConv.channel, g.emoji);
+                        return (
+                          <button
+                            key={g.emoji}
+                            type="button"
+                            disabled={!canTogglePill}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (canTogglePill) {
+                                handleReactToMessage(msg.id, g.emoji);
+                              }
+                            }}
+                            title={`${g.senders.join(", ")} reacted with ${g.emoji}${
+                              g.hasMe && canTogglePill ? " (Click to remove)" : ""
+                            }`}
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[12px] leading-none shadow-sm border transition-colors ${
+                              canTogglePill ? "hover:border-[#0066FF] cursor-pointer" : "cursor-default"
+                            } ${g.hasMe ? "ring-1 ring-[#0066FF]/40" : ""}`}
+                            style={{
+                              background: "var(--bg-card)",
+                              borderColor: g.hasMe ? "#0066FF" : "var(--border-main)",
+                              color: "var(--text-primary)",
+                            }}
+                          >
+                            <span>{g.emoji}</span>
+                            {g.count > 1 && (
+                              <span className="text-[10px] font-bold" style={{ color: "var(--text-secondary)" }}>
+                                {g.count}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -2036,7 +2057,8 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                         }
                         const rowEl = e.currentTarget.closest("[data-msg-bubble-row]") as HTMLElement | null;
                         const rect = (rowEl || e.currentTarget).getBoundingClientRect();
-                        const style = computeReactionBarStyle(rect, msg.isIncoming);
+                        const barWidth = activeConv.channel === "IG" ? 56 : 284;
+                        const style = computeReactionBarStyle(rect, msg.isIncoming, barWidth);
                         setActiveReactionMenu({
                           msgId: msg.id,
                           style,

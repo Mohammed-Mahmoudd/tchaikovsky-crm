@@ -22,7 +22,7 @@ import type { Channel, Message } from "../context/CRMContext";
 import type { GroupParticipant } from "../utils/groupMentions";
 import { formatFileSize } from "../utils/attachmentTypes";
 import { resolveDirectMediaUrl } from "../utils/apiBase";
-import { WHATSAPP_QUICK_REACTIONS } from "../utils/emojiQuick";
+import { canToggleReactionPill, getChannelReactionConfig } from "../utils/emojiQuick";
 import { formatChatMessageTooltip } from "../utils/time";
 import { renderWhatsAppText } from "../utils/messageFormatting";
 import { findNormalizedMatchRanges } from "../utils/chatMessageSearch";
@@ -201,7 +201,9 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
     channel === "WA" &&
     (!msg.timestamp || now - msg.timestamp <= FORTY_EIGHT_HOURS_MS);
   const canReplyToThisMessage = !isReadOnly && !isDeletedMsg;
-  const canReactToThisMessage = !isReadOnly && !isDeletedMsg && channel === "WA";
+  const reactionConfig = getChannelReactionConfig(channel);
+  const canReactToThisMessage =
+    !isReadOnly && !isDeletedMsg && !msg.id.startsWith("temp_") && reactionConfig.canReact;
   const isReactionOpen = Boolean(reactionMenu);
   const isFullPickerOpen = Boolean(fullEmojiMenuStyle);
   const reactions = msg.reactions || [];
@@ -354,7 +356,7 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
             msg.isIncoming ? "flex-row" : "flex-row-reverse"
           }`}
         >
-          {/* Floating WhatsApp Quick Reaction Bar */}
+          {/* Floating Quick Reaction Bar */}
           {reactionMenu && (
             <div
               onClick={(e) => e.stopPropagation()}
@@ -366,7 +368,7 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                 ...reactionMenu.style,
               }}
             >
-              {WHATSAPP_QUICK_REACTIONS.map((emoji) => {
+              {reactionConfig.quickReactions.map((emoji) => {
                 const isSelected = myReactionEmoji === emoji;
                 return (
                   <button
@@ -384,27 +386,29 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                   </button>
                 );
               })}
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenFullEmojiPicker(msg.id, reactionMenu.anchorRect, reactionMenu.isIncoming)
-                }
-                title="More emojis"
-                className="w-7 h-7 flex items-center justify-center rounded-full border transition-colors cursor-pointer ml-0.5"
-                style={{
-                  background: "var(--bg-pill)",
-                  color: "var(--text-primary)",
-                  borderColor: "var(--border-input)",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = "#0066FF";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = "var(--border-input)";
-                }}
-              >
-                <Plus className="w-4 h-4" />
-              </button>
+              {reactionConfig.allowFullPicker && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenFullEmojiPicker(msg.id, reactionMenu.anchorRect, reactionMenu.isIncoming)
+                  }
+                  title="More emojis"
+                  className="w-7 h-7 flex items-center justify-center rounded-full border transition-colors cursor-pointer ml-0.5"
+                  style={{
+                    background: "var(--bg-pill)",
+                    color: "var(--text-primary)",
+                    borderColor: "var(--border-input)",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.borderColor = "#0066FF";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.borderColor = "var(--border-input)";
+                  }}
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              )}
             </div>
           )}
 
@@ -1006,40 +1010,43 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
                   msg.isIncoming ? "left-2.5" : "right-2.5"
                 }`}
               >
-                {groupedReactions.map((g) => (
-                  <button
-                    key={g.emoji}
-                    type="button"
-                    disabled={!canReactToThisMessage}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (canReactToThisMessage) {
-                        onReact(msg.id, g.emoji);
-                      }
-                    }}
-                    title={`${g.senders.join(", ")} reacted with ${g.emoji}${
-                      g.hasMe && canReactToThisMessage ? " (Click to remove)" : ""
-                    }`}
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[12px] leading-none shadow-sm border transition-colors hover:border-[#0066FF] cursor-pointer ${
-                      g.hasMe ? "ring-1 ring-[#0066FF]/40" : ""
-                    }`}
-                    style={{
-                      background: "var(--bg-card)",
-                      borderColor: g.hasMe ? "#0066FF" : "var(--border-main)",
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    <span>{g.emoji}</span>
-                    {g.count > 1 && (
-                      <span
-                        className="text-[10px] font-bold"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        {g.count}
-                      </span>
-                    )}
-                  </button>
-                ))}
+                {groupedReactions.map((g) => {
+                  const canTogglePill = canReactToThisMessage && canToggleReactionPill(channel, g.emoji);
+                  return (
+                    <button
+                      key={g.emoji}
+                      type="button"
+                      disabled={!canTogglePill}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (canTogglePill) {
+                          onReact(msg.id, g.emoji);
+                        }
+                      }}
+                      title={`${g.senders.join(", ")} reacted with ${g.emoji}${
+                        g.hasMe && canTogglePill ? " (Click to remove)" : ""
+                      }`}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[12px] leading-none shadow-sm border transition-colors ${
+                        canTogglePill ? "hover:border-[#0066FF] cursor-pointer" : "cursor-default"
+                      } ${g.hasMe ? "ring-1 ring-[#0066FF]/40" : ""}`}
+                      style={{
+                        background: "var(--bg-card)",
+                        borderColor: g.hasMe ? "#0066FF" : "var(--border-main)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <span>{g.emoji}</span>
+                      {g.count > 1 && (
+                        <span
+                          className="text-[10px] font-bold"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {g.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

@@ -1746,26 +1746,29 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
   });
 
   // Compute clamped fixed coordinates so reaction bars & emoji pickers NEVER clip under the header or edges
-  const computeReactionBarStyle = useCallback((anchorRect: DOMRect, isIncoming: boolean): React.CSSProperties => {
-    const BAR_W = 284;
-    const BAR_H = 46;
-    const containerRect = chatScrollContainerRef.current?.getBoundingClientRect();
-    const minTop = (containerRect ? containerRect.top : 64) + 8;
-    const maxBottom = (containerRect ? containerRect.bottom : window.innerHeight - 70) - 8;
-    const minLeft = (containerRect ? containerRect.left : 0) + 12;
-    const maxRight = (containerRect ? containerRect.right : window.innerWidth) - 12;
+  const computeReactionBarStyle = useCallback(
+    (anchorRect: DOMRect, isIncoming: boolean, barWidth = 284): React.CSSProperties => {
+      const BAR_W = barWidth;
+      const BAR_H = 46;
+      const containerRect = chatScrollContainerRef.current?.getBoundingClientRect();
+      const minTop = (containerRect ? containerRect.top : 64) + 8;
+      const maxBottom = (containerRect ? containerRect.bottom : window.innerHeight - 70) - 8;
+      const minLeft = (containerRect ? containerRect.left : 0) + 12;
+      const maxRight = (containerRect ? containerRect.right : window.innerWidth) - 12;
 
-    // Place above if there's enough room below the chat header; otherwise flip below the message!
-    let top = anchorRect.top - BAR_H - 8;
-    if (top < minTop) {
-      top = Math.min(maxBottom - BAR_H, anchorRect.bottom + 8);
-    }
+      // Place above if there's enough room below the chat header; otherwise flip below the message!
+      let top = anchorRect.top - BAR_H - 8;
+      if (top < minTop) {
+        top = Math.min(maxBottom - BAR_H, anchorRect.bottom + 8);
+      }
 
-    let left = isIncoming ? anchorRect.left : anchorRect.right - BAR_W;
-    left = Math.max(minLeft, Math.min(left, maxRight - BAR_W));
+      let left = isIncoming ? anchorRect.left : anchorRect.right - BAR_W;
+      left = Math.max(minLeft, Math.min(left, maxRight - BAR_W));
 
-    return { top, left };
-  }, []);
+      return { top, left };
+    },
+    []
+  );
 
   const computeFullPickerStyle = useCallback((anchorRect: DOMRect, isIncoming: boolean): React.CSSProperties => {
     const PICKER_W = typeof window !== "undefined" && window.innerWidth < 640 ? 300 : 330;
@@ -2304,12 +2307,21 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
     async (messageId: string, emoji: string) => {
       const currConv = activeConvRef.current;
       if (!currConv || isReadOnly) return;
+      const originChatId = currConv.id;
       setActiveReactionMenu(null);
       setFullEmojiMenu(null);
+      setSendError(null);
       if (emoji) recordRecentEmoji(emoji);
-      await reactToMessage(currConv.id, messageId, emoji);
+      const res = await reactToMessage(originChatId, messageId, emoji);
+      if (!res.ok && activeChatIdRef.current === originChatId) {
+        setSendError({
+          title: "Could not update reaction",
+          message: res.error || "Failed to send reaction.",
+          actionHint: res.actionHint,
+        });
+      }
     },
-    [isReadOnly, reactToMessage]
+    [isReadOnly, reactToMessage, setSendError]
   );
 
   const handleToggleReactionMenu = useCallback(
@@ -2317,7 +2329,8 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       setFullEmojiMenu(null);
       setActiveReactionMenu((prev) => {
         if (prev?.msgId === msgId) return null;
-        const style = computeReactionBarStyle(anchorRect, isIncoming);
+        const barWidth = activeConvRef.current?.channel === "IG" ? 56 : 284;
+        const style = computeReactionBarStyle(anchorRect, isIncoming, barWidth);
         return { msgId, style, anchorRect, isIncoming };
       });
     },

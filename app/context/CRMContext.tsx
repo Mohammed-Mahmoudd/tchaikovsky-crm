@@ -484,7 +484,11 @@ type CRMContextType = {
     options?: { mentions?: MessageMention[]; mentionAll?: boolean }
   ) => Promise<{ ok: boolean; error?: string; actionHint?: string }>;
   unsendMessage: (chatId: string, messageId: string) => Promise<{ ok: boolean; error?: string }>;
-  reactToMessage: (chatId: string, messageId: string, emoji: string) => Promise<boolean>;
+  reactToMessage: (
+    chatId: string,
+    messageId: string,
+    emoji: string
+  ) => Promise<{ ok: boolean; error?: string; actionHint?: string }>;
   addOptimisticMessages: (chatId: string, msgs: Message[]) => void;
   finalizeOptimisticMessages: (chatId: string, tempIds: string[], confirmedRawMessages?: any[]) => void;
   fetchChatMessages: (chatId: string) => Promise<void>;
@@ -8010,19 +8014,26 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
 
   // 0ms optimistic emoji reaction toggle/update + server sync
   const reactToMessage = useCallback(
-    async (chatId: string, messageId: string, emoji: string): Promise<boolean> => {
-      if (isReadOnly) return false;
+    async (
+      chatId: string,
+      messageId: string,
+      emoji: string
+    ): Promise<{ ok: boolean; error?: string; actionHint?: string }> => {
+      if (isReadOnly) return { ok: false, error: "Read-only account cannot react to messages." };
       const prevCached = messagesCacheRef.current.get(chatId);
 
-      // Compute next reactions: if the same emoji is already set by us (fromMe=true), toggle it off ("")
-      let effectiveEmoji = emoji.trim();
+      // Compute next reactions deterministically once: if the same emoji is already set by us (fromMe=true), toggle it off ("")
+      const requestedEmoji = emoji.trim();
+      const cachedTarget = prevCached?.find((m) => m.id === messageId);
+      const existingSelf = Array.isArray(cachedTarget?.reactions)
+        ? cachedTarget.reactions.find((r) => r.fromMe)
+        : undefined;
+      const effectiveEmoji =
+        existingSelf && existingSelf.emoji === requestedEmoji ? "" : requestedEmoji;
+
       const applyReaction = (msg: Message): Message => {
         if (msg.id !== messageId) return msg;
         const current = Array.isArray(msg.reactions) ? msg.reactions : [];
-        const myExisting = current.find((r) => r.fromMe);
-        if (myExisting && myExisting.emoji === effectiveEmoji) {
-          effectiveEmoji = ""; // Toggle off
-        }
         const others = current.filter((r) => !r.fromMe);
         const nextReactions: MessageReaction[] = effectiveEmoji
           ? [...others, { emoji: effectiveEmoji, sender: "You", fromMe: true, timestamp: Date.now() }]
@@ -8046,13 +8057,14 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
         })
       );
 
-      // 2. Persist to backend & WhatsApp
+      // 2. Persist to backend & channel (WhatsApp / Messenger / Instagram)
       try {
         const res = await authFetch(`${API}/messages/${chatId}/messages/${messageId}/react`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ emoji: effectiveEmoji }),
         });
+        const json = await res.json().catch(() => null);
         if (!res.ok) {
           if (prevCached) {
             messagesCacheRef.current.set(chatId, prevCached);
@@ -8060,9 +8072,13 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
               prev.map((c) => (c.id === chatId ? { ...c, messages: prevCached } : c))
             );
           }
-          return false;
+          return {
+            ok: false,
+            error: json?.error || json?.details?.friendlyMessage || "Could not update reaction.",
+            actionHint: json?.actionHint || json?.details?.actionHint,
+          };
         }
-        return true;
+        return { ok: true };
       } catch (err) {
         console.error("Failed to react to message:", err);
         if (prevCached) {
@@ -8071,7 +8087,10 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
             prev.map((c) => (c.id === chatId ? { ...c, messages: prevCached } : c))
           );
         }
-        return false;
+        return {
+          ok: false,
+          error: "Network error while updating reaction.",
+        };
       }
     },
     [isReadOnly, authFetch]
