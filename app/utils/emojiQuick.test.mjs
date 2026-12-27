@@ -4,6 +4,7 @@ import {
   WHATSAPP_QUICK_REACTIONS,
   MESSENGER_QUICK_REACTIONS,
   INSTAGRAM_QUICK_REACTIONS,
+  normalizeReactionEmoji,
   isInstagramLoveEmoji,
   getChannelReactionConfig,
   canToggleReactionPill,
@@ -24,20 +25,28 @@ describe("emojiQuick channel reaction config", () => {
     assert.deepEqual(fb.quickReactions, MESSENGER_QUICK_REACTIONS);
   });
 
-  it("limits Instagram outbound reactions to heart only and disables unsupported pills", () => {
+  it("enables full Messenger-style reactions for Instagram and blocks unsupported channels", () => {
     const ig = getChannelReactionConfig("IG");
     assert.equal(ig.canReact, true);
-    assert.equal(ig.allowFullPicker, false);
-    assert.equal(ig.onlyLove, true);
-    assert.deepEqual(ig.quickReactions, INSTAGRAM_QUICK_REACTIONS);
+    assert.equal(ig.allowFullPicker, true);
+    assert.equal(ig.onlyLove, false);
+    assert.deepEqual(ig.quickReactions, MESSENGER_QUICK_REACTIONS);
 
     assert.equal(isInstagramLoveEmoji("❤️"), true);
     assert.equal(isInstagramLoveEmoji("❤"), true);
     assert.equal(isInstagramLoveEmoji("😂"), false);
 
     assert.equal(canToggleReactionPill("IG", "❤️"), true);
-    assert.equal(canToggleReactionPill("IG", "😂"), false);
+    assert.equal(canToggleReactionPill("IG", "😂"), true);
     assert.equal(canToggleReactionPill("FB", "😂"), true);
     assert.equal(canToggleReactionPill("TT", "❤️"), false);
+  });
+
+  it("normalizes bare text-default emojis (U+2764 ❤) to color emoji presentation (❤️)", () => {
+    assert.equal(normalizeReactionEmoji("\u2764"), "\u2764\uFE0F");
+    assert.equal(normalizeReactionEmoji("\u2764\uFE0F"), "\u2764\uFE0F");
+    assert.equal(normalizeReactionEmoji("\u270C"), "\u270C\uFE0F");
+    assert.equal(normalizeReactionEmoji("\u270C\uD83C\uDFFB"), "\u270C\uD83C\uDFFB");
+    assert.equal(normalizeReactionEmoji("👍🏻"), "👍🏻");
   });
 });

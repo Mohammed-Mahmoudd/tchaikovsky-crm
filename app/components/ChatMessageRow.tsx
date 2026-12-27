@@ -22,7 +22,11 @@ import type { Channel, Message } from "../context/CRMContext";
 import type { GroupParticipant } from "../utils/groupMentions";
 import { formatFileSize } from "../utils/attachmentTypes";
 import { resolveDirectMediaUrl } from "../utils/apiBase";
-import { canToggleReactionPill, getChannelReactionConfig } from "../utils/emojiQuick";
+import {
+  canToggleReactionPill,
+  getChannelReactionConfig,
+  normalizeReactionEmoji,
+} from "../utils/emojiQuick";
 import { formatChatMessageTooltip } from "../utils/time";
 import { renderWhatsAppText } from "../utils/messageFormatting";
 import { findNormalizedMatchRanges } from "../utils/chatMessageSearch";
@@ -207,13 +211,15 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
   const isReactionOpen = Boolean(reactionMenu);
   const isFullPickerOpen = Boolean(fullEmojiMenuStyle);
   const reactions = msg.reactions || [];
-  const myReactionEmoji = reactions.find((r) => r.fromMe)?.emoji || null;
+  const rawSelfEmoji = reactions.find((r) => r.fromMe)?.emoji || null;
+  const myReactionEmoji = rawSelfEmoji ? normalizeReactionEmoji(rawSelfEmoji) : null;
 
   const groupedReactions = reactions.reduce<
     { emoji: string; count: number; hasMe: boolean; senders: string[] }[]
   >((acc, r) => {
-    if (!r.emoji) return acc;
-    const existing = acc.find((item) => item.emoji === r.emoji);
+    const emoji = normalizeReactionEmoji(r.emoji);
+    if (!emoji) return acc;
+    const existing = acc.find((item) => item.emoji === emoji);
     const senderLabel = r.fromMe ? "You" : r.sender || convName || "Contact";
     if (existing) {
       existing.count += 1;
@@ -221,7 +227,7 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({
       existing.senders.push(senderLabel);
     } else {
       acc.push({
-        emoji: r.emoji,
+        emoji,
         count: 1,
         hasMe: Boolean(r.fromMe),
         senders: [senderLabel],

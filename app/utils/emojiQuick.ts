@@ -6,6 +6,41 @@ export const MESSENGER_QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "�
 
 export const INSTAGRAM_QUICK_REACTIONS = ["❤️"];
 
+const TEXT_DEFAULT_EMOJI_RE: RegExp | null = (() => {
+  try {
+    return new RegExp("(?:\\p{Emoji})(?!\\uFE0F|\\p{Emoji_Modifier})", "gu");
+  } catch {
+    return null;
+  }
+})();
+
+const EMOJI_PRES_OR_COMP_RE: RegExp | null = (() => {
+  try {
+    return new RegExp("[\\p{Emoji_Presentation}\\p{Emoji_Component}]", "u");
+  } catch {
+    return null;
+  }
+})();
+
+/**
+ * Ensures text-default emojis (such as Messenger's bare U+2764 ❤ without U+FE0F)
+ * render in canonical color emoji presentation (❤️) and group identically.
+ */
+export function normalizeReactionEmoji(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const cleaned = trimmed
+    .replace(/\uFE0E/g, "")
+    .replace(/([0-9#*])\u20E3/g, "$1\uFE0F\u20E3");
+  if (!TEXT_DEFAULT_EMOJI_RE || !EMOJI_PRES_OR_COMP_RE) {
+    return cleaned.replace(/\u2764(?!\uFE0F)/g, "\u2764\uFE0F");
+  }
+  return cleaned.replace(TEXT_DEFAULT_EMOJI_RE, (ch) =>
+    EMOJI_PRES_OR_COMP_RE.test(ch) ? ch : `${ch}\uFE0F`
+  );
+}
+
 export interface ChannelReactionConfig {
   canReact: boolean;
   quickReactions: readonly string[];
@@ -28,20 +63,12 @@ export function getChannelReactionConfig(channel?: string): ChannelReactionConfi
       onlyLove: false,
     };
   }
-  if (normalized === "FB") {
+  if (normalized === "FB" || normalized === "IG") {
     return {
       canReact: true,
       quickReactions: MESSENGER_QUICK_REACTIONS,
       allowFullPicker: true,
       onlyLove: false,
-    };
-  }
-  if (normalized === "IG") {
-    return {
-      canReact: true,
-      quickReactions: INSTAGRAM_QUICK_REACTIONS,
-      allowFullPicker: false,
-      onlyLove: true,
     };
   }
   return {

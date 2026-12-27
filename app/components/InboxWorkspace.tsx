@@ -2329,8 +2329,7 @@ export default function InboxWorkspace({ inboxMode = "admissions" }: InboxWorksp
       setFullEmojiMenu(null);
       setActiveReactionMenu((prev) => {
         if (prev?.msgId === msgId) return null;
-        const barWidth = activeConvRef.current?.channel === "IG" ? 56 : 284;
-        const style = computeReactionBarStyle(anchorRect, isIncoming, barWidth);
+        const style = computeReactionBarStyle(anchorRect, isIncoming);
         return { msgId, style, anchorRect, isIncoming };
       });
     },

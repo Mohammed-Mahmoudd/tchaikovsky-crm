@@ -48,7 +48,11 @@ import { findNormalizedMatchRanges } from "../utils/chatMessageSearch";
 import { renderHighlightedText, type SearchHighlightOptions } from "../utils/searchHighlight";
 import type { MessageMention } from "../utils/groupMentions";
 import { EmojiPicker, recordRecentEmoji } from "./EmojiPicker";
-import { canToggleReactionPill, getChannelReactionConfig } from "../utils/emojiQuick";
+import {
+  canToggleReactionPill,
+  getChannelReactionConfig,
+  normalizeReactionEmoji,
+} from "../utils/emojiQuick";
 import { formatMetaErrorMessage, ParsedMetaError } from "../utils/errorParser";
 import { useChatMessageSearch } from "../hooks/useChatMessageSearch";
 import { useMobileBackLayer } from "../hooks/useMobileBackLayer";
@@ -1359,13 +1363,15 @@ export const ConversationChatView = React.memo(function ConversationChatView({
           const isReactionOpen = activeReactionMenu?.msgId === msg.id;
           const isFullPickerOpen = fullEmojiMenu?.msgId === msg.id;
           const reactions = msg.reactions || [];
-          const myReactionEmoji = reactions.find((r) => r.fromMe)?.emoji || null;
+          const rawSelfEmoji = reactions.find((r) => r.fromMe)?.emoji || null;
+          const myReactionEmoji = rawSelfEmoji ? normalizeReactionEmoji(rawSelfEmoji) : null;
 
           const groupedReactions = reactions.reduce<
             { emoji: string; count: number; hasMe: boolean; senders: string[] }[]
           >((acc, r) => {
-            if (!r.emoji) return acc;
-            const existing = acc.find((item) => item.emoji === r.emoji);
+            const emoji = normalizeReactionEmoji(r.emoji);
+            if (!emoji) return acc;
+            const existing = acc.find((item) => item.emoji === emoji);
             const senderLabel = r.fromMe ? "You" : r.sender || activeConv.name || "Contact";
             if (existing) {
               existing.count += 1;
@@ -1373,7 +1379,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
               existing.senders.push(senderLabel);
             } else {
               acc.push({
-                emoji: r.emoji,
+                emoji,
                 count: 1,
                 hasMe: Boolean(r.fromMe),
                 senders: [senderLabel],
@@ -2057,8 +2063,7 @@ export const ConversationChatView = React.memo(function ConversationChatView({
                         }
                         const rowEl = e.currentTarget.closest("[data-msg-bubble-row]") as HTMLElement | null;
                         const rect = (rowEl || e.currentTarget).getBoundingClientRect();
-                        const barWidth = activeConv.channel === "IG" ? 56 : 284;
-                        const style = computeReactionBarStyle(rect, msg.isIncoming, barWidth);
+                        const style = computeReactionBarStyle(rect, msg.isIncoming);
                         setActiveReactionMenu({
                           msgId: msg.id,
                           style,

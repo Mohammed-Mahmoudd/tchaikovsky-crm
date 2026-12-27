@@ -127,6 +127,7 @@ import {
   formatWhatsAppOpenError,
   normalizeWhatsAppPhone,
 } from "../utils/whatsappContactLookup";
+import { normalizeReactionEmoji } from "../utils/emojiQuick";
 import type { WebsiteLeadInfo } from "../utils/websiteLead";
 
 export {
@@ -8023,13 +8024,14 @@ function CRMProviderInner({ children }: { children: React.ReactNode }) {
       const prevCached = messagesCacheRef.current.get(chatId);
 
       // Compute next reactions deterministically once: if the same emoji is already set by us (fromMe=true), toggle it off ("")
-      const requestedEmoji = emoji.trim();
+      const requestedEmoji = normalizeReactionEmoji(emoji);
       const cachedTarget = prevCached?.find((m) => m.id === messageId);
       const existingSelf = Array.isArray(cachedTarget?.reactions)
         ? cachedTarget.reactions.find((r) => r.fromMe)
         : undefined;
+      const existingSelfEmoji = existingSelf ? normalizeReactionEmoji(existingSelf.emoji) : "";
       const effectiveEmoji =
-        existingSelf && existingSelf.emoji === requestedEmoji ? "" : requestedEmoji;
+        existingSelfEmoji && existingSelfEmoji === requestedEmoji ? "" : requestedEmoji;
 
       const applyReaction = (msg: Message): Message => {
         if (msg.id !== messageId) return msg;
