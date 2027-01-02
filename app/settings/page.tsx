@@ -142,7 +142,7 @@ export default function SettingsPage() {
 
   // Team state
   const [team, setTeam] = useState<TeamMember[]>([]);
-  const [maxSeats, setMaxSeats] = useState(25);
+  const [maxSeats, setMaxSeats] = useState(50);
   const [loadingTeam, setLoadingTeam] = useState(true);
   const [addMode, setAddMode] = useState<"invite" | "password">("invite");
   const [newName, setNewName] = useState("");

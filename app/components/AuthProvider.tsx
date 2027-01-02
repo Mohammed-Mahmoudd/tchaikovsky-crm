@@ -21,6 +21,10 @@ import {
   mapAuthCodeToLogoutReason,
 } from "../utils/authSessionNotice";
 import {
+  shouldAcceptRefreshedToken,
+  shouldCloseSessionOnAuthFailure,
+} from "../utils/authTokenRefresh";
+import {
   type CanonicalRole,
   type ConfigurableRole,
   type Role,
@@ -258,11 +262,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (!res) return true;
           const data = await res.json().catch(() => null);
 
+          // Ignore stale responses if the user signed in/out or rotated tokens while /auth/me was in flight
+          if (tokenRef.current !== currentToken) {
+            return true;
+          }
+
           if (data?.success && data.user) {
             const refreshedToken =
               res.headers.get("X-Refreshed-Token") ||
               (typeof data.refreshedToken === "string" ? data.refreshedToken : "");
-            if (refreshedToken && refreshedToken !== currentToken) {
+            if (
+              shouldAcceptRefreshedToken({
+                currentToken,
+                activeToken: tokenRef.current,
+                refreshedToken,
+              })
+            ) {
               tokenRef.current = refreshedToken;
               try {
                 localStorage.setItem(TOKEN_KEY, refreshedToken);
@@ -289,12 +304,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
 
           if (res.status === 401 || res.status === 403) {
-            const reason = mapAuthCodeToLogoutReason(
-              data?.code,
-              options?.fallbackReason || "session_expired"
-            );
-            closeSession(reason);
-            return false;
+            if (
+              shouldCloseSessionOnAuthFailure({
+                currentToken,
+                activeToken: tokenRef.current,
+              })
+            ) {
+              const reason = mapAuthCodeToLogoutReason(
+                data?.code,
+                options?.fallbackReason || "session_expired"
+              );
+              closeSession(reason);
+              return false;
+            }
+            return true;
           }
 
           return true;
@@ -435,6 +458,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return data.error || "Invalid email or password";
       }
       loggingOutRef.current = false;
+      verifyInFlightRef.current = null;
       resetPresenceClientSupportState();
       tokenRef.current = data.token;
       lastVerifyAtRef.current = Date.now();
@@ -506,11 +530,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       const refreshedToken = res.headers.get("X-Refreshed-Token");
-      if (refreshedToken && refreshedToken !== currentToken && !url.includes("/auth/login")) {
+      if (
+        !url.includes("/auth/login") &&
+        shouldAcceptRefreshedToken({
+          currentToken,
+          activeToken: tokenRef.current,
+          refreshedToken,
+        }) &&
+        refreshedToken
+      ) {
         updateSessionToken(refreshedToken);
       }
 
-      if (res.status === 401 && currentToken && !url.includes("/auth/login")) {
+      if (
+        res.status === 401 &&
+        !url.includes("/auth/login") &&
+        shouldCloseSessionOnAuthFailure({
+          currentToken,
+          activeToken: tokenRef.current,
+        })
+      ) {
         let code: string | undefined;
         try {
           const payload = await res.clone().json();
